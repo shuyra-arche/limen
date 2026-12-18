@@ -49,7 +49,9 @@ fn reserve<P, R, M>(state: &mut State<P, R, M>, pending: P) -> Result<Generation
 }
 
 mod issuer;
+mod position;
 mod receiver;
+pub use position::{IssueId, ReceiveId};
 
 pub(in crate::basis) use issuer::ReceiveSeal;
 pub use issuer::{Group, Issuer, Offer};
@@ -63,18 +65,6 @@ pub const MAX_RECEIVERS: usize = 10;
 /// and the edge supply used by registered effects. A root has no ancestors.
 pub(crate) const RECEIPT_TURNS: usize = 4;
 pub(crate) const RECEIPT_PINS: usize = 1;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct IssueId {
-    slot: usize,
-    generation: Generation,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ReceiveId {
-    slot: usize,
-    generation: Generation,
-}
 
 #[cfg(test)]
 #[path = "../../../../../tests/basis/cage/consent.rs"]

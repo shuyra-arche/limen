@@ -163,3 +163,16 @@ pub fn substitute_terms(copy: cage::CopyReceive) {
     let _ = copy.maximum;
     let _ = copy.kind;
 }
+
+#[cfg(contract = "basis-group-roles")]
+pub fn exchange_group_roles(
+    offer: flat::RecoveryOffer,
+    consent: flat::RecoveryConsent,
+    issuer: cage::consent::IssueId,
+    receipt: cage::consent::ReceiveId,
+) {
+    let _: cage::consent::IssueId = receipt;
+    let _: cage::consent::ReceiveId = issuer;
+    let _: flat::RecoveryConsent = offer;
+    let _: flat::RecoveryOffer = consent;
+}

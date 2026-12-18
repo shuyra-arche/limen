@@ -1,8 +1,9 @@
 //! Original offer, group admission, joint publication and sender history.
+use super::position::Issued;
 use super::{Consent, IssueId, MAX_RECEIVERS, Outcome, Receive, ReceiveId, State, Use, reserve};
 use crate::basis::pend::{Error, Founding, HoldingAccess, PendPool, RootRef};
 use crate::utils::{
-    identity::treaty::Generation,
+    identity::treaty::{Generation, Location},
     sync::treaty::{TurnAccess, TurnPlan, TurnScope},
 };
 use core::ptr;
@@ -45,11 +46,7 @@ pub struct Issuer<Source: 'static, Permit: 'static, const N: usize> {
 
 /// An offer identifies one fixed source and ordered list of typed permits.
 /// Observing these terms confers no root holding and cannot publish them.
-#[derive(Clone, Copy)]
-pub struct Offer<Source: 'static, Permit: 'static, const N: usize> {
-    position: &'static Group<Source, Permit, N>,
-    generation: Generation,
-}
+pub type Offer<Source, Permit, const N: usize> = Issued<Location<Group<Source, Permit, N>>>;
 
 impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
     Issuer<Source, Permit, N>
@@ -63,10 +60,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
     }
 
     fn offer_at(&self, generation: Generation) -> Offer<Source, Permit, N> {
-        Offer {
-            position: self.position,
-            generation,
-        }
+        Offer::at(self.position, generation, ())
     }
 
     pub(in crate::basis) fn offer(
@@ -156,7 +150,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
         &self,
         offer: Offer<Source, Permit, N>,
     ) -> Result<(), Error> {
-        if !ptr::eq(offer.position, self.position) {
+        if !ptr::eq(offer.position.storage, self.position) {
             return Err(Error::Receiver);
         }
         Ok(())
@@ -336,23 +330,24 @@ fn check_group_member<Source, Permit>(
 
 impl<Source: Copy, Permit: Copy, const N: usize> Offer<Source, Permit, N> {
     pub fn id(self) -> IssueId {
-        IssueId {
-            slot: ptr::from_ref(self.position).addr(),
-            generation: self.generation,
-        }
+        IssueId::at(self.position.storage, self.position.generation)
     }
 
     pub(in crate::basis) fn plan_record(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        plan.insert(&self.position.0).map_err(|_| Error::Protection)
+        plan.insert(&self.position.storage.0)
+            .map_err(|_| Error::Protection)
     }
 
     pub(in crate::basis) fn pending(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
-        let state = held.access(&self.position.0).ok_or(Error::Protection)?;
-        Ok(state.generation == Some(self.generation) && matches!(state.state, Outcome::Pending(_)))
+        let state = held
+            .access(&self.position.storage.0)
+            .ok_or(Error::Protection)?;
+        Ok(state.generation == Some(self.position.generation)
+            && matches!(state.state, Outcome::Pending(_)))
     }
 
     fn check(&self, state: &IssuerState<Source, Permit, N>) -> Result<(), Error> {
-        if state.generation != Some(self.generation) || matches!(state.state, Outcome::Vacant) {
+        if state.occupied_generation() != Some(self.position.generation) {
             return Err(Error::Receiver);
         }
         Ok(())
@@ -360,6 +355,7 @@ impl<Source: Copy, Permit: Copy, const N: usize> Offer<Source, Permit, N> {
 
     pub fn terms(self, index: usize) -> Result<(Source, Permit), Error> {
         self.position
+            .storage
             .0
             .acquire(|state| self.terms_locked(state, index))?
     }
@@ -382,7 +378,7 @@ impl<Source: Copy, Permit: Copy, const N: usize> Offer<Source, Permit, N> {
 
     /// Read source-side delivery history without reissuing any hold.
     pub fn receipt(self) -> Result<Option<[ReceiveId; N]>, Error> {
-        self.position.0.acquire(|state| {
+        self.position.storage.0.acquire(|state| {
             self.check(state)?;
             Ok(match state.state.use_result() {
                 Some(Use::Ready(Delivered { receipts, .. })) => Some(*receipts),
@@ -401,7 +397,9 @@ impl<Source: Copy + Eq, Permit: Copy + Eq, const N: usize> Offer<Source, Permit,
         source: Source,
         permit: Permit,
     ) -> Result<(), Error> {
-        let state = held.access(&self.position.0).expect("original offer Turn");
+        let state = held
+            .access(&self.position.storage.0)
+            .expect("original offer Turn");
         if !matches!(state.state, Outcome::Pending(_))
             || self.terms_locked(state, index)? != (source, permit)
         {
@@ -413,13 +411,17 @@ impl<Source: Copy + Eq, Permit: Copy + Eq, const N: usize> Offer<Source, Permit,
     /// The checked offer remains under its original Turn. Use its terms
     /// directly, including when the caller supplied equivalent values.
     fn member(self, held: &mut TurnAccess<'_>, index: usize) -> Permit {
-        let state = held.access(&self.position.0).expect("joint issuer Turn");
+        let state = held
+            .access(&self.position.storage.0)
+            .expect("joint issuer Turn");
         assert!(self.check(state).is_ok());
         state.state.pending().expect("preflighted offer").permits[index]
     }
 
     fn record_publication(self, held: &mut TurnAccess<'_>, receipts: [ReceiveId; N]) -> Source {
-        let state = held.access(&self.position.0).expect("joint issuer Turn");
+        let state = held
+            .access(&self.position.storage.0)
+            .expect("joint issuer Turn");
         assert!(self.check(state).is_ok());
         let batch = *state.state.pending().expect("preflighted offer");
         state.state.resolve(Delivered { batch, receipts });
