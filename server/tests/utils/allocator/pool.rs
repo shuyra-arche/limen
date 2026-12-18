@@ -2104,7 +2104,7 @@ fn retired_group_history_is_independent_of_runtime_directory_reuse() {
 #[test]
 fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     use crate::basis::{
-        cage::{CageBind, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
+        cage::{CageId, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
         pend::{
             self, HoldingSlot, PreparedUse, RecordCursor, RecordDiscovery, RetirementProgress,
             RootSupply, SweepProgress, UseTarget,
@@ -2114,7 +2114,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     use std::boxed::Box;
 
     crate::utils::sync::local::supply::<7>();
-    let funding = fund_pend_pool::<CageBind>();
+    let funding = fund_pend_pool::<CageId>();
     let supply = funding.supply;
     let pool = funding.edges;
     let capacity = pool.capacity().unwrap().free;
@@ -2280,7 +2280,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
 #[test]
 fn compact_pend_and_relationship_material_have_independent_real_supply() {
     use crate::basis::{
-        cage::{CageBind, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
+        cage::{CageId, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
         cell::CellPermit,
         pend::{
             self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
@@ -2298,7 +2298,7 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     assert!(Geometry::of::<Stable<Pend<CellPermit>>>(PAGE).is_ok());
 
     let ([mut records, mut edges], _) = supply();
-    let record_directory = Box::leak(Box::new([GroupSlot::<Stable<Pend<CageBind>>>::EMPTY]));
+    let record_directory = Box::leak(Box::new([GroupSlot::<Stable<Pend<CageId>>>::EMPTY]));
     let edge_directory = Box::leak(Box::new([GroupSlot::<EdgeMaterial>::EMPTY]));
     let record_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
     let edge_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));

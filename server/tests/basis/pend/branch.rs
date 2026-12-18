@@ -237,13 +237,13 @@ fn storage_saturation_preserves_share_transfer_derivation_and_release() {
 #[test]
 fn shut_preflight_pins_until_cancel_or_publication_and_only_exact_retirement_settles() {
     use crate::basis::{
-        cage::{CageBind, CageStorage, ObjectSlot},
+        cage::{CageId, CageStorage, ObjectSlot},
         pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply, ShutPermit},
     };
     use crate::utils::{allocator::fund_pend_pool, sync::local};
 
     local::supply::<8>();
-    let targets = fund_pend_pool::<CageBind>();
+    let targets = fund_pend_pool::<CageId>();
     let observers = fund_pend_pool::<ShutPermit>();
     let original = Box::leak(Box::new(HoldingSlot::new()));
     let observer = Box::leak(Box::new(HoldingSlot::new()));

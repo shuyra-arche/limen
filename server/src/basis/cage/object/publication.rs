@@ -1,5 +1,5 @@
 //! Joint publication through the directory, authorization root and custody.
-use super::super::{CageBind, CageStorage};
+use super::super::{CageId, CageStorage};
 use super::{
     CageLocator, CageOwner, Directory, DirectoryAppointment, Entry, Error, ObjectSlot, PrivateCage,
     Published, ReturnCustody,
@@ -329,14 +329,16 @@ impl Directory<'_> {
 }
 
 impl Published<CageOwner> {
-    /// Issue BIND directly from a shared Pend pool to an independent holding.
+    /// A live holding for this Cage identity grants BIND. Issuance and
+    /// derivation are sealed here. The identity alone grants no authority.
+    /// A resulting Unit binding lasts independently through its Ended commit.
     pub fn issue_bind(
         &self,
-        supply: RootSupply<CageBind>,
+        supply: RootSupply<CageId>,
         mode: TurnMode,
     ) -> Result<
         (
-            crate::basis::pend::HoldingAccess<CageBind>,
+            crate::basis::pend::HoldingAccess<CageId>,
             crate::basis::pend::BranchRevoker,
         ),
         Error,
@@ -349,13 +351,7 @@ impl Published<CageOwner> {
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             child.locked(held)?.check_open()?;
-            Ok(supply.issue(
-                held,
-                self.origin(),
-                CageBind::new(child),
-                IssueSeal(()),
-                |_, _| {},
-            )?)
+            Ok(supply.issue(held, self.origin(), child.id(), IssueSeal(()), |_, _| {})?)
         })?
     }
 }

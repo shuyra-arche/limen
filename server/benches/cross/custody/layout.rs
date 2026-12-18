@@ -236,7 +236,7 @@ pub fn report() {
     )
     .unwrap();
     authority::<()>(&mut output, "Unitless");
-    authority::<cage::CageBind>(&mut output, "CageBind");
+    authority::<cage::CageId>(&mut output, "CageId");
     authority::<cell::CellPermit>(&mut output, "CellPermit");
     authority::<flat::FlatPermit>(&mut output, "FlatPermit");
     authority::<nest::NestId>(&mut output, "NestId");

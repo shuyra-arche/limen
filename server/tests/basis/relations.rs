@@ -356,6 +356,17 @@ pub fn duplicate_custody(
     let _ = (receipts, receipts);
 }
 
+#[cfg(contract = "basis-cage-authority")]
+pub fn identity_as_bind(
+    id: cage::CageId,
+    locator: cage::CageLocator,
+    nest: limen_server::basis::pend::HoldingAccess<nest::NestId>,
+) {
+    let _: limen_server::basis::pend::HoldingAccess<cage::CageId> = id;
+    let _: limen_server::basis::pend::HoldingAccess<cage::CageId> = locator;
+    let _: limen_server::basis::pend::HoldingAccess<cage::CageId> = nest;
+}
+
 #[cfg(contract = "basis-cage-key")]
 pub fn borrow_by_identity(id: cage::CageId) {
     let _ = id.locator();

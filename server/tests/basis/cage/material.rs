@@ -4,7 +4,7 @@ use super::pend_material::{Return, install, refund};
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        cage::{CageBind, Published},
+        cage::{CageId, Published},
         pend::{
             EdgeMaterial, Pend, PendId, PendPool, RecordCursor, RecordDiscovery, RetirementProgress,
         },
@@ -17,11 +17,11 @@ use limen_server::{
 };
 use metal::model::PhysicalRange;
 
-type Records = Pool<'static, Stable<Pend<CageBind>>>;
+type Records = Pool<'static, Stable<Pend<CageId>>>;
 
-static mut GROUP: [GroupSlot<'static, Stable<Pend<CageBind>>>; 1] = [GroupSlot::EMPTY];
+static mut GROUP: [GroupSlot<'static, Stable<Pend<CageId>>>; 1] = [GroupSlot::EMPTY];
 static mut RECORDS: MaybeUninit<Records> = MaybeUninit::uninit();
-static mut SUPPLY: MaybeUninit<PendPool<CageBind>> = MaybeUninit::uninit();
+static mut SUPPLY: MaybeUninit<PendPool<CageId>> = MaybeUninit::uninit();
 static RETURN: TurnLock<Option<Return>> = TurnLock::new(None);
 
 #[inline(never)]
@@ -38,7 +38,7 @@ pub(super) unsafe fn prepare(
         .unwrap();
 }
 
-pub(super) fn supply() -> &'static PendPool<CageBind> {
+pub(super) fn supply() -> &'static PendPool<CageId> {
     unsafe { (&*(&raw const SUPPLY)).assume_init_ref() }
 }
 

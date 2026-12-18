@@ -26,7 +26,7 @@ pub use request::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUn
 use {
     crate::{
         basis::{
-            cage::{self, CageBind, CageTarget},
+            cage::{self, CageId, CageTarget},
             nest::{
                 self, DeckPermit,
                 view::{ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, UNIT_VIEW_LIMIT},
@@ -80,13 +80,13 @@ impl KernelStart {
 #[derive(Clone, Copy)]
 pub struct CreatePermits {
     pub supervisor: Option<HoldingAccess<UnitPermit>>,
-    pub cage: Option<HoldingAccess<CageBind>>,
+    pub cage: Option<HoldingAccess<CageId>>,
     pub deck: Option<HoldingAccess<DeckPermit>>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct BindingPermits {
-    cage: Option<HoldingAccess<CageBind>>,
+    cage: Option<HoldingAccess<CageId>>,
     deck: Option<HoldingAccess<DeckPermit>>,
 }
 
@@ -205,10 +205,10 @@ impl Request {
     fn validate_cage(
         &self,
         held: &mut TurnAccess<'_>,
-        grant: &HoldingAccess<CageBind>,
+        grant: &HoldingAccess<CageId>,
     ) -> Result<(), Error> {
         let permit = grant.resolve(held).map_err(cage::Error::Pend)?;
-        if self.cage != Some(CageTarget::Existing(permit.reference())) {
+        if !matches!(self.cage, Some(CageTarget::Existing(target)) if target.id() == permit) {
             return Err(Error::Protection);
         }
         Ok(())

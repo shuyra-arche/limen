@@ -23,7 +23,6 @@ use handle::HandleRelease;
 pub use handle::LocalHandle;
 use lifecycle::Custody;
 pub use lifecycle::{CageClose, CageOwner, CageReceipts};
-pub use permit::CageBind;
 pub(super) use permit::DeriveSeal;
 pub use receive::PayloadResult;
 use receive::ReceiveState;

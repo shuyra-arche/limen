@@ -19,7 +19,7 @@ pub(super) trait Seal<Permit>: sealed::Seal<Permit> {}
 
 impl<Permit, S: sealed::Seal<Permit>> Seal<Permit> for S {}
 
-impl sealed::Seal<super::cage::CageBind> for super::cage::DeriveSeal {}
+impl sealed::Seal<super::cage::CageId> for super::cage::DeriveSeal {}
 impl sealed::Seal<super::cell::CellPermit> for super::cell::DeriveSeal {}
 impl sealed::Seal<super::copy::Permit> for super::copy::DeriveSeal {}
 impl sealed::Seal<super::flat::FlatPermit> for super::flat::DeriveSeal {}
@@ -39,7 +39,7 @@ impl sealed::Receive for super::cage::ReceiveSeal {}
 pub(super) trait Issue<Permit>: sealed::Issue<Permit> {}
 impl<Permit, S: sealed::Issue<Permit>> Issue<Permit> for S {}
 
-impl sealed::Issue<super::cage::CageBind> for super::cage::IssueSeal {}
+impl sealed::Issue<super::cage::CageId> for super::cage::IssueSeal {}
 impl sealed::Issue<super::cell::CellPermit> for super::cell::IssueSeal {}
 impl sealed::Issue<super::cell::direct::Permit> for super::cell::direct::IssueSeal {}
 impl sealed::Issue<super::copy::Permit> for super::copy::IssueSeal {}

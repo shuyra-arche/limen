@@ -107,7 +107,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     use crate::utils::sync::treaty::TurnWorkspace;
 
     crate::utils::sync::local::supply::<8>();
-    let funding = crate::utils::allocator::fund_pend_pool::<super::CageBind>();
+    let funding = crate::utils::allocator::fund_pend_pool::<super::CageId>();
     let supply = funding.supply;
     let owner = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let peer = Box::leak(Box::new(CageStorage::new())).create().unwrap();
@@ -184,7 +184,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
         .acquire(Slow, |held| {
             owner
                 .reference()
-                .holding::<super::CageBind>(held, handle, None)
+                .holding::<super::CageId>(held, handle, None)
                 .unwrap()
         })
         .unwrap();
@@ -201,7 +201,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     let subject = published.reference().unwrap();
     plan.acquire(Slow, |held| {
         let permit = source.resolve(held).unwrap();
-        assert!(permit.reference() == subject);
+        assert_eq!(permit, subject.id());
         for mode in [DeliveryMode::Share, DeliveryMode::Transfer] {
             assert_eq!(
                 target.deliver(held, source, mode),
@@ -265,7 +265,7 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
     use crate::utils::sync::treaty::TurnWorkspace;
 
     crate::utils::sync::local::supply::<8>();
-    let funding = crate::utils::allocator::fund_pend_pool::<super::CageBind>();
+    let funding = crate::utils::allocator::fund_pend_pool::<super::CageId>();
     let supply = funding.supply;
     let storage = Box::leak(Box::new(CageStorage::new()));
     let slot = Box::leak(Box::new(super::ObjectSlot::new()));
@@ -281,6 +281,12 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
     let (root, _) = published
         .issue_bind(RootSupply::new(supply, root_slot), Slow)
         .unwrap();
+    // The publisher has a different Cage with the same first generation.
+    // A failed delegation must preserve both the source and receiver.
+    assert!(matches!(
+        home.reference().derive_bind(root, supply, leaf_slot, Slow),
+        Err(Error::WrongAudience)
+    ));
     let (leaf, _) = subject.derive_bind(root, supply, leaf_slot, Slow).unwrap();
     let unused = Box::leak(Box::new(HoldingSlot::new()));
     let receiver = Box::leak(Box::new(CageStorage::new())).create().unwrap();
@@ -303,7 +309,7 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
         .unwrap()
         .unwrap();
     plan.acquire(Slow, |held| {
-        assert!(leaf.resolve(held).unwrap().reference() == subject);
+        assert_eq!(leaf.resolve(held).unwrap(), subject.id());
         for mode in [DeliveryMode::Share, DeliveryMode::Transfer] {
             assert_eq!(
                 target.deliver(held, leaf, mode),
@@ -325,7 +331,7 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
     // Seal still admits ordinary use. The domain keeps its exact registration.
     let mut plan = work.plan_with_pins(&mut pins);
     leaf.plan(&mut plan).unwrap();
-    let use_target = pend::UseTarget::new::<super::CageBind>(
+    let use_target = pend::UseTarget::new::<super::CageId>(
         0,
         super::Generation::FIRST,
         0usize,
@@ -688,7 +694,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     use crate::utils::sync::treaty::TurnWorkspace;
 
     crate::utils::sync::local::supply::<8>();
-    let funding = crate::utils::allocator::fund_pend_pool::<super::CageBind>();
+    let funding = crate::utils::allocator::fund_pend_pool::<super::CageId>();
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let published = home
         .directory()
@@ -730,7 +736,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
 
     let identity = |owner: &super::CageOwner, handle| {
         let (access, _) = CageSource::from_owner(owner)
-            .discover_holding::<super::CageBind>(handle)
+            .discover_holding::<super::CageId>(handle)
             .unwrap();
         assert_eq!(access.pend_id(), grant.pend_id());
         access.identity()
