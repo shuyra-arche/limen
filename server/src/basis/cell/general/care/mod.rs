@@ -22,11 +22,11 @@ impl CareId {
     // The round already identifies the Cell. An access in its history
     // still needs its exact local position and generation.
     pub(in crate::basis) fn position(self, access: UseId) -> Option<Key<()>> {
-        (access.cell() == self.cell).then_some(access.0.local())
+        self.cell.position(access)
     }
 
     pub(in crate::basis) fn access(self, position: Key<()>) -> UseId {
-        UseId(position.in_scope(self.cell))
+        self.cell.access(position)
     }
 }
 

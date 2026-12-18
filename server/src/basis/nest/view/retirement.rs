@@ -101,7 +101,18 @@ impl NestLocator<'static> {
                 placement: edit.placement,
                 range,
             };
-            let snapshot = edit.view.observation(edit.placement, range);
+            // Admission checked the exact Cell generation and successor.
+            // Removing freezes the original revision and its one target.
+            let revision = edit.view.revision;
+            let access = edit.view.access.id();
+            let withdrawn = edit.view.stage.target().map(|target| {
+                target.replacement().map(|other| {
+                    access
+                        .cell()
+                        .position(other.id())
+                        .expect("same original Cell")
+                })
+            });
             if last && let Some(receiver) = retirement {
                 receiver.pending(held, memo_id)?;
             }
@@ -110,10 +121,9 @@ impl NestLocator<'static> {
                     Ok::<_, Error>(ViewRetired {
                         view: id,
                         observed_revision: receiver.pending(held, id)?,
-                        revision: snapshot.revision,
-                        target_revision: snapshot.target.map(|(revision, _)| revision),
-                        access: snapshot.access,
-                        target_access: snapshot.target_access,
+                        revision,
+                        access,
+                        withdrawn,
                     })
                 })
                 .transpose()?;

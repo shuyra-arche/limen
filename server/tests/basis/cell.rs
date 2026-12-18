@@ -149,6 +149,26 @@ fn instance(generation: Generation) -> CellId {
 }
 
 #[test]
+fn retained_use_positions_require_the_same_original_cell_generation() {
+    let original = instance(Generation::FIRST);
+    let next = instance(Generation::next(Some(Generation::FIRST)).unwrap());
+    let other = CellId {
+        slot: 2,
+        ..original
+    };
+    let position = Key::new((), Slot::new(1).unwrap(), Generation::FIRST);
+    let grant = original.access(position);
+    assert_eq!(original.position(grant), Some(position));
+    for foreign in [other, next] {
+        let same_number = foreign.access(position);
+        assert_ne!(grant, same_number);
+        assert_eq!(original.position(same_number), None);
+        assert_eq!(foreign.position(grant), None);
+        assert_eq!(foreign.position(same_number), Some(position));
+    }
+}
+
+#[test]
 fn prepared_access_is_not_an_accepted_access() {
     std::thread::spawn(|| {
         crate::utils::sync::local::supply::<8>();

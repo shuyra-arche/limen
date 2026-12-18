@@ -935,6 +935,13 @@ unsafe fn check_translations(
         ),
         Err(nest::Error::State)
     );
+    // The observer may predate an applied change. Its attachment revision
+    // must survive even though the settled revision is then different.
+    static HISTORY: nest::ViewRetirement = nest::ViewRetirement::new();
+    owner
+        .nest()
+        .observe_view_retirement(projected_view, before.revision, &HISTORY, Fast)
+        .unwrap();
     let revision = owner
         .begin_protect(projected_view, before.revision, Rights::READ, None, Fast)
         .unwrap();
@@ -1015,6 +1022,10 @@ unsafe fn check_translations(
     store(address + PAGE, adjacent);
     assert_eq!(load(address), written);
     assert_eq!(load(address + PAGE), adjacent);
+    // After narrowing in place the expansion above has replaced the use.
+    let expanded = owner.nest().observe_view(projected_view).unwrap();
+    assert_eq!(expanded.revision, revision + 1);
+    assert_ne!(expanded.access, before.access);
     owner.nest().begin_unmap(mapped_view.memo()).unwrap();
     assert_eq!(
         owner.nest().observe_view(projected_view).unwrap().phase,
@@ -1050,6 +1061,14 @@ unsafe fn check_translations(
         owner.nest().observe_view(projected_view),
         Err(nest::Error::Gone)
     );
+
+    let applied = HISTORY.observe(projected_view).unwrap().unwrap();
+    assert_eq!(applied.observed_revision, before.revision);
+    assert_eq!(applied.revision(), expanded.revision);
+    assert_eq!(applied.access(), expanded.access);
+    assert_eq!(applied.target_revision(), None);
+    assert_eq!(applied.target_access(), None);
+    HISTORY.acknowledge(applied).unwrap();
 
     unsafe {
         mapping_target::check(
@@ -1091,6 +1110,11 @@ unsafe fn check_translations(
     );
     let projected_view = changed;
     let old = owner.nest().observe_view(projected_view).unwrap();
+    owner
+        .nest()
+        .observe_view_retirement(projected_view, old.revision, &HISTORY, Fast)
+        .unwrap();
+    assert_eq!(HISTORY.acknowledge(applied), Err(nest::Error::Gone));
     assert_eq!(
         owner.begin_protect(projected_view, old.revision, Rights::READ, None, Fast),
         Ok(old.revision + 1)
@@ -1131,9 +1155,21 @@ unsafe fn check_translations(
     assert_eq!(unsafe { descriptor(left, address) }, 0);
     assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
 
+    // An interrupted narrowing has a real withdrawn successor, even
+    // though it has no replacement access. Reuse cannot change this fact.
+    let withdrawn = HISTORY.observe(projected_view).unwrap().unwrap();
+    assert_eq!(withdrawn.observed_revision, old.revision);
+    assert_eq!(withdrawn.revision(), old.revision);
+    assert_eq!(withdrawn.target_revision(), Some(old.revision + 1));
+    assert_eq!(withdrawn.access(), fresh);
+    assert_eq!(withdrawn.target_access(), None);
     let replacement =
         unsafe { owner.map(span, virtual_address, &SECOND_ACCESS, second, Fast) }.unwrap();
     assert_ne!(mapped_view, replacement);
+    assert_eq!(HISTORY.observe(replacement), Err(nest::Error::Gone));
+    assert_eq!(HISTORY.acknowledge(applied), Err(nest::Error::Gone));
+    assert_eq!(HISTORY.observe(projected_view), Ok(Some(withdrawn)));
+    HISTORY.acknowledge(withdrawn).unwrap();
     assert_eq!(
         owner.nest().begin_unmap(mapped_view.memo()),
         Err(nest::Error::Gone)
@@ -3463,14 +3499,13 @@ unsafe fn check_expansion_retirement(
             placement: Some(span),
             range: before.range,
         };
-        let view_result = nest::ViewRetired {
-            view: projected_view,
-            observed_revision: before.revision,
-            revision: before.revision,
-            target_revision: Some(before.revision + 1),
-            access: before.access,
-            target_access: Some(target),
-        };
+        let view_result = VIEW.observe(projected_view).unwrap().unwrap();
+        assert_eq!(view_result.view, projected_view);
+        assert_eq!(view_result.observed_revision, before.revision);
+        assert_eq!(view_result.revision(), before.revision);
+        assert_eq!(view_result.target_revision(), Some(before.revision + 1));
+        assert_eq!(view_result.access(), before.access);
+        assert_eq!(view_result.target_access(), Some(target));
         assert_eq!(RECEIPT.observe(original.memo()), Ok(Some(result)));
         assert_eq!(unsafe { descriptor(tables[0], address) }, 0);
         assert_eq!(unsafe { descriptor(tables[1], address + 4096) }, 0);

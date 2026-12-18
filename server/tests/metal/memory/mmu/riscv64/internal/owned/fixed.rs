@@ -577,7 +577,7 @@ fn retire(
     );
     RETIRE.acknowledge(receipt).unwrap();
     let withdrawn = WITHDRAW.observe(view).unwrap().unwrap();
-    assert_eq!((withdrawn.access, withdrawn.revision), (access, 1));
+    assert_eq!((withdrawn.access(), withdrawn.revision()), (access, 1));
     WITHDRAW.acknowledge(withdrawn).unwrap();
     close_owner.acknowledge(Fast).unwrap();
     retirement_owner::root(management.pend_id(), |cursor| {
@@ -716,7 +716,7 @@ fn settle_neighbor(
         Ok(nest::ViewProgress::Removed)
     );
     let original = RECEIPT.observe(view).unwrap().unwrap();
-    assert_eq!(original.access, access);
+    assert_eq!(original.access(), access);
     RECEIPT.acknowledge(original).unwrap();
 }
 

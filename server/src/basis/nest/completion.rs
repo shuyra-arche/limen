@@ -5,7 +5,7 @@ use limen_treaty::model::NestRange;
 use crate::{
     basis::cell::UseId,
     utils::{
-        identity::treaty::{Outcome, Use},
+        identity::treaty::{Key, Outcome, Use},
         sync::treaty::{TurnAccess, TurnLock, TurnPlan},
     },
 };
@@ -25,10 +25,34 @@ pub struct MemoRetired {
 pub struct ViewRetired {
     pub view: ViewId,
     pub observed_revision: u64,
-    pub revision: u64,
-    pub target_revision: Option<u64>,
-    pub access: UseId,
-    pub target_access: Option<UseId>,
+    pub(super) revision: u64,
+    pub(super) access: UseId,
+    // A withdrawn target is either a narrowing in place or a widening
+    // with an additional use of the same original Cell. No target and a
+    // narrowing both lack a second access, but only one has a successor.
+    pub(super) withdrawn: Option<Option<Key<()>>>,
+}
+
+impl ViewRetired {
+    /// The settled revision may have advanced since the observer attached.
+    pub fn revision(self) -> u64 {
+        self.revision
+    }
+
+    pub fn access(self) -> UseId {
+        self.access
+    }
+
+    pub fn target_revision(self) -> Option<u64> {
+        self.withdrawn
+            .map(|_| self.revision.checked_add(1).expect("admitted successor"))
+    }
+
+    pub fn target_access(self) -> Option<UseId> {
+        self.withdrawn
+            .flatten()
+            .map(|key| self.access.cell().access(key))
+    }
 }
 
 pub type MemoRetirement = Retirement<MemoId, (), MemoRetired>;

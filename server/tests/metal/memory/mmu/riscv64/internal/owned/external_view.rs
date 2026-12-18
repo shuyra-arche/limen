@@ -577,7 +577,10 @@ pub(super) fn check(
     let receipt = FIRST_REMOVAL.observe(first).unwrap().unwrap();
     assert_eq!(receipt.view, first);
     assert_eq!(receipt.observed_revision, original.revision);
-    assert_eq!(receipt.access, original.access);
+    assert_eq!(receipt.revision(), original.revision);
+    assert_eq!(receipt.access(), original.access);
+    assert_eq!(receipt.target_revision(), None);
+    assert_eq!(receipt.target_access(), None);
     assert_eq!(native.advance_view(first, Fast), Err(nest::Error::Gone));
     assert_eq!(FIRST_REMOVAL.observe(first), Ok(Some(receipt)));
     FIRST_REMOVAL.acknowledge(receipt).unwrap();
