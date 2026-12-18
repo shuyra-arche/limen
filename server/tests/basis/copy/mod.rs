@@ -163,12 +163,55 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     key.forget().unwrap();
 
     let b = resident(CageStorage::new()).create().unwrap();
-    let foreign = b.reserve_bytes(other.id(), 4).unwrap();
+    // The destination is fixed when issued. Check the queue before capacity
+    // and both before reading a possibly recycled Cage receipt.
+    let foreign = b.reserve_bytes(other.id(), 1).unwrap();
+    let short = b.reserve_bytes(id, 3).unwrap();
+    let previous = b.reserve_bytes(id, 4).unwrap();
+    let payload = b.reserve_payload(id, 4).unwrap();
+    let refuse = |receive, expected| {
+        assert!(matches!(
+            queue.claim(id, pull, &b, receive, request, Slow),
+            Err(DeliveryError::Cage(error)) if error == expected
+        ));
+        assert!(request.current().unwrap().is_none());
+        assert_eq!(
+            queue.peek(id, pull, Slow),
+            Ok(QueueObservation::Ready {
+                message: original,
+                length: 4
+            })
+        );
+    };
+    refuse(foreign, cage::Error::TypeMismatch);
+    refuse(short, cage::Error::Capacity);
+    refuse(payload, cage::Error::TypeMismatch);
     assert!(matches!(
-        queue.claim(id, pull, &b, foreign, request, Slow),
-        Err(DeliveryError::Cage(cage::Error::TypeMismatch))
+        b.receipts().payload_result(previous),
+        Err(cage::Error::TypeMismatch)
     ));
-    let target = b.reserve_bytes(id, 4).unwrap();
+    assert_eq!(
+        b.receipts().bytes_result(payload),
+        Err(cage::Error::TypeMismatch)
+    );
+    for (receive, expected) in [
+        (foreign, cage::Error::TypeMismatch),
+        (short, cage::Error::Capacity),
+        (previous, cage::Error::Cancelled),
+        (payload, cage::Error::TypeMismatch),
+    ] {
+        assert_eq!(b.receipts().cancel(receive), Ok(cage::Cancel::Cancelled));
+        refuse(receive, expected);
+        b.receipts().forget(receive).unwrap();
+    }
+    let target = b.reserve_bytes(id, 5).unwrap();
+    let slot = |r| cage::LocalReceive::from(r).slot();
+    assert_eq!(slot(foreign), slot(target));
+    refuse(foreign, cage::Error::TypeMismatch);
+    refuse(short, cage::Error::Capacity);
+    refuse(previous, cage::Error::StaleReceive);
+    refuse(payload, cage::Error::TypeMismatch);
+    assert_eq!(b.receipts().bytes_result(target), Ok(None));
     let restored = queue.claim(id, pull, &b, target, request, Slow).unwrap();
     assert!(
         restored != key,
