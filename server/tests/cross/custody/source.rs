@@ -71,6 +71,10 @@ fn failed_preparation_reuse_and_exhaustion_keep_the_original_source_history() {
         })
         .unwrap();
     assert_eq!(first.observe(), Ok(Use::Starting(7)));
+    // A Seat already supplies the exact Deck. The retained position must
+    // still distinguish reissue on that same Deck and permanent source.
+    let retained = first.position();
+    assert!(Binding::new(deck, retained) == first);
     let mut plan = space.plan();
     first.plan(&mut plan).unwrap();
     plan.acquire(TurnMode::Slow, |held| {
@@ -81,6 +85,12 @@ fn failed_preparation_reuse_and_exhaustion_keep_the_original_source_history() {
         assert_eq!(first.link().source(), next.link().source());
         assert_ne!(first.link().generation, next.link().generation);
         next.publish(held, Residence::Starting(7));
+        assert!(next != Binding::new(deck, retained));
+        assert!(matches!(
+            Binding::new(deck, retained).state(held),
+            Err(Error::Gone)
+        ));
+        assert!(Binding::new(deck, next.position()).state(held).is_ok());
         assert!(matches!(first.state(held), Err(Error::Gone)));
         assert!(matches!(next.take(held), Residence::Starting(7)));
         held.access(&source.state).unwrap().generation = Some(Generation::LAST);

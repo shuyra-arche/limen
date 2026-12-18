@@ -54,10 +54,7 @@ impl<'a> Parked<'a> {
         let deck = self.wait.notice.target().deck;
         self.units.state.acquire(|u| {
             let b = u.live_binding(original)?;
-            b.memory
-                .deck()
-                .filter(|id| *id == deck)
-                .and(b.memory.native())
+            b.native()
                 .filter(|native| native.deck() == deck)
                 .ok_or(Error::Gone)
         })?
@@ -90,7 +87,7 @@ impl<'a> Parked<'a> {
     fn matches_binding(&self, unit: &KernelBinding, binding: &Binding) -> bool {
         unit.fault()
             .is_some_and(|slot| core::ptr::eq(slot, self.slot))
-            && unit.memory.native().map(|origin| origin.link()) == Some(binding.link())
+            && unit.native() == Some(*binding)
     }
 
     fn matches_continuation(
@@ -115,7 +112,7 @@ impl<'a> Parked<'a> {
     ) -> Result<RecoveryAttempt, Error> {
         let binding = self.binding()?;
         let retry = binding
-            .logical
+            .deck()
             .owner()
             .prepare_fault_retry(&self.wait.notice)?;
         let mut space =
@@ -145,7 +142,7 @@ impl<'a> Parked<'a> {
         let original = self.wait.notice.occupancy;
         let binding = self.binding()?;
         let result = binding
-            .logical
+            .deck()
             .owner()
             .with_recovery_ready::<{ 7 + VIEW_TURNS + pend::CHAIN_TURNS }, _>(
                 self.wait.notice.attempt(),
@@ -218,7 +215,7 @@ impl<'a> Parked<'a> {
         let binding = self.binding()?;
         let native = binding.native()?;
         let result = binding
-            .logical
+            .deck()
             .owner()
             .with_recovery_ready::<{ 5 + VIEW_TURNS + pend::CHAIN_TURNS }, _>(
                 self.wait.notice.attempt(),
@@ -249,7 +246,6 @@ impl<'a> Parked<'a> {
                     let (b, frame) = units.live(original.unit())?;
                     if !self.matches_binding(b, &binding)
                         || !b.affinity.fixed(id)
-                        || b.memory.deck() != Some(binding.deck())
                         || !unsafe { local.permits_fault_resume(frame, self.wait.report, native) }
                     {
                         return Err(Error::Protection);
@@ -305,7 +301,7 @@ impl<'a> Parked<'a> {
         let binding = self.binding()?;
         let mut space = TurnWorkspace::<5>::new();
         let mut plan = space.plan();
-        plan.insert(binding.logical.state()).expect("original Nest");
+        plan.insert(binding.deck().state()).expect("original Nest");
         plan.insert(&self.units.state).expect("Unit");
         plan.insert(&self.room.state).expect("Room");
         plan.insert(&sign.deadlines).expect("Sign");
@@ -333,7 +329,7 @@ impl<'a> Parked<'a> {
                     Decision::SourceShut => {
                         if !super::ending::source_shut(
                             held,
-                            binding.logical,
+                            binding.deck(),
                             self.wait.notice.target().span,
                         )? {
                             return Err(Error::Busy);
@@ -362,7 +358,7 @@ impl<'a> Parked<'a> {
             room.cancel_ready(original.unit())
                 .expect("settled original admission");
             binding
-                .logical
+                .deck()
                 .owner()
                 .close_fault_attempt(self.wait.notice.attempt().request, held);
             held.access(&self.units.state)

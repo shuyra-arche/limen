@@ -6,13 +6,14 @@ use {
         basis::{
             cell::table::CellPage,
             nest::{
-                DeckId, DeckPermit, Error, LinkId, NestStorage, Phase, PierId, ProjectRequest,
-                ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput, ViewId,
-                ViewProgress,
+                DeckId, DeckPermit, Error, LinkId, NestStorage, Phase, PierId, PreparedSeat,
+                ProjectRequest, ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput,
+                ViewId, ViewProgress,
             },
+            unit::KernelBinding,
         },
         utils::{
-            identity::treaty::{Generation, LocalPosition},
+            identity::treaty::{Generation, LocalPosition, Location},
             sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
         },
     },
@@ -63,7 +64,7 @@ pub struct Source {
 
 /// A custody already identifies its Deck. Only its original source and
 /// issuance must survive independently of that Deck.
-pub(in crate::cross::custody) type SourcePosition = (&'static Source, Generation);
+pub(in crate::cross::custody) type SourcePosition = Binding<()>;
 
 impl Source {
     pub const fn new(qualification: &'static Qualification) -> Self {
@@ -95,49 +96,82 @@ impl Source {
             return Err(Error::Busy);
         }
         let generation = slot.next_generation().ok_or(Error::Exhausted)?;
-        Ok(Binding::new(logical, (self, generation)))
+        Ok(Binding::at(logical, self, generation))
     }
 }
 
 /// A retained actual execution source, paired with its exact logical relation.
 /// It cannot be constructed from a Deck identifier or observation.
-#[derive(Clone, Copy)]
-pub struct Binding {
-    pub(crate) logical: DeckId,
-    source: &'static Source,
-    generation: Generation,
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Binding<D = DeckId> {
+    logical: D,
+    source: Location<Source>,
 }
+
+// A Unit has one original Seat. Keep only the sealed source position
+// beside it. An arbitrary Deck or public LinkId cannot construct a Binding.
+impl<Entry> KernelBinding<Entry, Binding<()>> {
+    pub(crate) fn native(&self) -> Option<Binding> {
+        self.retained_seat()
+            .map(|(deck, position)| Binding::new(deck, *position))
+    }
+}
+
 impl Binding {
-    pub(in crate::cross::custody) fn new(
-        logical: DeckId,
-        (source, generation): SourcePosition,
-    ) -> Self {
+    fn at(logical: DeckId, storage: &'static Source, generation: Generation) -> Self {
         Self {
             logical,
-            source,
-            generation,
+            source: Location {
+                storage,
+                generation,
+            },
+        }
+    }
+    pub(in crate::cross::custody) fn new(logical: DeckId, position: SourcePosition) -> Self {
+        Self {
+            logical,
+            source: position.source,
         }
     }
     pub(in crate::cross::custody) fn position(self) -> SourcePosition {
-        (self.source, self.generation)
+        Binding {
+            logical: (),
+            source: self.source,
+        }
     }
+
+    /// Only the original prepared Seat can accept this source, in the
+    /// same Turn as publication of the Unit.
+    pub(crate) fn publish_seat<Entry>(
+        self,
+        held: &mut TurnAccess<'_>,
+        prepared: PreparedSeat,
+        unit: &mut KernelBinding<Entry, Binding<()>>,
+    ) {
+        assert_eq!(prepared.deck(), self.deck());
+        unit.retain_seat(prepared.publish(held), self.position());
+    }
+
     pub(crate) fn link(self) -> LinkId {
         LinkId {
             deck: self.deck(),
-            generation: self.generation,
+            generation: self.source.generation,
             source: PierId {
                 qualification: self.qualification().id(),
-                slot: NonZeroUsize::new(ptr::from_ref(self.source).addr()).expect("stable source"),
+                slot: NonZeroUsize::new(ptr::from_ref(self.source.storage).addr())
+                    .expect("stable source"),
             },
         }
     }
     // Publish once after all fallible checks in the original joint Turn.
     // An occupied position always has an actual residence.
     pub(super) fn publish(self, held: &mut TurnAccess<'_>, residence: Residence) {
-        let slot = held.access(&self.source.state).expect("original source");
+        let slot = held
+            .access(&self.source.storage.state)
+            .expect("original source");
         assert!(slot.state.is_none());
         slot.advance(
-            self.generation,
+            self.source.generation,
             Some(SourceState {
                 deck: self.deck(),
                 residence,
@@ -150,7 +184,7 @@ impl Binding {
         self,
         slot: &mut LocalPosition<Option<SourceState>>,
     ) -> Result<&mut SourceState, Error> {
-        if slot.generation != Some(self.generation) {
+        if slot.generation != Some(self.source.generation) {
             return Err(Error::Gone);
         }
         slot.state
@@ -162,13 +196,18 @@ impl Binding {
         self,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a mut SourceState, Error> {
-        self.current(held.access(&self.source.state).expect("original source"))
+        self.current(
+            held.access(&self.source.storage.state)
+                .expect("original source"),
+        )
     }
     pub(in crate::cross::custody) fn install(self, held: &mut TurnAccess<'_>, native: Context) {
         self.publish(held, Residence::Installed(native));
     }
     pub(super) fn take(self, held: &mut TurnAccess<'_>) -> Residence {
-        let slot = held.access(&self.source.state).expect("original source");
+        let slot = held
+            .access(&self.source.storage.state)
+            .expect("original source");
         let state = self
             .current(slot)
             .expect("original source generation and Deck");
@@ -186,7 +225,7 @@ impl Binding {
                 && peer.returned()
             {
                 let state = held.access(logical.state()).expect("Nest");
-                let id = peer_link(logical, self.source.qualification(), peer);
+                let id = peer_link(logical, self.source.storage.qualification(), peer);
                 let slot = state.link(id)?.0;
                 state.detach_link(slot, id);
                 self.state(held)?.peers[index] = None;
@@ -238,12 +277,12 @@ impl Binding {
         self.logical
     }
     pub(crate) fn qualification(self) -> &'static Qualification {
-        self.source.qualification()
+        self.source.storage.qualification()
     }
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         plan.insert(self.logical.state())
             .map_err(|_| Error::Capacity)?;
-        self.source.plan(plan)
+        self.source.storage.plan(plan)
     }
     pub(crate) fn native_held(
         self,
@@ -372,7 +411,7 @@ pub enum Use {
 }
 impl Binding {
     pub(super) fn observe(self) -> Result<Use, Error> {
-        self.source.state.acquire(|slot| {
+        self.source.storage.state.acquire(|slot| {
             Ok(match &self.current(slot)?.residence {
                 Residence::Offered { processor, .. } => Use::Offered(*processor),
                 Residence::Starting(p) => Use::Starting(*p),
@@ -411,7 +450,7 @@ impl Binding {
             }
             id.check_open(held)?;
             let slot = held.access(&source.state).expect("source");
-            let original = Binding::new(id, (source, slot.generation.ok_or(Error::Gone)?));
+            let original = Binding::at(id, source, slot.generation.ok_or(Error::Gone)?);
             let state = original.current(slot)?;
             if !matches!(state.residence, Residence::Offered{processor:p,..} if p==processor) {
                 return Err(Error::Scope);

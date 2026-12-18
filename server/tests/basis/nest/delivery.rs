@@ -121,7 +121,7 @@ fn publish(
     permit: HoldingAccess<DeckPermit>,
     occupancy: Occupancy,
 ) -> Result<FaultNotice, nest::Error> {
-    let target = binding.logical.fault_target(
+    let target = binding.deck().fault_target(
         terms.address,
         terms.access,
         binding.qualification(),
@@ -155,7 +155,7 @@ fn submit(
 }
 
 fn retry(binding: Binding, original: &FaultNotice) -> Result<FaultNotice, nest::Error> {
-    let retry = binding.logical.owner().prepare_fault_retry(original)?;
+    let retry = binding.deck().owner().prepare_fault_retry(original)?;
     let mut space = TurnWorkspace::<TURNS>::new();
     let mut pins = [const { None }; PINS];
     let mut plan = space.plan_with_pins(&mut pins);
@@ -233,7 +233,7 @@ pub fn check_delivery(
         (Privilege::User, false, nest::Error::Scope),
     ] {
         let mut inspected = false;
-        let result = binding.logical.fault_target(
+        let result = binding.deck().fault_target(
             terms.address,
             terms.access,
             binding.qualification(),
@@ -346,7 +346,7 @@ pub fn check_delivery(
 
     let stale_retry = nest.prepare_fault_retry(&next).unwrap();
     let stale_route = binding
-        .logical
+        .deck()
         .fault_target(
             terms.address,
             terms.access,
@@ -516,7 +516,7 @@ fn check_fifo(
     static OBJECT: ObjectSlot<delivery::Owner> = ObjectSlot::new();
     static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
     static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
-    let nest = binding.logical.owner();
+    let nest = binding.deck().owner();
     let home = HOME.create().unwrap();
     // The enclosing single-use fixture owns both arrays. Each pair is
     // installed once. Only the original Cage and settled supplies recur.

@@ -264,6 +264,10 @@ impl super::Deck {
 }
 
 impl PreparedSeat {
+    pub(crate) fn deck(&self) -> DeckId {
+        self.deck
+    }
+
     /// Publish only in the joint Unit commit after rechecking native admission.
     pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> Seat {
         let Self {

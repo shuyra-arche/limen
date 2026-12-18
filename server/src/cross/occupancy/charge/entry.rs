@@ -218,7 +218,7 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                 let (binding, _) = units.live(candidate.unit())?;
                 match binding.entry {
                     ExecutionEntry::Kernel(_) | ExecutionEntry::User8004(_) => {
-                        Ok::<_, Error>(binding.memory.native())
+                        Ok::<_, Error>(binding.native())
                     }
                     ExecutionEntry::FundedPeer(_) => Err(Error::Unsupported),
                 }
@@ -286,7 +286,7 @@ fn prepare_for<const N: usize, const TURNS: usize>(
             }
             let (span, segment) = match (route, binding.entry) {
                 (Route::Local, ExecutionEntry::Kernel(_)) => {
-                    if binding.memory.native().map(|memory| memory.link()) != link {
+                    if binding.native().map(Binding::link) != link {
                         return Err(Error::Protection);
                     }
                     let (begin, end) = binding.span.ok_or(Error::State)?;
@@ -298,7 +298,7 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                 }
                 (Route::Local, ExecutionEntry::User8004(_)) => {
                     if !native.is_some_and(treaty::user::funded_supported)
-                        || binding.memory.native().map(|memory| memory.link()) != link
+                        || binding.native().map(Binding::link) != link
                         || unsafe { context.suspended() }
                     {
                         return Err(Error::Unsupported);
@@ -306,10 +306,7 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                     (None, false)
                 }
                 (Route::Peer { home, target, .. }, ExecutionEntry::FundedPeer(bounded)) => {
-                    if bounded.home != home.link()
-                        || binding.memory.native().map(|memory| memory.link())
-                            != Some(target.link())
-                    {
+                    if bounded.home != home.link() || binding.native() != Some(*target) {
                         return Err(Error::Protection);
                     }
                     if bounded.tail > stop.start
@@ -453,7 +450,7 @@ impl Prepared {
             let (binding, context) = units.live(occupancy.unit())?;
             let link = self.memory.map(|memory| memory.link());
             if binding.class != Class::Funded(fund)
-                || binding.memory.native().map(|memory| memory.link()) != link
+                || binding.native().map(Binding::link) != link
                 || room
                     .fund(binding.affinity.original().ok_or(Error::State)?, fund)?
                     .link
@@ -710,7 +707,7 @@ impl Prepared {
                 || binding.class != Class::Funded(fund)
                 || entry.home != home.link()
                 || room.fund(processor, fund)?.link != Some(home.link())
-                || binding.memory.native().map(|memory| memory.link()) != Some(target.link())
+                || binding.native() != Some(target)
                 || !core::ptr::eq(context, self.context)
             {
                 return Err(Error::Protection);

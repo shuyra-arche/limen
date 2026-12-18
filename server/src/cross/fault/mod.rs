@@ -57,7 +57,7 @@ impl Current {
         let native = self
             .units
             .state
-            .acquire(|units| units.live(self.id())?.0.memory.native().ok_or(Error::State))??;
+            .acquire(|units| units.live(self.id())?.0.native().ok_or(Error::State))??;
         let mut space = TurnWorkspace::<6>::new();
         let mut plan = space.plan();
         plan.insert(&self.units.state).expect("Unit");
@@ -73,10 +73,7 @@ impl Current {
                 .access(&self.units.state)
                 .expect("Unit")
                 .live_binding(self.id())?;
-            if binding.memory.deck() != Some(native.deck())
-                || binding.memory.native().map(|origin| origin.link()) != Some(native.link())
-                || binding.fault().is_some()
-            {
+            if binding.native() != Some(native) || binding.fault().is_some() {
                 return Err(Error::State);
             }
             self.units.bind_fault(
@@ -122,12 +119,7 @@ impl<'a> Stopped<'a> {
                 treaty::PageFaultOrigin::User => Error::Unsupported,
                 treaty::PageFaultOrigin::Supervisor => Error::State,
             })?;
-            let native = binding.memory.native().ok_or(Error::State)?;
-            // Binding publication has already checked both sides, and
-            // neither can be independently replaced while the Unit lives.
-            if binding.memory.deck() != Some(native.deck()) {
-                return Err(Error::State);
-            }
+            let native = binding.native().ok_or(Error::State)?;
             Ok::<_, Error>((native, slot))
         })??;
         Ok(Self {
@@ -248,7 +240,7 @@ impl<'a> Stopped<'a> {
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
             if !binding.fault().is_some_and(|f| core::ptr::eq(f, self.slot))
-                || binding.memory.native().map(|native| native.link()) != Some(self.native.link())
+                || binding.native() != Some(self.native)
             {
                 return Err(Error::Gone);
             }
@@ -325,8 +317,7 @@ impl<'a> Stopped<'a> {
                 .access(&self.units.state)
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
-            if binding.memory.deck() != Some(self.native.deck())
-                || binding.memory.native().map(|native| native.link()) != Some(self.native.link())
+            if binding.native() != Some(self.native)
                 || !binding.fault().is_some_and(|p| core::ptr::eq(p, self.slot))
             {
                 return Err(Error::Gone);
@@ -394,7 +385,7 @@ pub(in crate::cross) fn settle_ending(
         let Some(slot) = b.fault() else {
             return Ok(None);
         };
-        let memory = b.memory.deck().ok_or(RetirementError::State)?;
+        let memory = b.deck().ok_or(RetirementError::State)?;
         u.ending_binding(unit)?;
         Ok(Some((slot, memory)))
     })??;
@@ -440,9 +431,7 @@ impl Current {
         let continuation = with_unit_room(self.units, self.room, |units, room| {
             room.check_occupied(running.occupancy)?;
             let (binding, continuation) = units.live(self.id())?;
-            if binding.memory.deck().is_none()
-                || binding.extension.is_some()
-                || binding.affinity.paired()
+            if binding.deck().is_none() || binding.extension.is_some() || binding.affinity.paired()
             {
                 return Err(Error::Unsupported);
             }

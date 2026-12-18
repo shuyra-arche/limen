@@ -750,7 +750,7 @@ fn publish_deck<'a, const N: usize>(
     if units.profile != KernelProfile::Deck {
         return Err(Error::Unsupported);
     }
-    let views = memory.logical.unit_views(memory.qualification())?;
+    let views = memory.deck().unit_views(memory.qualification())?;
     let mut pins = [const { None }; UNIT_VIEW_PINS + HOLDING_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     views.plan(&mut plan)?;
@@ -826,7 +826,7 @@ fn publish_deck<'a, const N: usize>(
         if native.processor() != affinity.get() {
             return Err(crate::basis::nest::Error::Scope.into());
         }
-        views.refresh_for_unit(memory.logical, held, unit)?;
+        views.refresh_for_unit(memory.deck(), held, unit)?;
         let created = commit_binding(held, units, unit, binding, space, Some(memory), origin)?;
         bind_user_recovery(held, units, unit, &admission);
         Ok(created)
@@ -862,7 +862,7 @@ fn qualify_deck_grant(
         if recovery.clock.sample().ok_or(Error::State)?.count() >= recovery.deadline {
             return Err(Error::State);
         }
-        let state = held.access(memory.logical.state()).expect("original Nest");
+        let state = held.access(memory.deck().state()).expect("original Nest");
         let (_, privilege) = state
             .projection_source(Some(recovery.span), memory.deck())?
             .ok_or(crate::basis::nest::Error::Scope)?;

@@ -118,7 +118,7 @@ pub unsafe fn stop_ready_fixed(
             .access_pair(&units.state, &room.state)
             .expect("original owners");
         let (binding, _) = units.live(unit)?;
-        if binding.memory.deck() != Some(deck) {
+        if binding.deck() != Some(deck) {
             return Err(Error::State);
         }
         room.cancel_ready(unit)?;
@@ -147,7 +147,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
     let (memory, space) = units.state.acquire(|units| {
         Ok::<_, unit::Error>(units.binding(unit)?.map_or((None, None), |binding| {
             (
-                binding.memory.deck(),
+                binding.deck(),
                 binding.cage.as_ref().map(cage::Binding::reference),
             )
         }))

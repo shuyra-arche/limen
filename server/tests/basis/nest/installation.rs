@@ -12,9 +12,10 @@ use crate::{
 pub fn check_replaced_binding(old: Binding, current: Binding) {
     assert_eq!(old.deck(), current.deck());
     assert_eq!(
-        old.source as *const _,
-        current.source as *const _
+        old.source.storage as *const _,
+        current.source.storage as *const _
     );
+    assert!(old != current);
     assert_ne!(old.link(), current.link());
     assert_eq!(old.native(), Err(Error::Gone));
     assert!(current.native().unwrap().is_current());
@@ -22,7 +23,8 @@ pub fn check_replaced_binding(old: Binding, current: Binding) {
 
 pub fn check_unchanged_binding(old: Binding, current: Binding) {
     assert_eq!(old.deck(), current.deck());
-    assert!(core::ptr::eq(old.source, current.source));
+    assert!(core::ptr::eq(old.source.storage, current.source.storage));
+    assert!(old == current);
     assert_eq!(old.link(), current.link());
     let installed = old.native().unwrap();
     assert_eq!(current.native(), Ok(installed));
@@ -76,9 +78,13 @@ pub unsafe fn close_installation(
         assert_eq!(installed, root_id);
         assert!(current.is_current());
         assert_eq!(local.control.processor(), Some(current.processor()));
-        assert_eq!(original.observe(), Ok(super::Use::Withdrawing(current.processor())));
+        assert_eq!(
+            original.observe(),
+            Ok(super::Use::Withdrawing(current.processor()))
+        );
         original
             .source
+            .storage
             .state
             .acquire(|state| {
                 let state = original.current(state).unwrap();
@@ -100,6 +106,7 @@ pub unsafe fn close_installation(
     }
     original
         .source
+        .storage
         .state
         .acquire(|state| {
             let state = original.current(state).unwrap();
@@ -135,6 +142,7 @@ pub fn check_closed_qualification(nest: &'static NestStorage, slot: &'static Dec
     let original = *owner;
     original
         .source
+        .storage
         .state
         .acquire(|state| {
             let state = original.current(state).unwrap();

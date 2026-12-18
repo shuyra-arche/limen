@@ -164,7 +164,7 @@ impl Request {
         }
         views
             .expect("original Deck views")
-            .refresh_for_unit(memory.logical, held, id)?;
+            .refresh_for_unit(memory.deck(), held, id)?;
         Ok(())
     }
 
@@ -490,7 +490,7 @@ fn cancel(key: CreateKey, owner: Option<&PreparedUnit>) -> Result<(), Error> {
                 Ok(Some((
                     request.units,
                     request.cage,
-                    request.memory.map(|memory| memory.logical),
+                    request.memory.map(Binding::deck),
                 )))
             }
             Stage::Cancelled if owner.is_none() => Ok(None),
@@ -575,7 +575,7 @@ fn with_deck<R>(
     memory: Binding,
     operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
 ) -> Result<R, Error> {
-    let views = memory.logical.unit_views(memory.qualification())?;
+    let views = memory.deck().unit_views(memory.qualification())?;
     with_workspace::<
         { 6 + UNIT_VIEW_TURNS + ISSUE_TURNS + 3 * HOLDING_TURNS },
         { 3 * HOLDING_PINS + UNIT_VIEW_PINS },

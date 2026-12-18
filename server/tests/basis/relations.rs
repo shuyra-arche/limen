@@ -195,3 +195,27 @@ pub fn duplicate_fault_custody(owner: nest::delivery::Owner, close: nest::delive
     let _pair = (owner, close);
     let _again = (owner, close);
 }
+
+#[cfg(contract = "basis-native-source")]
+pub fn rebind_source(binding: limen_server::cross::custody::internal::Binding) {
+    let _ = binding.logical;
+    let _ = binding.source;
+}
+
+#[cfg(contract = "basis-native-issuer")]
+pub fn issue_source(binding: limen_server::cross::custody::internal::Binding) {
+    use limen_server::cross::custody::internal::Binding;
+    let _ = Binding::at;
+    let _ = Binding::new;
+    let _ = binding.position();
+}
+
+#[cfg(contract = "basis-native-position")]
+pub fn exchange_source(
+    binding: limen_server::cross::custody::internal::Binding,
+    position: limen_server::cross::custody::internal::Binding<()>,
+) {
+    use limen_server::cross::custody::internal::Binding;
+    let _: Binding = position;
+    let _: Binding<()> = binding;
+}

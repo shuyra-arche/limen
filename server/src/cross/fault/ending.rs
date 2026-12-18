@@ -102,7 +102,7 @@ fn end_stopped(
     let report = receipt.page_fault().ok_or(Error::State)?;
     let origin = units.state.acquire(|u| {
         let binding = u.binding(occupancy.unit())?.ok_or(Error::Gone)?;
-        Ok::<_, Error>(binding.fault().zip(binding.memory.deck()))
+        Ok::<_, Error>(binding.fault().zip(binding.deck()))
     })??;
     let mut space = TurnWorkspace::<4>::new();
     let mut plan = space.plan();

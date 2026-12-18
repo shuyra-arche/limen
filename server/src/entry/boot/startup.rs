@@ -142,9 +142,6 @@ impl Startup {
         unit.cage.is_some()
             && unit.class == Class::Ordinary
             && unit.affinity.fixed(major)
-            && unit
-                .memory
-                .native()
-                .is_some_and(|binding| binding.link() == expected.link())
+            && unit.native() == Some(expected)
     }
 }

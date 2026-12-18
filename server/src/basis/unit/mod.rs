@@ -17,8 +17,8 @@ mod supervision;
 
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{PermitError, PublishedUnit, UnitPermit, UnitRights};
+pub(crate) use binding::Affinity;
 pub use binding::KernelBinding;
-pub(crate) use binding::{Affinity, ExecutionMemory};
 pub(in crate::basis) use continuation::LeaveSeal;
 #[cfg(test)]
 pub(in crate::basis) use continuation::TEST_SEAL;

@@ -89,7 +89,7 @@ impl Current {
         let running = self.running()?;
         let binding = self.units.state.acquire(|units| {
             let (unit, _) = units.live(running.occupancy.unit())?;
-            unit.memory.native().ok_or(Error::Unsupported)
+            unit.native().ok_or(Error::Unsupported)
         })??;
         Ok(BufferAccess {
             current: self,
@@ -133,13 +133,7 @@ impl BufferAccess<'_> {
             .expect("original owners");
         room.check_continuing(occupancy)?;
         if !self.running.local.on_stack(units.stack_range(unit)?)
-            || units
-                .live(unit)?
-                .0
-                .memory
-                .native()
-                .map(|actual| actual.link())
-                != Some(self.binding.link())
+            || units.live(unit)?.0.native() != Some(self.binding)
         {
             return Err(Error::Protection);
         }
@@ -308,7 +302,7 @@ impl Current {
         }
         let view = access
             .binding
-            .logical
+            .deck()
             .buffer_view(address)
             .map_err(|_| Error::Protection)?;
         let mut work = TurnWorkspace::<{ VIEW_TURNS + 4 }>::new();
@@ -326,7 +320,7 @@ impl Current {
             };
             let (position, word) = view
                 .with_buffer_word(
-                    access.binding.logical,
+                    access.binding.deck(),
                     access.running.occupancy.unit(),
                     held,
                     address,

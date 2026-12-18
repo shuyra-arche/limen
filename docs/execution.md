@@ -232,15 +232,19 @@ the original stopped receipt. After Vacate it can stop only the immediately
 following Ready generation while the captured frame remains suspended.
 A later cooperative Yield cannot reuse that evidence.
 
-The Unit stores one `ExecutionMemory`: the trusted `Direct` profile or a
-`Deck` with its original `Seat` and exact native association.
-The logical reference and native association cannot be independently absent
-or replaced during the published Unit's lifetime. The Deck owner still
-owns logical state and Metal owns the actual installed machine state;
-dispatch revalidates both under the joint protection after any snapshot.
-`Direct` retains the trusted entry's actual resident code, stack and machine
-profile obligations. It does not admit arbitrary direct execution. Cage
-custody and optional native segment supply remain independent relationships.
+The published Unit holds an optional pair of the original Seat and the
+sealed native source position. The Seat supplies the exact Deck for both
+dispatch and final release. Publication checks that the prepared Seat
+belongs to the native binding's Deck. Neither half can change during the
+Unit's lifetime. The same source on the same Deck can be issued again,
+so its storage and generation remain part of the binding. A public Link
+observation cannot construct this pair. Dispatch revalidates both the
+original logical relationship and the actual machine state under joint
+protection after any snapshot.
+
+With no Seat the trusted entry retains its resident code, stack and
+machine profile obligations for direct execution. Cage custody and
+optional native segment supply remain independent relationships.
 
 ### Staged Kernel creation
 
