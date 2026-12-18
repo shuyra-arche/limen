@@ -83,22 +83,8 @@ impl ParentLocator {
     }
 }
 
-enum Gate {
-    Opened,
-    Closed,
-}
-
-impl Gate {
-    fn check_open(&self) -> Result<(), Error> {
-        match self {
-            Self::Opened => Ok(()),
-            Self::Closed => Err(Error::Revoked),
-        }
-    }
-}
-
 pub(super) struct Branch {
-    gate: Gate,
+    open: bool,
     // Discovery can stop before the retained upstream dependency settles.
     pub(super) parent_indexed: bool,
     // Only children no longer in the index can contribute here. Detachment
@@ -113,7 +99,7 @@ impl Branch {
     pub(super) fn new(parent_indexed: bool) -> Self {
         Self {
             parent_indexed,
-            gate: Gate::Opened,
+            open: true,
             detached_children: 0,
             children: Index::new(),
             uses: Index::new(),
@@ -121,10 +107,14 @@ impl Branch {
         }
     }
     pub(super) fn check_open(&self) -> Result<(), Error> {
-        self.gate.check_open()
+        if self.open {
+            Ok(())
+        } else {
+            Err(Error::Revoked)
+        }
     }
     pub(super) fn close(&mut self) {
-        self.gate = Gate::Closed
+        self.open = false
     }
     /// Handed-off uses still count until their owners unregister them.
     fn edges_settled(&self) -> bool {
@@ -137,12 +127,12 @@ impl Branch {
 }
 
 impl NodeAccess<'_> {
-    fn children(&mut self) -> index::Access<'_, PendLocator, CHILDREN> {
-        self.state.branch.children.access()
+    fn children(&mut self) -> &mut Index<PendLocator, CHILDREN> {
+        &mut self.state.branch.children
     }
 
-    fn uses(&mut self) -> index::Access<'_, UseTarget, USES> {
-        self.state.branch.uses.access()
+    fn uses(&mut self) -> &mut Index<UseTarget, USES> {
+        &mut self.state.branch.uses
     }
 }
 

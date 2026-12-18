@@ -105,16 +105,6 @@ impl<T: Relation, const N: usize> Index<T, N> {
     pub(super) fn is_empty(&self) -> bool {
         self.count == 0
     }
-
-    pub(super) fn access(&mut self) -> Access<'_, T, N> {
-        Access { index: self }
-    }
-}
-
-/// A scoped view of the actual index and its original physical supply, under
-/// the same Node Turn. It does not create another relation or retain a lock.
-pub(super) struct Access<'a, T, const N: usize> {
-    index: &'a mut Index<T, N>,
 }
 
 pub(super) struct RemovedEdge(Material);
@@ -127,13 +117,13 @@ impl RemovedEdge {
     }
 }
 
-impl<T: Relation, const N: usize> Access<'_, T, N> {
+impl<T: Relation, const N: usize> Index<T, N> {
     pub(super) fn prepare(&self) -> Result<Position, super::Error> {
         self.prepare_after(0)
     }
 
     pub(super) fn prepare_after(&self, earlier: usize) -> Result<Position, super::Error> {
-        let count = usize::from(self.index.count)
+        let count = usize::from(self.count)
             .checked_add(earlier)
             .ok_or(super::Error::Capacity)?;
         if count >= N {
@@ -145,7 +135,6 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
             .and_then(|count| count.checked_add(1))
             .ok_or(super::Error::OrdinalExhausted)?;
         let ordinal = self
-            .index
             .last
             .checked_add(distance)
             .ok_or(super::Error::OrdinalExhausted)?;
@@ -153,15 +142,15 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
     }
 
     pub(super) fn insert(&mut self, position: Position, value: T, mut material: Material) -> u64 {
-        assert!(usize::from(self.index.count) < N);
-        assert_eq!(self.index.last.checked_add(1), Some(position.ordinal));
-        assert_eq!(position.index, usize::from(self.index.count));
+        assert!(usize::from(self.count) < N);
+        assert_eq!(self.last.checked_add(1), Some(position.ordinal));
+        assert_eq!(position.index, usize::from(self.count));
         assert_eq!(material.get().edge.ordinal, position.ordinal);
         assert!(material.get().edge.value == value.target());
-        material.get_mut().next = self.index.head.take();
-        self.index.head = Some(material);
-        self.index.count += 1;
-        self.index.last = position.ordinal;
+        material.get_mut().next = self.head.take();
+        self.head = Some(material);
+        self.count += 1;
+        self.last = position.ordinal;
         position.ordinal
     }
 
@@ -170,7 +159,7 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
     }
 
     pub(super) fn state(&self, ordinal: u64, value: T) -> Option<EdgeState> {
-        let mut next = self.index.head.as_ref();
+        let mut next = self.head.as_ref();
         while let Some(material) = next {
             let edge = material.get();
             if edge.edge.ordinal == ordinal && edge.edge.value == value.target() {
@@ -182,7 +171,7 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
     }
 
     pub(super) fn hand_off(&mut self, ordinal: u64, value: T) {
-        let mut next = self.index.head.as_mut();
+        let mut next = self.head.as_mut();
         let state = loop {
             let edge = next.expect("original edge").get_mut();
             if edge.edge.ordinal == ordinal && edge.edge.value == value.target() {
@@ -195,7 +184,7 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
     }
 
     pub(super) fn remove_exact(&mut self, ordinal: u64, value: T) -> Option<RemovedEdge> {
-        let mut link = &mut self.index.head;
+        let mut link = &mut self.head;
         let removed = loop {
             let edge = &link.as_ref()?.get().edge;
             if edge.ordinal == ordinal && edge.value == value.target() {
@@ -205,14 +194,14 @@ impl<T: Relation, const N: usize> Access<'_, T, N> {
             }
             link = &mut link.as_mut().expect("original edge").get_mut().next;
         };
-        self.index.count -= 1;
+        self.count -= 1;
         Some(removed)
     }
 
     /// Visit the next exact ordinal, with wraparound. The physical scan is
     /// bounded by the original local quota.
     pub(super) fn next(&self, cursor: &mut u64, state: EdgeState) -> Option<Edge<T>> {
-        let mut next = self.index.head.as_ref();
+        let mut next = self.head.as_ref();
         let mut best: Option<Edge<Target>> = None;
         while let Some(material) = next {
             let entry = material.get();

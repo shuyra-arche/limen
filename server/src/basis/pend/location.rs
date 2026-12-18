@@ -320,9 +320,8 @@ impl PendLocator {
         self.inspect(|node| Ok(node.check_open().is_err()))
     }
 
-    pub(super) fn ancestry(self, probe: Probe) -> Result<Source<PendLocator>, Error> {
+    pub(super) fn grant_source(self, require_holding: bool) -> Result<Source<PendLocator>, Error> {
         self.inspect(|node| {
-            let Probe::Grant { require_holding } = probe;
             node.check_open()?;
             if require_holding && node.holding_count() == 0 {
                 return Err(Error::Exhausted);
@@ -363,7 +362,3 @@ impl PartialEq for PendLocator {
 }
 
 impl Eq for PendLocator {}
-
-pub(super) enum Probe {
-    Grant { require_holding: bool },
-}

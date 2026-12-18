@@ -292,8 +292,8 @@ enum Candidate {
 impl NodeAccess<'_> {
     fn select(&mut self) -> Candidate {
         let node = &mut self.state.branch;
-        let children = node.children.access();
-        let uses = node.uses.access();
+        let children = &node.children;
+        let uses = &node.uses;
         for _ in 0..3 {
             let lane = node.schedule.lane;
             node.schedule.lane = lane.next();

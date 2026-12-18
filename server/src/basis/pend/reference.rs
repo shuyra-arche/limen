@@ -7,7 +7,7 @@ use super::{
     Error,
     dependency::Node,
     holding::{HoldingOwner, Position},
-    location::{PendId, PendLocator, Probe},
+    location::{PendId, PendLocator},
 };
 
 /// An observation can identify the original installation but cannot act on it.
@@ -130,10 +130,7 @@ impl PendLocator {
         // the next inspection. No operation is authorized by these samples.
         let mut current = self;
         for level in 0..super::branch::MAX_DEPTH {
-            let probe = Probe::Grant {
-                require_holding: level == 0,
-            };
-            match current.ancestry(probe) {
+            match current.grant_source(level == 0) {
                 Ok(super::Source::Derived(parent)) => current = parent,
                 Ok(super::Source::Origin(origin)) => {
                     return origin.usable();
