@@ -116,7 +116,6 @@ impl CageLocator {
             shape,
         )?;
         Ok(CopyDelivery {
-            cage: self,
             receive: CopyReceive {
                 receipt,
                 target,
@@ -160,10 +159,7 @@ impl CageOwner {
         if self.0.id() != receive.receipt.cage {
             return Err(Error::StaleReceive);
         }
-        Ok(CopyDelivery {
-            cage: self.0,
-            receive,
-        })
+        Ok(CopyDelivery { receive })
     }
 }
 
@@ -205,17 +201,20 @@ impl CageReceipts {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct CopyDelivery {
-    cage: CageLocator,
     receive: CopyReceive,
 }
 
 impl CopyDelivery {
+    fn cage(&self) -> CageLocator {
+        self.receive.receipt.locator()
+    }
+
     pub(crate) fn identity(self) -> LocalReceive {
         self.receive.receipt
     }
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.cage.plan(plan);
+        self.cage().plan(plan);
     }
 
     pub(crate) fn wants_bytes(self) -> bool {
@@ -234,7 +233,7 @@ impl CopyDelivery {
         if length > self.receive.target.maximum {
             return Err(Error::Capacity);
         }
-        self.original(self.cage.locked(held)?)?;
+        self.original(self.cage().locked(held)?)?;
         Ok(())
     }
 
@@ -247,7 +246,7 @@ impl CopyDelivery {
     /// Cancel the original reservation or establish that its exact identity
     /// has already retired. Never alter a new receive in a recycled slot.
     pub(crate) fn cancel_original(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let state = match self.cage.locked(held) {
+        let state = match self.cage().locked(held) {
             Ok(state) => state,
             Err(Error::Gone) => return Ok(()),
             Err(error) => return Err(error),
@@ -280,7 +279,10 @@ impl CopyDelivery {
         producer: ProducerId,
         bytes: Bytes,
     ) {
-        let state = self.cage.locked(held).expect("preflighted receiving Cage");
+        let state = self
+            .cage()
+            .locked(held)
+            .expect("preflighted receiving Cage");
         state
             .receive(self.receive.receipt)
             .expect("original Bytes receipt")
@@ -307,16 +309,22 @@ impl CopyDelivery {
     }
 
     fn payload_positions(self, held: &mut TurnAccess<'_>) -> Result<[PreparedPosition; 2], Error> {
-        let state = self.cage.locked(held)?;
+        let state = self.cage().locked(held)?;
         let Reservation::Payload(group) = self.original(state)? else {
             return Err(Error::TypeMismatch);
         };
         let [a, b] = group.handles;
-        Ok([self.cage.prepared(a, held)?, self.cage.prepared(b, held)?])
+        Ok([
+            self.cage().prepared(a, held)?,
+            self.cage().prepared(b, held)?,
+        ])
     }
 
     fn publish_payload(self, held: &mut TurnAccess<'_>, producer: ProducerId, payload: PayloadRef) {
-        let state = self.cage.locked(held).expect("preflighted receiving Cage");
+        let state = self
+            .cage()
+            .locked(held)
+            .expect("preflighted receiving Cage");
         let Reservation::Payload(original) = self.original(state).expect("preflighted receive")
         else {
             unreachable!("preflighted Payload positions");
@@ -346,7 +354,7 @@ impl CopyDelivery {
         held: &mut TurnAccess<'_>,
         binding: super::BindingRef,
     ) -> Result<(usize, Option<BytesResult>, Option<[LocalHandle; 2]>), Error> {
-        match self.cage.source_state(held, Some(binding))?.result_for(
+        match self.cage().source_state(held, Some(binding))?.result_for(
             self.receive.receipt,
             Audience::Binding(binding.local()),
             self.receive.shape(),

@@ -180,10 +180,18 @@ impl Default for CageStorage {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CageId {
-    storage: usize,
-    generation: Generation,
+/// An identity carries its original position, but only the Cage can use
+/// that position to plan a delivery. It grants no borrow or binding.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct CageId(CageLocator);
+
+impl core::fmt::Debug for CageId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CageId")
+            .field("storage", &ptr::from_ref(self.0.storage).addr())
+            .field("generation", &self.0.generation)
+            .finish()
+    }
 }
 
 /// An exact locator, without a binding or a counted temporary access.
@@ -202,10 +210,7 @@ impl Eq for CageLocator {}
 
 impl CageLocator {
     pub fn id(self) -> CageId {
-        CageId {
-            storage: ptr::from_ref(self.storage).addr(),
-            generation: self.generation,
-        }
+        CageId(self)
     }
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {

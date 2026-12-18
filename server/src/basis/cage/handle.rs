@@ -145,7 +145,6 @@ impl CageLocator {
         self.storage.state.acquire(|state| {
             self.check(state)?;
             Ok(HandleRelease {
-                reference: self,
                 handle,
                 pend: state.holding(handle)?.locator(),
             })
@@ -156,7 +155,6 @@ impl CageLocator {
 /// Keep the local identity and the exact Pend needed for planning. Rebuild
 /// the position from the original Cage only after binding revalidation.
 pub(crate) struct HandleRelease {
-    reference: CageLocator,
     pub(super) handle: LocalHandle,
     pend: PendLocator,
 }
@@ -175,15 +173,11 @@ impl HandleRelease {
             slot,
             generation: position.generation().expect("original handle"),
         };
-        Some(Self {
-            reference,
-            handle,
-            pend,
-        })
+        Some(Self { handle, pend })
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.reference.plan(plan);
+        self.handle.cage.0.plan(plan);
         self.pend.plan(plan)?;
         Ok(())
     }
@@ -193,7 +187,7 @@ impl HandleRelease {
         held: &mut TurnAccess<'_>,
         binding: Option<BindingRef>,
     ) -> Result<(), Error> {
-        let reference = self.reference;
+        let reference = self.handle.cage.0;
         let state = reference.locked(held)?;
         if let Some(binding) = binding {
             reference.check_binding(state, binding)?;

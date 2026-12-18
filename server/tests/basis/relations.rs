@@ -1,6 +1,6 @@
 //! External Rust boundary of the opaque supplies and typed requests.
 //! Compiled by the existing boot and resource compiler fixture.
-use limen_server::basis::{cell, copy, flat, nest, sign, unit};
+use limen_server::basis::{cage, cell, copy, flat, nest, sign, unit};
 pub static CARE: flat::CareRequest = flat::CareRequest::new();
 pub static SLOT: flat::SlotRequest = flat::SlotRequest::new();
 
@@ -120,7 +120,9 @@ pub fn bypass_group() {
     let _ = flat::RecoverableObject::publish_in;
 }
 
-pub fn original_fault(notice: &nest::FaultNotice) -> (nest::RecoveryAttempt, nest::RecoveryAddress) {
+pub fn original_fault(
+    notice: &nest::FaultNotice,
+) -> (nest::RecoveryAttempt, nest::RecoveryAddress) {
     (notice.attempt(), notice.target())
 }
 
@@ -129,4 +131,20 @@ pub fn change_nest(mut notice: nest::FaultNotice, replacement: nest::RecoveryAtt
     notice.attempt = replacement;
     let _ = notice.span;
     let _ = notice.deck;
+}
+
+#[cfg(contract = "basis-cage-key")]
+pub fn borrow_by_identity(id: cage::CageId) {
+    let _ = id.0;
+}
+
+#[cfg(contract = "basis-cage-roles")]
+pub fn substitute(id: cage::CageId, copy: cage::CopyReceive) {
+    let _: cage::CageLocator = id;
+    let _: cage::CopyDelivery = copy;
+}
+
+pub fn appointed(owner: &cage::CageOwner, copy: cage::CopyReceive) {
+    let _: cage::CageId = owner.reference().id();
+    let _: Result<cage::CopyDelivery, _> = owner.copy_delivery(copy);
 }

@@ -30,6 +30,12 @@ pub struct LocalReceive {
 // The current trusted constructor supplies at most four founding grants.
 pub(crate) const INITIAL_LIMIT: usize = 4;
 
+impl LocalReceive {
+    fn locator(self) -> CageLocator {
+        self.cage.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InitialReceive {
     receipt: LocalReceive,

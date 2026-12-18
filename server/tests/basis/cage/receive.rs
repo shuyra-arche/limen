@@ -124,13 +124,25 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     let old = owner.reserve_grant(super::GrantModes::TRANSFER).unwrap();
     let stale = owner.delivery(old).unwrap();
     owner.receipts().cancel(old).unwrap();
+    let mut work = TurnWorkspace::<5>::new();
+    let mut pins = [const { None }; 4];
+    let mut plan = work.plan_with_pins(&mut pins);
+    grant.plan(&mut plan).unwrap();
+    stale.plan(&mut plan);
+    assert_eq!(
+        plan.acquire(Slow, |held| stale.deliver(
+            held,
+            grant,
+            DeliveryMode::Transfer
+        ))
+        .unwrap(),
+        Err(Error::Cancelled)
+    );
     owner.receipts().forget(old).unwrap();
     let receive = owner.reserve_grant(super::GrantModes::SHARE).unwrap();
     assert_eq!(old.slot, receive.slot);
     assert_ne!(old, receive);
     let local = owner.delivery(receive).unwrap();
-    let mut work = TurnWorkspace::<5>::new();
-    let mut pins = [const { None }; 4];
     let mut plan = work.plan_with_pins(&mut pins);
     grant.plan(&mut plan).unwrap();
     local.plan(&mut plan);
@@ -153,7 +165,12 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
                 local.derive(proof, supply),
                 Err(Error::TypeMismatch)
             ));
-            local.deliver(held, grant, DeliveryMode::Share).unwrap()
+            let handle = local.deliver(held, grant, DeliveryMode::Share).unwrap();
+            assert_eq!(
+                local.deliver(held, grant, DeliveryMode::Share),
+                Err(Error::Delivered)
+            );
+            handle
         })
         .unwrap();
 
@@ -686,7 +703,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     let owner = original_storage.create().unwrap();
     let other = Box::leak(Box::new(CageStorage::new())).create().unwrap();
 
-    let install = |owner: &super::CageOwner| {
+    let install = |owner: &super::CageOwner, stale: Option<super::Delivery>| {
         let receive = owner.reserve().unwrap();
         let target = owner.delivery(receive).unwrap();
         let mut work = TurnWorkspace::<5>::new();
@@ -696,10 +713,16 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         target.plan(&mut plan);
         let handle = plan
             .acquire(Slow, |held| {
+                if let Some(previous) = stale {
+                    assert_eq!(
+                        previous.deliver(held, grant, DeliveryMode::Transfer),
+                        Err(Error::Gone)
+                    );
+                }
                 target.deliver(held, grant, DeliveryMode::Share).unwrap()
             })
             .unwrap();
-        (receive, handle)
+        (receive, handle, target)
     };
 
     let identity = |owner: &super::CageOwner, handle| {
@@ -709,7 +732,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         assert_eq!(access.pend_id(), grant.pend_id());
         access.identity()
     };
-    let (original_receipt, original) = install(&owner);
+    let (original_receipt, original, old_destination) = install(&owner, None);
     let initial = identity(&owner, original);
     assert!(initial == identity(&owner, original));
     let first = owner.expose_handle(original).unwrap();
@@ -722,7 +745,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         CageSource::from_owner(&other).resolve_wire(first),
         Err(SourceError::Cage(Error::StaleHandle))
     );
-    let (other_receipt, other_handle) = install(&other);
+    let (other_receipt, other_handle, _) = install(&other, None);
     assert_eq!(other.expose_handle(other_handle), Ok(first));
     assert!(initial != identity(&other, other_handle));
     assert_eq!(
@@ -739,7 +762,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         CageSource::from_owner(&owner).resolve_wire(first),
         Err(SourceError::Cage(Error::StaleHandle))
     );
-    let (next_receipt, next) = install(&owner);
+    let (next_receipt, next, _) = install(&owner, None);
     assert_eq!(next.slot, original.slot);
     assert_ne!(next.generation, original.generation);
     // The same Pend is back at the same index, with a new generation.
@@ -773,7 +796,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     assert!((0..16).any(|_| owner.advance_close(Slow).unwrap() == CloseProgress::Retired));
 
     let replacement = original_storage.create().unwrap();
-    let (receipt, newest) = install(&replacement);
+    let (receipt, newest, _) = install(&replacement, Some(old_destination));
     // Only the Cage epoch distinguishes these two installations.
     assert_eq!(newest.slot, original.slot);
     assert_eq!(newest.generation, original.generation);
@@ -794,7 +817,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         .state
         .acquire(|state| state.wire_last = u64::MAX)
         .unwrap();
-    let (exhausted_receipt, exhausted) = install(&replacement);
+    let (exhausted_receipt, exhausted, _) = install(&replacement, None);
     assert_ne!(newest.slot, exhausted.slot);
     assert_eq!(newest.generation, exhausted.generation);
     assert!(identity(&replacement, newest) != identity(&replacement, exhausted));
