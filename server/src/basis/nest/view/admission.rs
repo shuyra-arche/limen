@@ -4,9 +4,7 @@ use crate::{
     basis::{
         cell::{self, AdoptedUse},
         flat::RecoveryWindow,
-        nest::{
-            DeckId, Error, LinkId, NestLocator, NestStorage, Phase, PierId, Qualification, State,
-        },
+        nest::{DeckId, Error, LinkId, NestLocator, Phase, PierId, Qualification, State},
         pend::{CHAIN_TURNS, HOLDING_PINS, Registration},
     },
     utils::sync::treaty::{TurnMode, TurnWorkspace},
@@ -65,8 +63,8 @@ impl NestLocator<'static> {
                 view.grants()
             };
             let recovery = match placement {
-                Some(span) if state.recoverable_span(span)? => Some(self.slot),
-                _ => None,
+                Some(span) => state.recoverable_span(span)?,
+                None => false,
             };
             Ok(ViewAdmission {
                 id,
@@ -88,7 +86,7 @@ pub(crate) struct ViewAdmission {
     pub(super) id: ViewId,
     slot: &'static cell::CellStorage,
     grants: [Option<Registration>; 4],
-    recovery: Option<&'static NestStorage>,
+    recovery: bool,
     revision: u64,
     phase: ViewPhase,
     qualification: &'static Qualification,
@@ -137,8 +135,8 @@ impl ViewAdmission {
         plan: &mut crate::utils::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
         self.qualification.plan(plan)?;
-        if let Some(nest) = self.recovery {
-            nest.plan_recovery_view(self.id, plan)?;
+        if self.recovery {
+            self.id.deck().owner().plan_recovery_view(self.id, plan)?;
         }
         self.slot.plan(plan);
         for grant in self.grants.into_iter().flatten() {
@@ -218,14 +216,14 @@ impl ViewAdmission {
         } = *self;
         // The actual owner supplies the original permanent scope and has
         // planned its Turn. A closed scope stops new effects, not settlement.
-        if !ptr::eq(qualification, self.qualification) {
+        if binding.id() != id.memo().nest()
+            || !binding.id().names_storage(binding.slot)
+            || !ptr::eq(qualification, self.qualification)
+        {
             return Err(Error::Scope);
         }
         let scope_open = self.qualification.is_open(held);
-        let mut grant_open = match recovery {
-            Some(_) => binding.check_recovery_view(id, held)?,
-            None => true,
-        };
+        let mut grant_open = !recovery || binding.check_recovery_view(id, held)?;
         for grant in grants.into_iter().flatten() {
             match grant.check_admission(held) {
                 Ok(()) => (),

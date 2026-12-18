@@ -232,14 +232,8 @@ fn deck_issue_and_derivation_settle_the_original_typed_pool() {
         assert_ne!(current, foreign);
         assert_eq!(other.locate(current).observe(), Err(Error::Gone));
         assert_eq!(nest.locate(foreign).observe(), Err(Error::Gone));
-        assert_eq!(
-            close.shut(other, current, TurnMode::Slow),
-            Err(Error::Scope)
-        );
-        assert_eq!(
-            close.acknowledge(other, current, TurnMode::Slow),
-            Err(Error::Scope)
-        );
+        assert_eq!(close.shut(foreign, TurnMode::Slow), Err(Error::Gone));
+        assert_eq!(close.acknowledge(foreign, TurnMode::Slow), Err(Error::Gone));
         assert_eq!(
             deck_close.shut(other, id, TurnMode::Slow),
             Err(Error::Scope)

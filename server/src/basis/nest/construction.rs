@@ -30,20 +30,19 @@ pub struct NestClose {
 
 /// Sole fallback close qualification, delivered to the supplier on detachment.
 pub struct NestOwner {
-    locator: NestLocator<'static>,
+    id: NestId,
     close: &'static NestClose,
 }
 
 impl NestOwner {
     pub fn id(&self) -> NestId {
-        self.locator.id()
+        self.id
     }
     pub fn shut(&self, mode: TurnMode) -> Result<(), Error> {
-        self.close.shut(self.locator.slot, self.locator.id(), mode)
+        self.close.shut(self.id, mode)
     }
     pub fn acknowledge(&self, mode: TurnMode) -> Result<(), Error> {
-        self.close
-            .acknowledge(self.locator.slot, self.locator.id(), mode)
+        self.close.acknowledge(self.id, mode)
     }
 }
 
@@ -79,19 +78,16 @@ impl NestClose {
 
     fn with_original<R>(
         &self,
-        nest: &NestStorage,
         id: NestId,
         mode: TurnMode,
         action: impl FnOnce(&mut Option<NestId>, &mut State) -> Result<R, Error>,
     ) -> Result<R, Error> {
+        let nest = id.storage();
         let mut space = TurnWorkspace::<2>::new();
         let mut plan = space.plan();
         plan.insert(&self.original).expect("original close duty");
         plan.insert(&nest.state).expect("original Nest");
         plan.acquire(mode, |held| {
-            if !id.names_storage(nest) {
-                return Err(Error::Scope);
-            }
             let (original, state) = held
                 .access_pair(&self.original, &nest.state)
                 .expect("paid close duty and Nest");
@@ -102,16 +98,16 @@ impl NestClose {
         })?
     }
 
-    fn shut(&self, nest: &NestStorage, id: NestId, mode: TurnMode) -> Result<(), Error> {
-        self.with_original(nest, id, mode, |_, state| {
+    fn shut(&self, id: NestId, mode: TurnMode) -> Result<(), Error> {
+        self.with_original(id, mode, |_, state| {
             state.nest_mut(id)?.close();
             Ok(())
         })
     }
 
     /// Only retirement of the original generation frees this position.
-    fn acknowledge(&self, nest: &NestStorage, id: NestId, mode: TurnMode) -> Result<(), Error> {
-        self.with_original(nest, id, mode, |original, state| {
+    fn acknowledge(&self, id: NestId, mode: TurnMode) -> Result<(), Error> {
+        self.with_original(id, mode, |original, state| {
             if state.nest(id).is_ok() {
                 return Err(Error::Busy);
             }
@@ -187,12 +183,7 @@ impl<'a> NestDestination<'a> {
             self.directory,
             held,
             1,
-            |_, _| {
-                Ok::<_, Error>(NestOwner {
-                    locator: nest.locate(id),
-                    close,
-                })
-            },
+            |_, _| Ok::<_, Error>(NestOwner { id, close }),
             |held, group, origin, owner| {
                 let result = group.install(held, supply, permit);
                 let state = held.access(&nest.state).expect("original Nest");
