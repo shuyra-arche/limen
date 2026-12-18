@@ -1,10 +1,12 @@
 //! Stable authorization roots supplied by a publishing Cage object.
 use super::{Error, PendLocator, Sweep, SweepProgress};
 use crate::utils::{
-    identity::treaty::Generation,
+    identity::treaty::{Generation, LocalPosition, Outcome},
+    index::slots::Storage,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 use core::{
+    convert::Infallible,
     num::NonZeroU32,
     ptr,
     sync::atomic::{AtomicU32, Ordering},
@@ -33,14 +35,6 @@ impl DistributionGate {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Phase {
-    Vacant,
-    Open,
-    Sealed,
-    Revoked,
-}
-
 /// Additional root capacity explicitly supplied for a publication.
 pub struct RootIndex<const N: usize>([Option<PendLocator>; N]);
 
@@ -59,25 +53,14 @@ impl<const N: usize> Default for RootIndex<N> {
     }
 }
 
-enum Roots {
-    Inline([Option<PendLocator>; 4]),
-    Supplied(&'static mut [Option<PendLocator>]),
-}
-
-impl Roots {
-    fn entries(&mut self) -> &mut [Option<PendLocator>] {
-        match self {
-            Self::Inline(roots) => roots,
-            Self::Supplied(roots) => roots,
-        }
-    }
-}
+type Directory = (&'static DistributionGate, Generation);
 
 struct State {
-    generation: Option<Generation>,
-    phase: Phase,
-    directory: Option<(&'static DistributionGate, Generation)>,
-    roots: Roots,
+    // A usable publication distributes only while its directory remains.
+    // Revocation closes lookup but keeps this position until retirement.
+    publication: LocalPosition<Outcome<Infallible, Option<Directory>, ()>>,
+    roots: Storage<Option<PendLocator>, 4>,
+    // Sweep can remove a root before the pool returns its original record.
     active: usize,
     retained: usize,
     next: usize,
@@ -87,20 +70,22 @@ pub(in crate::basis) struct Root(TurnLock<State>);
 
 impl Root {
     pub(in crate::basis) const fn new() -> Self {
-        Self::with_index(Roots::Inline([None; 4]))
+        Self::with_index(Storage::Embedded([None; 4]))
     }
 
     pub(in crate::basis) const fn supplied<const N: usize>(
         roots: &'static mut RootIndex<N>,
     ) -> Self {
-        Self::with_index(Roots::Supplied(&mut roots.0))
+        Self::with_index(Storage::Supplied(&mut roots.0))
     }
 
-    const fn with_index(roots: Roots) -> Self {
+    const fn with_index(roots: Storage<Option<PendLocator>, 4>) -> Self {
         Self(TurnLock::new(State {
-            generation: None,
-            phase: Phase::Vacant,
-            directory: None,
+            publication: LocalPosition {
+                generation: None,
+                state: Outcome::Vacant,
+                audience: (),
+            },
             roots,
             active: 0,
             retained: 0,
@@ -114,10 +99,13 @@ impl Root {
 
     fn next_generation(&self, held: &mut TurnAccess<'_>) -> Result<Generation, Error> {
         let state = held.access(&self.0).ok_or(Error::Protection)?;
-        if state.phase != Phase::Vacant {
+        if !state.publication.state.is_vacant() {
             return Err(Error::Installed);
         }
-        Generation::next(state.generation).ok_or(Error::IdentityExhausted)
+        state
+            .publication
+            .next_generation()
+            .ok_or(Error::IdentityExhausted)
     }
 
     pub(in crate::basis) fn check_capacity(
@@ -130,7 +118,7 @@ impl Root {
             .access(&self.0)
             .expect("protected Root")
             .roots
-            .entries()
+            .as_ref()
             .len()
             < roots
         {
@@ -159,9 +147,8 @@ impl Root {
     ) -> Result<RootRef, Error> {
         let generation = self.next_generation(held)?;
         let s = held.access(&self.0).expect("protected Root");
-        s.generation = Some(generation);
-        s.phase = Phase::Open;
-        s.directory = Some((gate, home));
+        s.publication
+            .advance(generation, Outcome::Ready(Some((gate, home))));
         Ok(RootRef {
             storage: self,
             generation,
@@ -189,7 +176,7 @@ impl RootRef {
 
     fn state<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut State, Error> {
         let s = held.access(&self.storage.0).ok_or(Error::Protection)?;
-        if s.generation != Some(self.generation) || s.phase == Phase::Vacant {
+        if s.publication.occupied_generation() != Some(self.generation) {
             return Err(Error::Receiver);
         }
         Ok(s)
@@ -201,21 +188,13 @@ impl RootRef {
         distribute: bool,
     ) -> Result<(), Error> {
         let state = self.state(held)?;
-        match state.phase {
-            Phase::Open if distribute => {
-                // All effect-bearing positions remain jointly locked. An admitted
-                // distribution precedes a concurrent Shut at this monotone read.
-                let (gate, home) = state.directory.expect("published Root");
-                if gate.admits(home) {
-                    Ok(())
-                } else {
-                    Err(Error::DistributionClosed)
-                }
-            }
-            Phase::Open => Ok(()),
-            Phase::Sealed if !distribute => Ok(()),
-            Phase::Sealed => Err(Error::DistributionClosed),
-            _ => Err(Error::Revoked),
+        let directory = state.publication.state.ready().ok_or(Error::Revoked)?;
+        // All effect-bearing positions remain jointly locked. An admitted
+        // distribution precedes a concurrent Shut at this monotone read.
+        if !distribute || directory.is_some_and(|(gate, home)| gate.admits(home)) {
+            Ok(())
+        } else {
+            Err(Error::DistributionClosed)
         }
     }
 
@@ -228,7 +207,8 @@ impl RootRef {
 
     pub(in crate::basis) fn usable(self) -> Result<bool, Error> {
         Ok(self.storage.0.acquire(|s| {
-            s.generation == Some(self.generation) && matches!(s.phase, Phase::Open | Phase::Sealed)
+            s.publication.generation == Some(self.generation)
+                && s.publication.state.ready().is_some()
         })?)
     }
 
@@ -240,7 +220,7 @@ impl RootRef {
         let state = self.state(held)?;
         let index = state
             .roots
-            .entries()
+            .as_ref()
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)?;
@@ -250,43 +230,44 @@ impl RootRef {
 
     pub(super) fn check_founding(self, held: &mut TurnAccess<'_>, count: usize) {
         let state = self.state(held).expect("original founding Origin");
-        assert!(state.phase == Phase::Open && state.retained == 0 && state.active == 0);
-        assert!(count != 0 && count <= state.roots.entries().len());
+        assert!(
+            matches!(state.publication.state, Outcome::Ready(Some(_)))
+                && state.retained == 0
+                && state.active == 0
+        );
+        assert!(count != 0 && count <= state.roots.as_ref().len());
     }
 
     /// The producer preflighted this exact entry before publication.
     pub(super) fn attach(self, held: &mut TurnAccess<'_>, root: PendLocator, index: usize) {
         let state = self.state(held).expect("protected Origin");
-        assert!(state.roots.entries()[index].replace(root).is_none());
+        assert!(state.roots.as_mut()[index].replace(root).is_none());
         state.active += 1;
         state.retained += 1;
     }
 
     pub(in crate::basis) fn seal(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let s = self.state(held)?;
-        if s.phase == Phase::Open {
-            s.phase = Phase::Sealed;
+        if let Some(directory) = self.state(held)?.publication.state.ready_mut() {
+            *directory = None;
         }
         Ok(())
     }
 
     pub(in crate::basis) fn revoke(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.state(held)?.phase = Phase::Revoked;
+        self.state(held)?.publication.state = Outcome::Closing(());
         Ok(())
     }
 
     pub(in crate::basis) fn drained(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         let s = self.state(held)?;
-        Ok(s.phase == Phase::Revoked && s.active == 0)
+        Ok(matches!(s.publication.state, Outcome::Closing(())) && s.active == 0)
     }
 
     pub(in crate::basis) fn retire(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         if !self.drained(held)? || self.state(held)?.retained != 0 {
             return Err(Error::References);
         }
-        let state = self.state(held)?;
-        state.phase = Phase::Vacant;
-        state.directory = None;
+        self.state(held)?.publication.state.finish_closing();
         Ok(())
     }
 
@@ -299,7 +280,7 @@ impl RootRef {
     /// retained contribution once; no new slot or index material is required.
     pub(in crate::basis) fn release_root(self, held: &mut TurnAccess<'_>, root: PendLocator) {
         let s = self.state(held).expect("protected Root");
-        if let Some(entry) = s.roots.entries().iter_mut().find(|e| **e == Some(root)) {
+        if let Some(entry) = s.roots.as_mut().iter_mut().find(|e| **e == Some(root)) {
             *entry = None;
             s.active -= 1;
         }
@@ -314,7 +295,7 @@ impl RootRef {
         self.plan(&mut plan);
         let candidate = plan.acquire(mode, |held| {
             let s = self.state(held)?;
-            if s.phase != Phase::Revoked {
+            if !matches!(s.publication.state, Outcome::Closing(())) {
                 return Err(Error::Protection);
             }
             if s.active == 0 {
@@ -322,7 +303,7 @@ impl RootRef {
             }
             // Examine one prepaid position per step, even for a large supplied index.
             let pos = s.next;
-            let roots = s.roots.entries();
+            let roots = s.roots.as_ref();
             s.next = (pos + 1) % roots.len();
             Ok(roots[pos].map(|root| (pos, root)))
         })??;
@@ -338,7 +319,7 @@ impl RootRef {
             Err(error) => return Err(error),
         }
         let sweep = plan.acquire(mode, |held| {
-            if self.state(held)?.roots.entries()[pos] != Some(root) {
+            if self.state(held)?.roots.as_ref()[pos] != Some(root) {
                 return Ok(None);
             }
             Ok::<_, Error>(Some(root.close_from_origin(held, self)?))
@@ -350,8 +331,8 @@ impl RootRef {
                     self.plan(&mut plan);
                     plan.acquire(mode, |held| {
                         let s = self.state(held)?;
-                        if s.roots.entries()[pos] == Some(root) {
-                            s.roots.entries()[pos] = None;
+                        if s.roots.as_ref()[pos] == Some(root) {
+                            s.roots.as_mut()[pos] = None;
                             s.active -= 1;
                         }
                         Ok::<_, Error>(())
@@ -365,3 +346,7 @@ impl RootRef {
         Ok(None)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/pend/root.rs"]
+mod tests;

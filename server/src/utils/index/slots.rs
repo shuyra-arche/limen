@@ -78,15 +78,34 @@ impl<T, const N: usize> Default for OrderedSupply<T, N> {
     }
 }
 
-/// The same free chain can be backed by an embedded array or external
-/// storage. Embedded queues keep their original last-returned-first order.
-enum Storage<T: 'static, const N: usize> {
-    Embedded([Entry<T>; N]),
-    Supplied(&'static mut [Entry<T>]),
+/// Physical storage alone does not prescribe the owner's indexing policy.
+/// Both supplied and embedded positions remain in the same original extent.
+pub(crate) enum Storage<T: 'static, const N: usize> {
+    Embedded([T; N]),
+    Supplied(&'static mut [T]),
 }
 
+impl<T, const N: usize> AsRef<[T]> for Storage<T, N> {
+    fn as_ref(&self) -> &[T] {
+        match self {
+            Self::Embedded(entries) => entries,
+            Self::Supplied(entries) => entries,
+        }
+    }
+}
+
+impl<T, const N: usize> AsMut<[T]> for Storage<T, N> {
+    fn as_mut(&mut self) -> &mut [T] {
+        match self {
+            Self::Embedded(entries) => entries,
+            Self::Supplied(entries) => entries,
+        }
+    }
+}
+
+/// Both storage forms reuse the most recently returned position first.
 pub(crate) struct Slots<T: 'static, const N: usize = 0> {
-    storage: Storage<T, N>,
+    storage: Storage<Entry<T>, N>,
     free: Option<Slot>,
     occupied: usize,
 }
@@ -128,22 +147,8 @@ impl<T, const N: usize> Slots<T, N> {
         free
     }
 
-    fn entries(&self) -> &[Entry<T>] {
-        match &self.storage {
-            Storage::Embedded(entries) => entries,
-            Storage::Supplied(entries) => entries,
-        }
-    }
-
-    fn entries_mut(&mut self) -> &mut [Entry<T>] {
-        match &mut self.storage {
-            Storage::Embedded(entries) => entries,
-            Storage::Supplied(entries) => entries,
-        }
-    }
-
     pub(crate) fn capacity(&self) -> usize {
-        self.entries().len()
+        self.storage.as_ref().len()
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -161,7 +166,7 @@ impl<T, const N: usize> Slots<T, N> {
         T: Copy,
     {
         let mut free = None;
-        for (i, entry) in self.entries_mut().iter_mut().enumerate().rev() {
+        for (i, entry) in self.storage.as_mut().iter_mut().enumerate().rev() {
             *entry = Entry::Free(free);
             free = Slot::new(i);
         }
@@ -174,14 +179,14 @@ impl<T, const N: usize> Slots<T, N> {
     }
 
     pub(crate) fn at(&self, slot: Slot) -> Option<&T> {
-        match self.entries().get(slot.index())? {
+        match self.storage.as_ref().get(slot.index())? {
             Entry::Occupied(value) => Some(value),
             Entry::Free(_) => None,
         }
     }
 
     pub(crate) fn at_mut(&mut self, slot: Slot) -> Option<&mut T> {
-        match self.entries_mut().get_mut(slot.index())? {
+        match self.storage.as_mut().get_mut(slot.index())? {
             Entry::Occupied(value) => Some(value),
             Entry::Free(_) => None,
         }
@@ -189,7 +194,7 @@ impl<T, const N: usize> Slots<T, N> {
 
     pub(crate) fn insert(&mut self, slot: Slot, value: T) {
         assert_eq!(self.free, Some(slot));
-        let entry = &mut self.entries_mut()[slot.index()];
+        let entry = &mut self.storage.as_mut()[slot.index()];
         let Entry::Free(next) = *entry else {
             unreachable!("preflighted free position");
         };
@@ -200,7 +205,7 @@ impl<T, const N: usize> Slots<T, N> {
 
     pub(crate) fn remove(&mut self, slot: Slot) -> T {
         let free = self.free;
-        let entry = &mut self.entries_mut()[slot.index()];
+        let entry = &mut self.storage.as_mut()[slot.index()];
         let Entry::Occupied(value) = mem::replace(entry, Entry::Free(free)) else {
             unreachable!("original occupied position");
         };
