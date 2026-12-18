@@ -64,13 +64,11 @@ impl FaultNotice {
 
 pub(crate) struct FaultTarget {
     terms: RecoveryAddress,
-    binding: DeckId,
     route: delivery::route::FaultRoute,
     privilege: Privilege,
     qualification: &'static crate::basis::nest::Qualification,
 }
 pub(crate) struct FaultCandidate {
-    binding: DeckId,
     terms: RecoveryAddress,
     extent: MappedPage,
 }
@@ -86,7 +84,6 @@ impl DeckId {
             let source = state.recovery_for(id).map_err(|_| Error::Scope)?;
             let span = state.span_observation(id)?;
             Ok(FaultCandidate {
-                binding: self,
                 terms: RecoveryAddress {
                     deck: self,
                     span: id,
@@ -113,7 +110,7 @@ impl FaultCandidate {
         qualification: &'static Qualification,
         privilege: Privilege,
     ) -> Result<FaultTarget, Error> {
-        self.binding.state().acquire(|state| {
+        self.terms.deck.state().acquire(|state| {
             let (source, current, allowed) = state.checked_recovery_extent(self.terms)?;
             if current != self.extent {
                 return Err(Error::Busy);
@@ -124,7 +121,6 @@ impl FaultCandidate {
             let route = source.route.ok_or(Error::Shut)?;
             state.check_fault_position(self.terms, current.range)?;
             Ok(FaultTarget {
-                binding: self.binding,
                 terms: self.terms,
                 route,
                 privilege,
@@ -143,7 +139,11 @@ impl FaultTarget {
         &self,
         permit: HoldingAccess<DeckPermit>,
     ) -> Result<FaultAdmission<'_>, Error> {
-        let request = self.binding.owner().prepare_request(self.terms, permit)?;
+        let request = self
+            .terms
+            .deck
+            .owner()
+            .prepare_request(&self.terms, permit)?;
         Ok(FaultAdmission {
             target: self,
             request,
@@ -155,8 +155,8 @@ impl FaultTarget {
         held: &mut TurnAccess<'_>,
     ) -> Result<delivery::route::FaultRoute, Error> {
         self.qualification.check_open(held)?;
-        self.binding.check_continuation(held)?;
-        let state = held.access(self.binding.state()).expect("original Nest");
+        self.terms.deck.check_continuation(held)?;
+        let state = held.access(self.terms.deck.state()).expect("original Nest");
         let (source, extent, allowed) = state.checked_recovery_extent(self.terms)?;
         if allowed != self.privilege {
             return Err(Error::Scope);
@@ -192,7 +192,7 @@ impl<'a> FaultAdmission<'a> {
         cause: PageFaultCause,
         deadline: u64,
     ) -> Result<FaultNotice, Error> {
-        let terms = self.request.terms;
+        let terms = self.target.terms;
         if terms.access != access(cause) {
             return Err(Error::Scope);
         }
@@ -222,10 +222,7 @@ impl NestStorage {
         &'a self,
         notice: &'a FaultNotice,
     ) -> Result<FaultRetry<'a>, Error> {
-        let retry = self.prepare_retry(notice.attempt)?;
-        if !retry.delivered || retry.terms != notice.target() {
-            return Err(Error::Scope);
-        }
+        let retry = self.prepare_retry(&notice.attempt, Some(notice.target()))?;
         let route = self.state.acquire(|s| {
             s.check_recovery_address(notice.target())?
                 .route
@@ -247,7 +244,7 @@ impl<'a> FaultRetry<'a> {
 
     pub(crate) fn publish(&self, held: &mut TurnAccess<'_>) -> Result<FaultNotice, Error> {
         let route = held
-            .access(&self.retry.nest.state)
+            .access(&self.notice.attempt.nest().storage().state)
             .expect("Nest")
             .check_recovery_address(self.notice.target())?
             .route
@@ -257,7 +254,7 @@ impl<'a> FaultRetry<'a> {
         }
         route.deliver(held, |held| {
             Ok(FaultNotice {
-                attempt: self.retry.commit(held)?,
+                attempt: self.retry.commit(held, true)?,
                 ..*self.notice
             })
         })
