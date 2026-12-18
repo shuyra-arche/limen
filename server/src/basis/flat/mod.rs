@@ -46,11 +46,11 @@ pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
 use data::Source;
 pub use data::{
     ContentConfirmation, ContentConfirmationReceipt, ContentError, ContentEvidenceConsent,
-    ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidencePermit,
-    ContentEvidenceReceiver, ContentEvidenceRole, ContentHistoryCursor, ContentHistoryDiscovery,
-    ContentStorage, Decision, Publication, RECOVERY_ROLE_COUNT, RecoverableConstruction,
-    RecoverableObject, RecoveryConsent, RecoveryHolding, RecoveryIssue, RecoveryIssuer,
-    RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference, RecoveryRole,
+    ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidenceReceiver,
+    ContentEvidenceRole, ContentHistoryCursor, ContentHistoryDiscovery, ContentStorage, Decision,
+    Publication, RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoverableObject, RecoveryConsent,
+    RecoveryHolding, RecoveryIssue, RecoveryIssuer, RecoveryOffer, RecoveryPermit,
+    RecoveryReceiver, RecoveryReference, RecoveryRole,
 };
 pub(super) use data::{EvidenceIssueSeal, FoundingSeal};
 pub use data::{RecoveryWindow, ResidentPage};

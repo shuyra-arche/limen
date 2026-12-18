@@ -102,7 +102,7 @@ impl sealed::Receive for super::cage::consent::ReceiveSeal {}
 pub(super) trait RevokeReceived: sealed::RevokeReceived {}
 impl<S: sealed::RevokeReceived> RevokeReceived for S {}
 impl sealed::RevokeReceived for super::cage::consent::ReceiveSeal {}
-impl sealed::Issue<super::flat::ContentEvidencePermit> for super::flat::EvidenceIssueSeal {}
+impl sealed::Issue<super::flat::data::Spec> for super::flat::EvidenceIssueSeal {}
 
 // Private roots belong to the exact owner retaining their retirement duty.
 pub(super) trait Private<Permit>: sealed::Private<Permit> {}
@@ -124,3 +124,7 @@ impl<S: Send + 'static, P: Copy + Send + Sync> sealed::HoldingOwner
     for super::cage::consent::Target<S, P>
 {
 }
+
+#[cfg(test)]
+#[path = "../../tests/basis/qualification.rs"]
+mod tests;

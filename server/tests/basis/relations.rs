@@ -1,6 +1,29 @@
 //! External Rust boundary of the opaque supplies and typed requests.
 //! Compiled by the existing boot and resource compiler fixture.
 use limen_server::basis::{cage, cell, copy, flat, nest, sign, unit};
+pub fn declaration(
+    offer: flat::ContentEvidenceOffer,
+) -> Result<(flat::FlatId, flat::data::Spec), limen_server::basis::pend::Error> {
+    offer.terms(0)
+}
+
+#[cfg(contract = "basis-evidence-authority")]
+pub fn sign_own_declaration(
+    issuer: &flat::ContentEvidenceIssuer,
+    original: flat::FlatId,
+    spec: flat::data::Spec,
+) {
+    let _ = issuer.offer(original, [spec], ());
+    let _ = flat::ContentEvidenceIssuer::begin_offer_locked::<flat::RecoverableObject>;
+}
+
+#[cfg(contract = "basis-evidence-terms")]
+pub fn treat_declaration_as_evidence(spec: flat::data::Spec) {
+    let _: flat::data::Evidence = spec;
+    let _: flat::ContentEvidenceConsent = spec;
+    let _: flat::ContentEvidenceOffer = spec;
+}
+
 pub static CONVERSION: flat::FlatConversion = flat::FlatConversion::new();
 pub static CONTENT: flat::ContentConfirmation = flat::ContentConfirmation::new();
 

@@ -138,7 +138,8 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                 issuer.check_owner(original)?;
                 return Ok(original);
             }
-            let offer = issuer.begin_offer_locked(held, self.flat.id, self.terms())?;
+            let offer =
+                issuer.begin_offer_locked(held, self.flat.id, self.terms(), FoundingSeal(()))?;
             let Use::Pending((_, current)) =
                 held.access(&self.content).expect("private construction")
             else {

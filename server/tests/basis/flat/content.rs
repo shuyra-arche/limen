@@ -441,21 +441,21 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         // The evidence role follows the action. Restore and Resume share
         // a role but their exact terms must never become interchangeable.
         let evidence = |action| {
-            let (source, [permit]) = ContentEvidencePermit::terms(Spec { action, ..first });
-            assert_eq!(source, before.held.flat());
-            permit
+            let terms = Spec { action, ..first };
+            assert_eq!(terms.boundary.held.flat(), before.held.flat());
+            terms
         };
         let restore = evidence(first.action);
         let resume = evidence(Action::Resume(version));
-        assert_eq!(restore.role(), ContentEvidenceRole::Accepted);
-        assert_eq!(resume.role(), ContentEvidenceRole::Accepted);
+        assert_eq!(restore.evidence_role(), ContentEvidenceRole::Accepted);
+        assert_eq!(resume.evidence_role(), ContentEvidenceRole::Accepted);
         assert_ne!(restore, resume);
         assert_eq!(
-            evidence(Action::Preserve(version)).role(),
+            evidence(Action::Preserve(version)).evidence_role(),
             ContentEvidenceRole::Saved
         );
         assert_eq!(
-            evidence(Action::Discard).role(),
+            evidence(Action::Discard).evidence_role(),
             ContentEvidenceRole::Discarded
         );
         let (id, first_proof, first_revoker) =
@@ -748,8 +748,8 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
 fn issue(
     spec: Spec,
     commit: impl for<'held> FnOnce(&mut TurnAccess<'held>, IssueId),
-) -> (Evidence, consent::Revoker<FlatId, ContentEvidencePermit>) {
-    let (source, [permit]) = ContentEvidencePermit::terms(spec);
+) -> (Evidence, consent::Revoker<FlatId, Spec>) {
+    let source = spec.boundary.held.flat();
     let funding = Box::leak(Box::new(crate::utils::allocator::fund_pend_pool()));
     let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
         .claim(funding.supply)
@@ -757,8 +757,8 @@ fn issue(
     let receiver = Box::leak(Box::new(ContentEvidenceReceiver::new()))
         .claim()
         .unwrap();
-    let offer = issuer.offer(source, [permit]).unwrap();
-    let consent = receiver.consent(offer, 0, source, permit, Fast).unwrap();
+    let offer = issuer.fixture_offer(source, [spec]).unwrap();
+    let consent = receiver.consent(offer, 0, source, spec, Fast).unwrap();
     let owner = Box::leak(Box::new(crate::basis::pend::Root::new()));
     let gate = Box::leak(Box::new(crate::basis::pend::DistributionGate::new()));
     let generation = crate::utils::identity::treaty::Generation::FIRST;
@@ -770,7 +770,7 @@ fn issue(
     let [receipt] = plan
         .acquire(Fast, |held| {
             let prepared = issuer
-                .preflight(held, offer, source, [permit], [consent])
+                .preflight(held, offer, source, [spec], [consent])
                 .unwrap();
             let origin = owner.publish(held, gate, generation).unwrap();
             origin.fixture_found(held, 1, |held, group| {
@@ -796,11 +796,7 @@ fn publish_prepared(
     data: &mut Data,
     phase: Phase,
     spec: Spec,
-) -> (
-    DecisionId,
-    Evidence,
-    consent::Revoker<FlatId, ContentEvidencePermit>,
-) {
+) -> (DecisionId, Evidence, consent::Revoker<FlatId, Spec>) {
     let mut id = None;
     let (proof, revoke) = issue(spec, |held, issue| {
         let turn = TurnScope::new(held);

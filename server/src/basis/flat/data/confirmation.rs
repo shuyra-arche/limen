@@ -9,8 +9,8 @@ use crate::basis::cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveI
 use super::super::{Error, Flat, State, TurnMode, TurnWorkspace, result::Receipt};
 use super::{
     Action, ContentEvidenceBinding, ContentEvidenceConsent, ContentEvidenceIssuer,
-    ContentEvidenceOffer, ContentEvidencePermit, ContentHistoryCursor, ContentHistoryDiscovery,
-    Decision, DecisionId, RecoveryHolding, RecoveryRole, Spec,
+    ContentEvidenceOffer, ContentHistoryCursor, ContentHistoryDiscovery, Decision, DecisionId,
+    RecoveryHolding, RecoveryRole, Spec,
 };
 
 /// The original confirmation and evidence-delivery result. Its retention is
@@ -86,13 +86,12 @@ impl Flat {
         issuer: &ContentEvidenceIssuer,
         mode: TurnMode,
     ) -> Result<ContentEvidenceOffer, Error> {
-        let (source, terms) = ContentEvidencePermit::terms(spec);
-        if source != self.id {
+        if spec.boundary.held.flat() != self.id {
             return Err(Error::Scope);
         }
         let role = content_authority(spec.action);
         self.check_recovery_role(authority, role, self.recovery_extent(), mode)?;
-        Ok(issuer.offer(source, terms)?)
+        Ok(issuer.offer(self.id, [spec], IssueSeal(()))?)
     }
 
     /// Confirm the actual source's accepted declaration, not merely possibly
@@ -109,8 +108,7 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<ContentConfirmationReceipt, Error> {
         let boundary = spec.boundary;
-        let (source, terms) = ContentEvidencePermit::terms(spec);
-        if source != self.id {
+        if spec.boundary.held.flat() != self.id {
             return Err(Error::Scope);
         }
         let role = content_authority(spec.action);
@@ -160,7 +158,7 @@ impl Flat {
             let preparation =
                 data.plan_prepare(index, turn, boundary.held, state.phase(), stable, spec)?;
             let origin = state.source()?.origin;
-            let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
+            let issue_plan = issuer.preflight(held, offer, self.id, [spec], [accepted])?;
             let (_, result) =
                 issue_plan.publish(held, origin, IssueSeal(()), |held, issue, _| {
                     let state = self.locked(held).expect("preflighted content owner");

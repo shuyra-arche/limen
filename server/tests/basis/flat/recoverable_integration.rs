@@ -569,7 +569,7 @@ fn try_confirm(
         ContentConfirmationReceipt,
         Evidence,
         &'static ContentConfirmation,
-        Revoker<flat::FlatId, flat::ContentEvidencePermit>,
+        Revoker<flat::FlatId, Spec>,
     ),
     flat::Error,
 > {
@@ -581,14 +581,10 @@ fn try_confirm(
         .offer_content_evidence(authority, spec, &issue, Fast)
         .unwrap();
     let (target, permit) = offer.terms(0).unwrap();
-    assert_eq!(permit.spec(), spec);
+    assert_eq!(permit, spec);
     let receiver = Box::leak(Box::new(ContentEvidenceReceiver::new()))
         .claim()
         .unwrap();
-    let consent = receiver.consent(offer, 0, target, permit, Fast).unwrap();
-    let request = Box::leak(Box::new(ContentConfirmation::new()));
-    let receipt = flat.confirm_content(authority, spec, &issue, offer, consent, request, Fast)?;
-    assert_eq!(request.observe(receipt.issue), Ok(Some(receipt)));
     let changed = Spec {
         action: match spec.action {
             Action::Restore(v) => Action::Resume(v),
@@ -597,6 +593,14 @@ fn try_confirm(
         },
         ..spec
     };
+    assert!(matches!(
+        receiver.consent(offer, 0, target, changed, Fast),
+        Err(pend::Error::Receiver)
+    ));
+    let consent = receiver.consent(offer, 0, target, permit, Fast).unwrap();
+    let request = Box::leak(Box::new(ContentConfirmation::new()));
+    let receipt = flat.confirm_content(authority, spec, &issue, offer, consent, request, Fast)?;
+    assert_eq!(request.observe(receipt.issue), Ok(Some(receipt)));
     assert_eq!(
         flat.confirm_content(authority, changed, &issue, offer, consent, request, Fast),
         Err(flat::Error::Conflict)

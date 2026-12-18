@@ -63,10 +63,13 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
         Offer::at(self.position, generation, ())
     }
 
+    /// Offer terms may be ordinary public values. Only their checked
+    /// issuer may associate them with a new offer or resume that offer.
     pub(in crate::basis) fn offer(
         &self,
         source: Source,
         permits: [Permit; N],
+        _: impl crate::basis::qualification::Issue<Permit>,
     ) -> Result<Offer<Source, Permit, N>, Error> {
         self.position.0.acquire(|state| {
             if let Outcome::Pending(Batch {
@@ -88,11 +91,12 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
 
     /// A constructor can resume only the offer it recorded in the original
     /// joint Turn. Equal terms from a different private supply are insufficient.
-    pub(in crate::basis) fn begin_offer_locked(
+    pub(in crate::basis) fn begin_offer_locked<Object>(
         &self,
         held: &mut TurnAccess<'_>,
         source: Source,
         permits: [Permit; N],
+        _: impl crate::basis::qualification::Founding<Object, Permit>,
     ) -> Result<Offer<Source, Permit, N>, Error> {
         self.begin_offer(
             held.access(&self.position.0).ok_or(Error::Protection)?,

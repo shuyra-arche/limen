@@ -37,7 +37,7 @@ pub use decision::{Action, Boundary, Decision, DecisionId, DecisionState, Spec, 
 use evidence::ContentEvidenceBinding;
 pub use evidence::{
     ContentEvidenceConsent, ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer,
-    ContentEvidencePermit, ContentEvidenceReceiver, ContentEvidenceRole, Evidence,
+    ContentEvidenceReceiver, ContentEvidenceRole, Evidence,
 };
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Publication {

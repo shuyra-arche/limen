@@ -18,7 +18,7 @@ use {
             flat::{
                 self, CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId,
                 CareRequestState, CareResult, CareSlice, ContentConfirmation, ContentEvidenceIssue,
-                ContentEvidencePermit, ContentEvidenceReceiver, ContentStorage, Flat, FlatId,
+                ContentEvidenceReceiver, ContentStorage, Flat, FlatId,
                 FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase, Publication,
                 RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver,
                 SlotOperation, SlotRequest, SlotResult, SlotStorage,
@@ -145,7 +145,7 @@ impl NativeGrants {
 struct Confirmation {
     decision: DecisionId,
     evidence: Evidence,
-    recipient: Receiver<FlatId, ContentEvidencePermit>,
+    recipient: Receiver<FlatId, Spec>,
     receive: ReceiveId,
 }
 
@@ -161,7 +161,7 @@ fn confirm(
     authority: &RecoveryHolding,
     spec: Spec,
     index: usize,
-    supply: &'static PendPool<ContentEvidencePermit>,
+    supply: &'static PendPool<Spec>,
 ) -> Confirmation {
     let issuer = EVIDENCE[index].claim(supply).unwrap();
     let recipient = PROOFS[index].claim().unwrap();
