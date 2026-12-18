@@ -8,8 +8,7 @@ pub mod consent;
 mod copy;
 mod delivery;
 
-use copy::CopyTarget;
-use copy::PayloadPositions;
+use copy::Kind;
 pub(in crate::basis) use copy::PayloadReceiveSeal;
 pub use copy::PayloadResult;
 pub use copy::{BytesResult, CopyDelivery, CopyReceive};
@@ -76,8 +75,8 @@ impl Handles<Key<()>> {
 pub(super) enum Reservation {
     Grant { handle: Key<()>, modes: GrantModes },
     Initial(Handles<Key<()>>),
-    Bytes(CopyTarget),
-    Payload(PayloadPositions),
+    Bytes,
+    Payload([Key<()>; 2]),
 }
 
 impl Reservation {
@@ -85,8 +84,8 @@ impl Reservation {
         match self {
             Self::Grant { .. } => Shape::Grant(()),
             Self::Initial(group) => Shape::Initial(group.count),
-            Self::Bytes(target) => Shape::Bytes(target),
-            Self::Payload(group) => Shape::Payload(group.target),
+            Self::Bytes => Shape::Copy(Kind::Bytes),
+            Self::Payload(_) => Shape::Copy(Kind::Payload),
         }
     }
 
@@ -94,8 +93,8 @@ impl Reservation {
         match self {
             Self::Grant { handle, .. } => core::slice::from_ref(handle),
             Self::Initial(group) => group.as_slice(),
-            Self::Bytes(_) => &[],
-            Self::Payload(group) => &group.handles,
+            Self::Bytes => &[],
+            Self::Payload(handles) => handles,
         }
     }
 }
@@ -104,14 +103,8 @@ impl Reservation {
 pub(super) enum Received {
     Grant(Key<()>),
     Initial(Handles<Key<()>>),
-    Bytes {
-        maximum: usize,
-        result: BytesResult,
-    },
-    Payload {
-        maximum: usize,
-        result: copy::Payload<Key<()>>,
-    },
+    Bytes(BytesResult),
+    Payload(copy::Payload<Key<()>>),
 }
 
 impl Received {
@@ -119,12 +112,8 @@ impl Received {
         match self {
             Self::Grant(_) => Shape::Grant(()),
             Self::Initial(group) => Shape::Initial(group.count),
-            Self::Bytes { maximum, result } => {
-                Shape::Bytes(CopyTarget::delivered(result.message, maximum))
-            }
-            Self::Payload { maximum, result } => {
-                Shape::Payload(CopyTarget::delivered(result.message(), maximum))
-            }
+            Self::Bytes(_) => Shape::Copy(Kind::Bytes),
+            Self::Payload(_) => Shape::Copy(Kind::Payload),
         }
     }
 }
@@ -135,8 +124,7 @@ impl Received {
 enum Shape<Admission = ()> {
     Grant(Admission),
     Initial(usize),
-    Bytes(CopyTarget),
-    Payload(CopyTarget),
+    Copy(Kind),
 }
 
 /// A cancellation is itself a terminal result. The pending shape
@@ -248,13 +236,10 @@ impl State {
                 modes,
             },
             Shape::Initial(count) => Reservation::Initial(self.select_handles(count)?),
-            Shape::Bytes(target) => Reservation::Bytes(target),
-            Shape::Payload(target) => {
+            Shape::Copy(Kind::Bytes) => Reservation::Bytes,
+            Shape::Copy(Kind::Payload) => {
                 let [select, read, ..] = self.select_handles(2)?.handles;
-                Reservation::Payload(PayloadPositions {
-                    target,
-                    handles: [select, read],
-                })
+                Reservation::Payload([select, read])
             }
         };
         for handle in reserved.as_slice() {

@@ -14,7 +14,7 @@ use super::{CageId, LocalHandle};
 use crate::utils::identity::treaty::Key;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     Bytes,
     Payload,
 }
@@ -22,35 +22,15 @@ enum Kind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CopyReceive {
     receipt: LocalReceive,
-    target: CopyTarget,
-    kind: Kind,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::basis::cage) struct CopyTarget {
     queue: QueueId,
     maximum: usize,
-}
-
-impl CopyTarget {
-    pub(super) fn delivered(message: MessageId, maximum: usize) -> Self {
-        Self {
-            queue: message.queue(),
-            maximum,
-        }
-    }
+    kind: Kind,
 }
 
 impl From<CopyReceive> for LocalReceive {
     fn from(receive: CopyReceive) -> Self {
         receive.receipt
     }
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::basis::cage) struct PayloadPositions {
-    pub(super) target: CopyTarget,
-    pub(super) handles: [Key<()>; 2],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -98,11 +78,40 @@ impl<H> Payload<H> {
 }
 
 impl CopyReceive {
-    fn shape(self) -> Shape {
-        match self.kind {
-            Kind::Bytes => Shape::Bytes(self.target),
-            Kind::Payload => Shape::Payload(self.target),
+    // The only issuer fixes the terms at the same time as the unique
+    // receipt. A LocalReceive alone cannot make or change a CopyReceive.
+    // Cancellation and close need only the reserved handles in the Cage.
+    fn reserve(
+        queue: QueueId,
+        maximum: usize,
+        kind: Kind,
+        reserve: impl FnOnce(Shape<super::GrantModes>) -> Result<LocalReceive, Error>,
+    ) -> Result<Self, Error> {
+        if maximum == 0 || (kind == Kind::Bytes && maximum > INLINE_BYTES) {
+            return Err(Error::Capacity);
         }
+        Ok(Self {
+            receipt: reserve(Shape::Copy(kind))?,
+            queue,
+            maximum,
+            kind,
+        })
+    }
+
+    fn result(self, state: &mut State, audience: Audience) -> Result<Option<Received>, Error> {
+        let result = state.result_for(self.receipt, audience, Shape::Copy(self.kind))?;
+        // Only the actual delivery survives. Compare it with the original
+        // terms without consulting a possibly retired Queue or a new handle.
+        let (message, length) = match result {
+            Some(Received::Bytes(b)) => (b.message, b.as_slice().len()),
+            Some(Received::Payload(p)) => (p.message(), p.length()),
+            None => return Ok(None),
+            Some(_) => unreachable!("checked Copy receive"),
+        };
+        if message.queue() != self.queue || length > self.maximum {
+            return Err(Error::TypeMismatch);
+        }
+        Ok(result)
     }
 }
 
@@ -115,56 +124,28 @@ impl CageLocator {
         maximum: usize,
         bytes: bool,
     ) -> Result<CopyDelivery, Error> {
-        if maximum == 0 || (bytes && maximum > INLINE_BYTES) {
-            return Err(Error::Capacity);
-        }
-        let target = CopyTarget { queue, maximum };
-        let (shape, kind) = if bytes {
-            (Shape::Bytes(target), Kind::Bytes)
-        } else {
-            (Shape::Payload(target), Kind::Payload)
-        };
-        let receipt = self.source_state(held, Some(binding))?.reserve(
-            self.id(),
-            Audience::Binding(binding.local()),
-            shape,
-        )?;
-        Ok(CopyDelivery {
-            receive: CopyReceive {
-                receipt,
-                target,
-                kind,
-            },
-        })
+        let kind = if bytes { Kind::Bytes } else { Kind::Payload };
+        let receive = CopyReceive::reserve(queue, maximum, kind, |shape| {
+            self.source_state(held, Some(binding))?.reserve(
+                self.id(),
+                Audience::Binding(binding.local()),
+                shape,
+            )
+        })?;
+        Ok(CopyDelivery { receive })
     }
 }
 
 impl CageOwner {
     /// Reserve literal byte storage for this exact queue.
     pub fn reserve_bytes(&self, queue: QueueId, maximum: usize) -> Result<CopyReceive, Error> {
-        if maximum == 0 || maximum > INLINE_BYTES {
-            return Err(Error::Capacity);
-        }
-        self.reserve_copy(CopyTarget { queue, maximum }, Kind::Bytes)
+        CopyReceive::reserve(queue, maximum, Kind::Bytes, |shape| self.reserve_for(shape))
     }
 
     /// Reserve both capability slots for one Cell-backed delivery.
     pub fn reserve_payload(&self, queue: QueueId, maximum: usize) -> Result<CopyReceive, Error> {
-        if maximum == 0 {
-            return Err(Error::Capacity);
-        }
-        self.reserve_copy(CopyTarget { queue, maximum }, Kind::Payload)
-    }
-
-    fn reserve_copy(&self, target: CopyTarget, kind: Kind) -> Result<CopyReceive, Error> {
-        let shape = match kind {
-            Kind::Bytes => Shape::Bytes(target),
-            Kind::Payload => Shape::Payload(target),
-        };
-        Ok(CopyReceive {
-            receipt: self.reserve_for(shape)?,
-            target,
-            kind,
+        CopyReceive::reserve(queue, maximum, Kind::Payload, |shape| {
+            self.reserve_for(shape)
         })
     }
 
@@ -184,7 +165,7 @@ impl CageReceipts {
             return Err(Error::TypeMismatch);
         }
         match self.copy_result(receive)? {
-            Some(Received::Bytes { result, .. }) => Ok(Some(result)),
+            Some(Received::Bytes(result)) => Ok(Some(result)),
             None => Ok(None),
             Some(_) => unreachable!("checked Copy receive"),
         }
@@ -195,7 +176,7 @@ impl CageReceipts {
             return Err(Error::TypeMismatch);
         }
         match self.copy_result(receive)? {
-            Some(Received::Payload { result, .. }) => Ok(Some(result.in_scope(self.0.id()))),
+            Some(Received::Payload(result)) => Ok(Some(result.in_scope(self.0.id()))),
             None => Ok(None),
             Some(_) => unreachable!("checked Copy receive"),
         }
@@ -208,7 +189,7 @@ impl CageReceipts {
         }
         reference.storage.state.acquire(|state| {
             reference.check(state)?;
-            state.result_for(receive.receipt, Audience::Owner, receive.shape())
+            receive.result(state, Audience::Owner)
         })?
     }
 }
@@ -241,10 +222,10 @@ impl CopyDelivery {
         queue: QueueId,
         length: usize,
     ) -> Result<(), Error> {
-        if self.receive.target.queue != queue {
+        if self.receive.queue != queue {
             return Err(Error::TypeMismatch);
         }
-        if length > self.receive.target.maximum {
+        if length > self.receive.maximum {
             return Err(Error::Capacity);
         }
         self.original(self.cage().locked(held)?)?;
@@ -253,7 +234,7 @@ impl CopyDelivery {
 
     fn original(self, state: &mut State) -> Result<Reservation, Error> {
         let original = state.delivery_destination(self.receive.receipt)?;
-        self.receive.shape().check(original.shape())?;
+        Shape::Copy(self.receive.kind).check(original.shape())?;
         Ok(original)
     }
 
@@ -274,7 +255,9 @@ impl CopyDelivery {
             return Err(Error::WrongAudience);
         }
         match receipt.state {
-            ReceiveState::Pending(original) => self.receive.shape().check(original.shape())?,
+            ReceiveState::Pending(original) => {
+                Shape::Copy(self.receive.kind).check(original.shape())?
+            }
             ReceiveState::Ready(Err(_)) => return Ok(()),
             ReceiveState::Ready(Ok(_)) => return Err(Error::Delivered),
             ReceiveState::Closing(never) => match never {},
@@ -300,14 +283,11 @@ impl CopyDelivery {
         state
             .receive(self.receive.receipt)
             .expect("original Bytes receipt")
-            .resolve(Ok(Received::Bytes {
-                maximum: self.receive.target.maximum,
-                result: BytesResult {
-                    message,
-                    producer,
-                    bytes,
-                },
-            }));
+            .resolve(Ok(Received::Bytes(BytesResult {
+                message,
+                producer,
+                bytes,
+            })));
     }
 
     pub(crate) fn deliver_payload(
@@ -327,7 +307,7 @@ impl CopyDelivery {
         let Reservation::Payload(group) = self.original(state)? else {
             return Err(Error::TypeMismatch);
         };
-        let [a, b] = group.handles;
+        let [a, b] = group;
         Ok([
             self.cage().prepared(a, held)?,
             self.cage().prepared(b, held)?,
@@ -343,19 +323,16 @@ impl CopyDelivery {
         else {
             unreachable!("preflighted Payload positions");
         };
-        let [select, read] = original.handles;
+        let [select, read] = original;
         state
             .receive(self.receive.receipt)
             .expect("original Payload receipt")
-            .resolve(Ok(Received::Payload {
-                maximum: original.target.maximum,
-                result: Payload {
-                    producer,
-                    select,
-                    read,
-                    original: payload,
-                },
-            }));
+            .resolve(Ok(Received::Payload(Payload {
+                producer,
+                select,
+                read,
+                original: payload,
+            })));
     }
 }
 
@@ -368,15 +345,12 @@ impl CopyDelivery {
         held: &mut TurnAccess<'_>,
         binding: super::BindingRef,
     ) -> Result<(usize, Option<BytesResult>, Option<[LocalHandle; 2]>), Error> {
-        match self.cage().source_state(held, Some(binding))?.result_for(
-            self.receive.receipt,
+        match self.receive.result(
+            self.cage().source_state(held, Some(binding))?,
             Audience::Binding(binding.local()),
-            self.receive.shape(),
         )? {
-            Some(Received::Bytes { result, .. }) => {
-                Ok((result.as_slice().len(), Some(result), None))
-            }
-            Some(Received::Payload { result, .. }) => {
+            Some(Received::Bytes(result)) => Ok((result.as_slice().len(), Some(result), None)),
+            Some(Received::Payload(result)) => {
                 let result = result.in_scope(self.cage().id());
                 Ok((result.length(), None, Some([result.select, result.read])))
             }

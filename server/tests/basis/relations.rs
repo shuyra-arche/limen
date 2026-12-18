@@ -155,3 +155,11 @@ pub fn appointed(owner: &cage::CageOwner, copy: cage::CopyReceive) {
     let _: cage::CageId = owner.reference().id();
     let _: Result<cage::CopyDelivery, _> = owner.copy_delivery(copy);
 }
+
+#[cfg(contract = "basis-copy-terms")]
+pub fn substitute_terms(copy: cage::CopyReceive) {
+    let _ = copy.receipt;
+    let _ = copy.queue;
+    let _ = copy.maximum;
+    let _ = copy.kind;
+}
