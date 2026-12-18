@@ -92,8 +92,9 @@ impl IssuedUse {
         self.spec
     }
 
-    pub(in crate::basis) fn round(&self) -> CareId {
-        self.spec.round
+    /// The round supplies the Cell scope of this local exception key.
+    pub(in crate::basis) fn history(&self) -> (CareId, Key<()>) {
+        (self.spec.round, self.key)
     }
 }
 
@@ -106,8 +107,8 @@ impl AdoptedUse {
         self.prepared.spec()
     }
 
-    pub(in crate::basis) fn round(&self) -> CareId {
-        self.prepared.round()
+    pub(in crate::basis) fn history(&self) -> (CareId, Key<()>) {
+        self.prepared.history()
     }
 
     pub(in crate::basis) fn registration(&self) -> Registration {

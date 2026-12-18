@@ -184,7 +184,7 @@ where
     ) -> Result<CareOutcome, Error> {
         let original = self.position.acquire(|position| {
             if let Position::Ready(receipt) = position {
-                return if receipt.sides.iter().any(|side| side.access == access) {
+                return if receipt.sides.iter().any(|side| side.access() == access) {
                     Ok(Err(receipt.outcome))
                 } else {
                     Err(Error::Scope)

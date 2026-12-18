@@ -1,7 +1,7 @@
 //! Original participant custody and prepaid outcome of a maintenance receiver.
 mod effect;
 mod settlement;
-use crate::utils::identity::treaty::Outcome;
+use crate::utils::identity::treaty::{Key, Outcome};
 use effect::{COMPLETED, READY};
 
 use core::{
@@ -203,7 +203,13 @@ struct Work<T, const N: usize> {
 pub(super) struct History {
     pub(super) slot: HeldAt,
     pub(super) round: CareId,
-    access: UseId,
+    key: Key<()>,
+}
+
+impl History {
+    fn access(self) -> UseId {
+        self.round.access(self.key)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -222,7 +228,7 @@ struct Settlement<const N: usize> {
 
 impl<const N: usize> Settlement<N> {
     fn ids(&self) -> [UseId; N] {
-        self.sides.map(|side| side.access)
+        self.sides.map(History::access)
     }
 }
 
@@ -255,23 +261,11 @@ impl<const N: usize> Access<N> {
 
     fn settlement(&self) -> Settlement<N> {
         let sides = array::from_fn(|index| {
-            let (slot, round, access) = match self {
-                Self::Prepared(work) => (
-                    work.slots[index],
-                    work.uses[index].round(),
-                    work.uses[index].id(),
-                ),
-                Self::Accepted(work) => (
-                    work.slots[index],
-                    work.uses[index].round(),
-                    work.uses[index].id(),
-                ),
+            let (slot, (round, key)) = match self {
+                Self::Prepared(work) => (work.slots[index], work.uses[index].history()),
+                Self::Accepted(work) => (work.slots[index], work.uses[index].history()),
             };
-            History {
-                slot,
-                round,
-                access,
-            }
+            History { slot, round, key }
         });
         let registrations = match self {
             Self::Prepared(_) => None,
@@ -287,7 +281,7 @@ impl<const N: usize> Access<N> {
 impl<const N: usize> Receipt<N> {
     fn read(position: &Position<N>, uses: [UseId; N]) -> Option<Self> {
         match position {
-            Position::Ready(receipt) if receipt.sides.map(|side| side.access) == uses => {
+            Position::Ready(receipt) if receipt.sides.map(History::access) == uses => {
                 Some(*receipt)
             }
             _ => None,
@@ -413,7 +407,7 @@ impl<const N: usize> Operation<N> {
     pub(super) fn original_operation(&self, access: UseId) -> Result<[UseId; N], Error> {
         self.position.acquire(|position| {
             let ids = match position {
-                Position::Ready(receipt) => receipt.sides.map(|side| side.access),
+                Position::Ready(receipt) => receipt.sides.map(History::access),
                 _ => position.pending().ok_or(Error::Gone)?.ids(),
             };
             ids.contains(&access).then_some(ids).ok_or(Error::Scope)
