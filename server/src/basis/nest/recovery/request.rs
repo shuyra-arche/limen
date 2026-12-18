@@ -11,7 +11,9 @@ use crate::{
         pend::{self, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget},
     },
     utils::{
-        identity::treaty::{Generation, Key, Slot, TableStorage, release_reader, retain_reader},
+        identity::treaty::{
+            Generation, Key, Slot, TableStorage, Use, release_reader, retain_reader,
+        },
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
@@ -109,9 +111,10 @@ pub struct Request {
     access: Rights,
     delivered: bool,
     readers: usize,
-    // No result yet, a cancelled operation, or the original publication.
-    result: Option<PublicationResult>,
-    grant: Option<RegisteredUse>,
+    // While the grant is retained, a decision can still be pending or
+    // already visible to readers. Only a terminal history may outlive
+    // the grant. Revocation closes admission before physical surrender.
+    registration: Use<(RegisteredUse, Option<PublicationResult>), PublicationResult>,
 }
 
 impl Request {
@@ -127,7 +130,11 @@ impl Request {
     // Preserve the recorded revision. Publication can reuse a View that
     // is already past revision one and Protect can change it again.
     pub(crate) fn decision(&self) -> RecoveryDecision {
-        match self.result {
+        let result = match &self.registration {
+            Use::Pending((_, result)) => *result,
+            Use::Ready(result) => Some(*result),
+        };
+        match result {
             None => RecoveryDecision::Waiting,
             Some(Err(())) => RecoveryDecision::Cancelled,
             Some(Ok((held, publication, access, view, revision))) => RecoveryDecision::Published {
@@ -143,11 +150,16 @@ impl Request {
     }
 
     fn cancel_pending(&mut self) {
-        self.result.get_or_insert(Err(()));
+        if let Use::Pending((_, result)) = &mut self.registration {
+            result.get_or_insert(Err(()));
+        }
     }
 
     pub(crate) fn grant_locator(&self) -> Option<Registration> {
-        self.grant.as_ref().map(RegisteredUse::locator)
+        match &self.registration {
+            Use::Pending((grant, _)) => Some(grant.locator()),
+            Use::Ready(_) => None,
+        }
     }
 
     fn at(&self, request: RecoveryRequestId) -> RecoveryAttempt {
@@ -200,7 +212,7 @@ impl super::RecoveryState {
     pub(in crate::basis::nest) fn waiting_on(&self, span: SpanId) -> Option<RecoveryAttempt> {
         (0..self.requests.capacity())
             .filter_map(|i| self.request_at(i))
-            .find(|(_, r)| r.terms().span == span && r.grant.is_some())
+            .find(|(_, r)| r.terms().span == span && matches!(r.registration, Use::Pending(_)))
             .map(|(attempt, _)| attempt)
     }
 
@@ -231,8 +243,10 @@ impl super::super::State {
             .recovery
             .request_mut(attempt)
             .expect("original attempt");
-        assert!(request.result.is_none());
-        request.result = Some(Ok((
+        let Use::Pending((_, result @ None)) = &mut request.registration else {
+            unreachable!("admitted waiting request")
+        };
+        *result = Some(Ok((
             input.held,
             input.publication.local(input.held.flat()),
             input.access,
@@ -475,8 +489,9 @@ impl NestStorage {
                 Ok(decision)
             } else {
                 let r = recovery.request_mut(attempt).expect("retained request");
-                r.grant = None;
-                r.cancel_pending();
+                if let Use::Pending((_, original)) = &r.registration {
+                    r.registration = Use::Ready(original.unwrap_or(Err(())));
+                }
                 Ok(r.decision())
             }
         })?
@@ -548,8 +563,7 @@ impl<'nest> RequestAdmission<'nest> {
                 span: terms.span.0.local(),
                 address: terms.address,
                 access: terms.access,
-                result: None,
-                grant: Some(grant),
+                registration: Use::Pending((grant, None)),
                 readers: 0,
                 delivered,
             },
@@ -602,7 +616,8 @@ impl<'a> Retry<'a> {
         if r.delivered != delivered {
             return Err(Error::Scope);
         }
-        if r.result.is_some() || r.grant_locator() != Some(self.grant) {
+        if !matches!(&r.registration, Use::Pending((grant, None)) if grant.locator() == self.grant)
+        {
             return Err(Error::State);
         }
         r.attempt = Generation::next(Some(r.attempt)).ok_or(Error::Exhausted)?;

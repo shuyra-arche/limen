@@ -53,17 +53,19 @@ pub(in crate::basis::nest) fn living<T>(
     nest: &'static NestStorage,
     test: impl FnOnce(NestId) -> T,
 ) -> T {
+    with_management(nest, |publication| test(publication.locator.id()))
+}
+
+pub(in crate::basis::nest) fn with_management<T>(
+    nest: &'static NestStorage,
+    test: impl FnOnce(&NestPublication) -> T,
+) -> T {
     let funding = fund_pend_pool::<NestManagement>();
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let close = Box::leak(Box::new(NestClose::new()));
     let receiver = Box::leak(Box::new(HoldingSlot::new()));
     let domain = NestRange::new(NestAddress::new(0), NestAddress::new(65536)).unwrap();
-    let NestPublication {
-        locator,
-        management,
-        object,
-        ..
-    } = nest
+    let publication = nest
         .publish_empty(
             home.directory(),
             domain,
@@ -72,7 +74,13 @@ pub(in crate::basis::nest) fn living<T>(
             Slow,
         )
         .unwrap();
-    let outcome = test(locator.id());
+    let outcome = test(&publication);
+    let NestPublication {
+        locator,
+        management,
+        object,
+        ..
+    } = publication;
     nest.shut_empty(management, Slow).unwrap();
     object.revoke(Slow).unwrap();
     assert!((0..16).any(|_| object.advance(Slow).unwrap() == ObjectProgress::Detached));
