@@ -135,7 +135,7 @@ impl RoomState {
         Ok(())
     }
 
-    pub(crate) fn attachment_position(
+    pub(super) fn attachment_position(
         &self,
         processor: ProcessorId,
     ) -> Result<ParticipationId, Error> {
@@ -270,7 +270,7 @@ impl Room {
     pub fn begin_detach(&self, participation: Participation) -> Result<Option<Occupancy>, Error> {
         self.check_scope(participation.room)?;
         self.state
-            .acquire(|state| state.begin_detach(participation.id))
+            .acquire(|state| state.begin_detach(participation.participant))
             .map_err(Error::Acquire)?
     }
 
@@ -291,7 +291,7 @@ impl Room {
             .acquire(|state| {
                 Ok(Participation {
                     room: self.unit_scope,
-                    id: state.participation(processor).ok_or(Error::Gone)?,
+                    participant: state.participation(processor).ok_or(Error::Gone)?,
                 })
             })
             .map_err(Error::Acquire)?
@@ -314,14 +314,14 @@ impl Room {
             .map_err(Error::Dispatcher)?;
         self.state
             .acquire(|state| {
-                state.check_detach(participation.id, processor)?;
+                state.check_detach(participation.participant, processor)?;
                 if local.running().is_some()
                     || local.stopped().is_some()
                     || !local.accounting().available()
                 {
                     return Err(Error::Busy);
                 }
-                state.commit_detach(participation.id);
+                state.commit_detach(participation.participant);
                 Ok(())
             })
             .map_err(Error::Acquire)?

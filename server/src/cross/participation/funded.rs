@@ -237,28 +237,16 @@ fn attach(
             return Err(Error::Protection);
         }
         let state = held.access(&room.state).expect("original Room");
-        let position = state.attachment_position(processor).map_err(Error::from)?;
-        let id = room.fund_identity(position);
+        let id = state.fund_position(processor).map_err(Error::from)?;
         let prepared = original.take().expect("original unaccepted Fund");
-        let link = binding.map(|binding| binding.link());
-        if link.is_some() {
-            state.attach_fund_in(
-                processor,
-                id,
-                prepared.schedule,
-                prepared.sign,
-                prepared.periods,
-                link,
-            );
-        } else {
-            state.attach_fund(
-                processor,
-                id,
-                prepared.schedule,
-                prepared.sign,
-                prepared.periods,
-            );
-        }
+        state.attach_fund(
+            processor,
+            id,
+            prepared.schedule,
+            prepared.sign,
+            prepared.periods,
+            binding.map(|binding| binding.link()),
+        );
         local
             .accounting()
             .attach(prepared.comparator, prepared.timing, prepared.stop, native);

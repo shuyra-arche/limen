@@ -40,11 +40,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         Box::leak(Box::new(Admissions::<2>::new())),
         Box::leak(Box::new(Participants::<2>::new())),
     );
-    let position = state.attachment_position(processor).unwrap();
-    let fund = FundId {
-        room: unit.scope(),
-        participant: position,
-    };
+    let fund = state.fund_position(processor).unwrap();
     let records = Box::leak(Box::new([None, None]));
     assert!(
         Schedule::new(
@@ -67,7 +63,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     )
     .unwrap();
     assert_eq!(schedule.closes(), 300);
-    state.attach_fund(processor, fund, schedule, sign.identity(), records);
+    state.attach_fund(processor, fund, schedule, sign.identity(), records, None);
     assert_eq!(state.fund(processor, fund).unwrap().sign, sign.identity());
     let key = state.funded_period(processor, fund).unwrap();
     let config = state.fund(processor, fund).unwrap();
@@ -308,10 +304,7 @@ fn discovery_neither_reserves_credit_nor_bypasses_the_next_budget_check() {
         Box::leak(Box::new(Admissions::<1>::new())),
         Box::leak(Box::new(Participants::<1>::new())),
     );
-    let fund = FundId {
-        room: unit.scope(),
-        participant: state.attachment_position(processor).unwrap(),
-    };
+    let fund = state.fund_position(processor).unwrap();
     let records = Box::leak(Box::new([None]));
     let schedule = Schedule::new(
         &timing,
@@ -322,7 +315,7 @@ fn discovery_neither_reserves_credit_nor_bypasses_the_next_budget_check() {
         records,
     )
     .unwrap();
-    state.attach_fund(processor, fund, schedule, sign.identity(), records);
+    state.attach_fund(processor, fund, schedule, sign.identity(), records, None);
     state
         .submit(unit, Processors::Any, Class::Funded(fund))
         .unwrap();
@@ -377,10 +370,7 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
         Box::leak(Box::new(Participants::<3>::new())),
     );
     state.attach(ordinary_processor).unwrap();
-    let first_id = FundId {
-        room: first.scope(),
-        participant: state.attachment_position(first_processor).unwrap(),
-    };
+    let first_id = state.fund_position(first_processor).unwrap();
     let first_records = Box::leak(Box::new([None]));
     let first_schedule = Schedule::new(
         &first_timing,
@@ -397,11 +387,9 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
         first_schedule,
         first_sign.identity(),
         first_records,
+        None,
     );
-    let second_id = FundId {
-        room: second.scope(),
-        participant: state.attachment_position(second_processor).unwrap(),
-    };
+    let second_id = state.fund_position(second_processor).unwrap();
     let second_records = Box::leak(Box::new([None]));
     let second_schedule = Schedule::new(
         &second_timing,
@@ -418,6 +406,7 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
         second_schedule,
         second_sign.identity(),
         second_records,
+        None,
     );
 
     let first_admission = state
@@ -530,13 +519,10 @@ fn the_active_pair_alone_retains_the_exact_debit_until_original_settlement() {
             Box::leak(Box::new(Admissions::<1>::new())),
             Box::leak(Box::new(Participants::<1>::new())),
         );
-        let fund = FundId {
-            room: unit.scope(),
-            participant: state.attachment_position(processor).unwrap(),
-        };
+        let fund = state.fund_position(processor).unwrap();
         let records = Box::leak(Box::new([None; 2]));
         let original = schedule(records).unwrap();
-        state.attach_fund(processor, fund, original, sign.identity(), records);
+        state.attach_fund(processor, fund, original, sign.identity(), records, None);
         state
             .submit(unit, Processors::Any, Class::Funded(fund))
             .unwrap();

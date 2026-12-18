@@ -158,10 +158,7 @@ fn duplicate_then_fund_then_supply_errors_leave_the_original_ready() {
         Box::leak(Box::new(Admissions::<1>::new())),
         Box::leak(Box::new(Participants::<1>::new())),
     );
-    let absent = crate::basis::room::FundId {
-        room: unit.scope(),
-        participant: state.attachment_position(processor).unwrap(),
-    };
+    let absent = state.fund_position(processor).unwrap();
     state.attach(processor).unwrap();
     state.admissions.next = Some(AdmissionId(NonZeroU64::MAX));
     let original = state

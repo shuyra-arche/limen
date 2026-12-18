@@ -19,7 +19,7 @@ use admission::{AdmissionStore, LeaveRequest, Placement};
 pub use fund::{ChargeSettlement, PeriodKey, PeriodSettlement};
 pub(crate) use fund::{FundedDeparture, FundedStack, Schedule};
 use identity::OccupancyId;
-pub(crate) use identity::ParticipationId;
+use identity::ParticipationId;
 pub use identity::{AdmissionId, FundId, Occupancy, Participation};
 pub(crate) use occupancy::{LeaveDestination, PreparedLeave};
 use participation::ParticipantStore;
@@ -151,13 +151,6 @@ impl Room {
             return Err(Error::Dispatcher(DispatchError::Context));
         }
         dispatchers.current_processor().map_err(Error::Dispatcher)
-    }
-
-    pub(crate) fn fund_identity(&self, participant: ParticipationId) -> FundId {
-        FundId {
-            room: self.unit_scope,
-            participant,
-        }
     }
 }
 

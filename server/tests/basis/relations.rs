@@ -1,6 +1,6 @@
 //! External Rust boundary of the opaque supplies and typed requests.
 //! Compiled by the existing boot and resource compiler fixture.
-use limen_server::basis::{cage, cell, copy, flat, nest, sign, unit};
+use limen_server::basis::{cage, cell, copy, flat, nest, room, sign, unit};
 pub fn declaration(
     offer: flat::ContentEvidenceOffer,
 ) -> Result<(flat::FlatId, flat::data::Spec), limen_server::basis::pend::Error> {
@@ -422,6 +422,12 @@ pub fn substitute(
 pub fn appointed(owner: &cage::CageOwner, copy: cage::CopyReceive) {
     let _: cage::CageId = owner.reference().id();
     let _: Result<cage::CopyDelivery, _> = owner.copy_delivery(copy);
+}
+
+#[cfg(contract = "basis-room-roles")]
+pub fn exchange_attachments(observed: room::Participation, funded: room::FundId) {
+    let _: room::FundId = observed;
+    let _: room::Participation = funded;
 }
 
 #[cfg(contract = "basis-copy-ids")]

@@ -115,18 +115,14 @@ impl super::ParticipantStore {
 }
 
 impl RoomState {
-    pub(crate) fn attach_fund(
-        &mut self,
-        processor: ProcessorId,
-        fund: FundId,
-        schedule: Schedule<'static>,
-        sign: SignId,
-        records: &'static mut [Option<PeriodSettlement>],
-    ) {
-        self.attach_fund_in(processor, fund, schedule, sign, records, None);
+    pub(crate) fn fund_position(&self, processor: ProcessorId) -> Result<FundId, Error> {
+        Ok(FundId {
+            room: self.scope,
+            participant: self.attachment_position(processor)?,
+        })
     }
 
-    pub(crate) fn attach_fund_in(
+    pub(crate) fn attach_fund(
         &mut self,
         processor: ProcessorId,
         fund: FundId,
@@ -135,7 +131,7 @@ impl RoomState {
         records: &'static mut [Option<PeriodSettlement>],
         link: Option<LinkId>,
     ) {
-        debug_assert_eq!(self.attachment_position(processor), Ok(fund.participant));
+        debug_assert_eq!(self.fund_position(processor), Ok(fund));
         records[0] = Some(PeriodSettlement::first(fund, schedule.quota));
         let material = Fund {
             schedule,
