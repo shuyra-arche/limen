@@ -295,7 +295,7 @@ fn check_delivery(race: Option<(Competitor, Order)>) {
         )
     };
     let read = |key, op| run(CAGE, &[op, 0, 1, key], r, Operand::None, 30, None);
-    let grant = |key, mode, seq| {
+    let grant = move |key, mode, seq| {
         run(
             CAGE,
             &[2, 0, 7, 1, key, mode, 0],
@@ -348,7 +348,7 @@ fn check_delivery(race: Option<(Competitor, Order)>) {
                 result
             }
             Order::Concurrent => thread::scope(|scope| {
-                let sender = scope.spawn(|| {
+                let sender = scope.spawn(move || {
                     local::supply::<48>();
                     grant(1, 1, 3)
                 });

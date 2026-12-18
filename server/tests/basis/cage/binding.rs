@@ -65,7 +65,7 @@ fn retirement_checks_the_original_receipt_and_returns_only_pending_handles() {
         let fresh = cage
             .reserve_bound(held, second.proof(), GrantModes::ALL)
             .unwrap();
-        assert_eq!(fresh.slot, old.slot);
+        assert_eq!(fresh.slot(), old.slot());
         assert_ne!(fresh, old);
         assert_eq!(
             cage.retire_bound_receive(held, old),

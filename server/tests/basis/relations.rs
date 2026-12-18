@@ -135,11 +135,18 @@ pub fn change_nest(mut notice: nest::FaultNotice, replacement: nest::RecoveryAtt
 
 #[cfg(contract = "basis-cage-key")]
 pub fn borrow_by_identity(id: cage::CageId) {
-    let _ = id.0;
+    let _ = id.locator();
 }
 
 #[cfg(contract = "basis-cage-roles")]
-pub fn substitute(id: cage::CageId, copy: cage::CopyReceive) {
+pub fn substitute(
+    id: cage::CageId,
+    copy: cage::CopyReceive,
+    receive: cage::LocalReceive,
+    handle: cage::LocalHandle,
+) {
+    let _: cage::LocalReceive = handle;
+    let _: cage::LocalHandle = receive;
     let _: cage::CageLocator = id;
     let _: cage::CopyDelivery = copy;
 }

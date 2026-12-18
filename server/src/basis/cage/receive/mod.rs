@@ -1,10 +1,8 @@
 //! Receipt identities, audiences and protected delivery.
 
 use super::{BindingRef, TurnAccess};
-use super::{
-    CageId, CageLocator, CageOwner, Error, Generation, LocalHandle, SUPPLIED_HANDLES, State, pend,
-};
-use crate::utils::identity::treaty::{Key, LocalPosition, Outcome, Use};
+use super::{CageId, CageLocator, CageOwner, Error, LocalHandle, SUPPLIED_HANDLES, State, pend};
+use crate::utils::identity::treaty::{Key, LocalPosition, Outcome, Slot, Use};
 
 pub mod consent;
 mod copy;
@@ -21,18 +19,18 @@ pub(in crate::basis) use delivery::ReceiveSeal;
 pub(crate) use delivery::{Delivery, InitialDelivery};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LocalReceive {
-    cage: CageId,
-    pub(crate) slot: usize,
-    pub(super) generation: Generation,
-}
+pub struct LocalReceive(Key<CageId>);
 
 // The current trusted constructor supplies at most four founding grants.
 pub(crate) const INITIAL_LIMIT: usize = 4;
 
 impl LocalReceive {
+    pub(crate) fn slot(self) -> usize {
+        self.0.slot().index()
+    }
+
     fn locator(self) -> CageLocator {
-        self.cage.0
+        self.0.scope().locator()
     }
 }
 
@@ -48,25 +46,36 @@ impl From<InitialReceive> for LocalReceive {
     }
 }
 
+pub type InitialHandles = Handles<LocalHandle>;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct InitialHandles {
-    handles: [LocalHandle; INITIAL_LIMIT],
+pub struct Handles<H> {
+    handles: [H; INITIAL_LIMIT],
     count: usize,
 }
 
-impl InitialHandles {
-    pub fn as_slice(&self) -> &[LocalHandle] {
+impl<H> Handles<H> {
+    pub fn as_slice(&self) -> &[H] {
         &self.handles[..self.count]
+    }
+}
+
+// The enclosing Cage epoch is fixed throughout the reservation and
+// any retained result. Even after release, project the recorded local
+// generation, never the generation currently occupying that slot.
+impl Handles<Key<()>> {
+    fn in_scope(self, cage: CageId) -> InitialHandles {
+        InitialHandles {
+            handles: self.handles.map(|h| LocalHandle::at(cage, h)),
+            count: self.count,
+        }
     }
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Reservation {
-    Grant {
-        handle: LocalHandle,
-        modes: GrantModes,
-    },
-    Initial(InitialHandles),
+    Grant { handle: Key<()>, modes: GrantModes },
+    Initial(Handles<Key<()>>),
     Bytes(CopyTarget),
     Payload(PayloadPositions),
 }
@@ -81,7 +90,7 @@ impl Reservation {
         }
     }
 
-    fn as_slice(&self) -> &[LocalHandle] {
+    fn as_slice(&self) -> &[Key<()>] {
         match self {
             Self::Grant { handle, .. } => core::slice::from_ref(handle),
             Self::Initial(group) => group.as_slice(),
@@ -93,15 +102,15 @@ impl Reservation {
 
 #[derive(Clone, Copy)]
 pub(super) enum Received {
-    Grant(LocalHandle),
-    Initial(InitialHandles),
+    Grant(Key<()>),
+    Initial(Handles<Key<()>>),
     Bytes {
         maximum: usize,
         result: BytesResult,
     },
     Payload {
         maximum: usize,
-        result: PayloadResult,
+        result: copy::Payload<Key<()>>,
     },
 }
 
@@ -188,9 +197,9 @@ impl State {
     pub(super) fn receipt(&mut self, id: LocalReceive) -> Result<&mut ReceivePosition, Error> {
         let original = self
             .receive_positions()
-            .nth(id.slot)
+            .nth(id.slot())
             .ok_or(Error::StaleReceive)?;
-        if original.generation != Some(id.generation)
+        if original.generation != Some(id.0.generation())
             || matches!(original.state, ReceiveState::Vacant)
         {
             return Err(Error::StaleReceive);
@@ -235,13 +244,13 @@ impl State {
         })?;
         let reserved = match shape {
             Shape::Grant(modes) => Reservation::Grant {
-                handle: self.select_handles(cage, 1)?.handles[0],
+                handle: self.select_handles(1)?.handles[0],
                 modes,
             },
-            Shape::Initial(count) => Reservation::Initial(self.select_handles(cage, count)?),
+            Shape::Initial(count) => Reservation::Initial(self.select_handles(count)?),
             Shape::Bytes(target) => Reservation::Bytes(target),
             Shape::Payload(target) => {
-                let [select, read, ..] = self.select_handles(cage, 2)?.handles;
+                let [select, read, ..] = self.select_handles(2)?.handles;
                 Reservation::Payload(PayloadPositions {
                     target,
                     handles: [select, read],
@@ -250,9 +259,9 @@ impl State {
         };
         for handle in reserved.as_slice() {
             self.handle_positions()
-                .nth(handle.slot)
+                .nth(handle.slot().index())
                 .expect("preflighted handle position")
-                .reserve(handle.generation);
+                .reserve(handle.generation());
         }
         let position = self
             .receive_positions()
@@ -260,17 +269,17 @@ impl State {
             .expect("preflighted receive");
         position.audience = audience;
         position.advance(generation, ReceiveState::Pending(reserved));
-        Ok(LocalReceive {
+        Ok(LocalReceive(Key::new(
             cage,
-            slot,
+            Slot::new(slot).expect("bounded Cage receipt"),
             generation,
-        })
+        )))
     }
 
     /// Select the complete group without consuming any generation. On
     /// refusal distinguish occupied positions and the optional fresh Segment
     /// from positions whose last generation has already settled.
-    fn select_handles(&mut self, cage: CageId, count: usize) -> Result<InitialHandles, Error> {
+    fn select_handles(&mut self, count: usize) -> Result<Handles<Key<()>>, Error> {
         let mut possible = if self.positions.supplied.is_none() {
             SUPPLIED_HANDLES
         } else {
@@ -281,16 +290,13 @@ impl State {
         for (slot, entry) in self.handle_positions().enumerate() {
             match entry.next_generation() {
                 Ok(generation) => {
-                    let handle = LocalHandle {
-                        cage,
-                        slot,
-                        generation,
-                    };
+                    let handle =
+                        Key::new((), Slot::new(slot).expect("bounded Cage slot"), generation);
                     handles.get_or_insert([handle; INITIAL_LIMIT])[available] = handle;
                     available += 1;
                     possible += 1;
                     if available == count {
-                        return Ok(InitialHandles {
+                        return Ok(Handles {
                             handles: handles.expect("complete handle group"),
                             count,
                         });
@@ -314,7 +320,7 @@ impl State {
         audience: Audience,
     ) -> Result<Option<LocalHandle>, Error> {
         match self.result_for(receive, audience, Shape::Grant(()))? {
-            Some(Received::Grant(handle)) => Ok(Some(handle)),
+            Some(Received::Grant(handle)) => Ok(Some(LocalHandle::at(receive.0.scope(), handle))),
             None => Ok(None),
             Some(_) => unreachable!("checked receive shape"),
         }
@@ -477,7 +483,7 @@ impl CageLocator {
         held: &mut TurnAccess<'_>,
         receive: LocalReceive,
     ) -> Result<bool, Error> {
-        if receive.cage != self.id() {
+        if receive.locator() != self {
             return Err(Error::WrongAudience);
         }
         let state = self.locked(held)?;
@@ -487,7 +493,7 @@ impl CageLocator {
         if state.has_local_binding(binding) {
             return Ok(false);
         }
-        state.retire_abandoned_at(receive.slot);
+        state.retire_abandoned_at(receive.slot());
         Ok(true)
     }
 
@@ -497,7 +503,7 @@ impl CageLocator {
         binding: BindingRef,
         receive: LocalReceive,
     ) -> Result<Option<Cancel>, Error> {
-        if receive.cage != self.id() {
+        if receive.locator() != self {
             return Err(Error::StaleReceive);
         }
         let receipt = self.source_state(held, Some(binding))?.receipt(receive)?;
@@ -517,7 +523,7 @@ impl CageLocator {
         binding: BindingRef,
         receive: LocalReceive,
     ) -> Result<Option<LocalHandle>, Error> {
-        if receive.cage != self.id() {
+        if receive.locator() != self {
             return Err(Error::StaleReceive);
         }
         self.source_state(held, Some(binding))?
@@ -530,7 +536,7 @@ impl CageLocator {
         binding: BindingRef,
         receive: LocalReceive,
     ) -> Result<Cancel, Error> {
-        if receive.cage != self.id() {
+        if receive.locator() != self {
             return Err(Error::StaleReceive);
         }
         self.source_state(held, Some(binding))?
@@ -543,7 +549,7 @@ impl CageLocator {
         binding: BindingRef,
         receive: LocalReceive,
     ) -> Result<(), Error> {
-        if receive.cage != self.id() {
+        if receive.locator() != self {
             return Err(Error::StaleReceive);
         }
         self.source_state(held, Some(binding))?
@@ -573,7 +579,7 @@ pub struct CageReceipts(pub(super) CageLocator);
 impl CageReceipts {
     pub fn result(&self, receive: LocalReceive) -> Result<Option<LocalHandle>, Error> {
         let reference = self.0;
-        if receive.cage != reference.id() {
+        if receive.locator() != reference {
             return Err(Error::StaleReceive);
         }
         reference.storage.state.acquire(|state| {
@@ -585,7 +591,7 @@ impl CageReceipts {
     /// Observe the original complete group without acquiring new holdings.
     pub fn initial_result(&self, receive: InitialReceive) -> Result<Option<InitialHandles>, Error> {
         let reference = self.0;
-        if receive.receipt.cage != reference.id() {
+        if receive.receipt.locator() != reference {
             return Err(Error::StaleReceive);
         }
         reference.storage.state.acquire(|state| {
@@ -595,7 +601,7 @@ impl CageReceipts {
                 Audience::Owner,
                 Shape::Initial(receive.count),
             )? {
-                Some(Received::Initial(result)) => Ok(Some(result)),
+                Some(Received::Initial(result)) => Ok(Some(result.in_scope(reference.id()))),
                 None => Ok(None),
                 Some(_) => unreachable!("checked receive shape"),
             }
@@ -605,7 +611,7 @@ impl CageReceipts {
     pub fn cancel(&self, receive: impl Into<LocalReceive>) -> Result<Cancel, Error> {
         let receive = receive.into();
         let reference = self.0;
-        if receive.cage != reference.id() {
+        if receive.locator() != reference {
             return Err(Error::StaleReceive);
         }
         reference.storage.state.acquire(|state| {
@@ -617,7 +623,7 @@ impl CageReceipts {
     pub fn forget(&self, receive: impl Into<LocalReceive>) -> Result<(), Error> {
         let receive = receive.into();
         let reference = self.0;
-        if receive.cage != reference.id() {
+        if receive.locator() != reference {
             return Err(Error::StaleReceive);
         }
         reference.storage.state.acquire(|state| {

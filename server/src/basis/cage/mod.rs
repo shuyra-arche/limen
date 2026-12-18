@@ -156,10 +156,7 @@ impl CageStorage {
         let generation = state.prepare()?;
         state.positions = Positions::EMPTY;
         state.objects = object::Objects::EMPTY;
-        Ok(CageLocator {
-            storage: self,
-            generation,
-        })
+        Ok(CageLocator::at(self, generation))
     }
 
     fn initialize_open(&'static self, state: &mut State) -> Result<CageLocator, Error> {
@@ -180,37 +177,52 @@ impl Default for CageStorage {
     }
 }
 
-/// An identity carries its original position, but only the Cage can use
-/// that position to plan a delivery. It grants no borrow or binding.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub struct CageId(CageLocator);
+/// Only the original locator has access to the Cage operations. An
+/// identity can be compared and stored without retaining a live binding.
+pub type CageId = CageLocator<pend::Observe>;
 
-impl core::fmt::Debug for CageId {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("CageId")
-            .field("storage", &ptr::from_ref(self.0.storage).addr())
-            .field("generation", &self.0.generation)
-            .finish()
-    }
-}
-
-/// An exact locator, without a binding or a counted temporary access.
 #[derive(Clone, Copy)]
-pub struct CageLocator {
+pub struct CageLocator<Role = ()> {
     storage: &'static CageStorage,
     generation: Generation,
+    role: core::marker::PhantomData<fn() -> Role>,
 }
 
-impl PartialEq for CageLocator {
+impl<Role> PartialEq for CageLocator<Role> {
     fn eq(&self, other: &Self) -> bool {
         ptr::eq(self.storage, other.storage) && self.generation == other.generation
     }
 }
-impl Eq for CageLocator {}
+impl<Role> Eq for CageLocator<Role> {}
+
+impl core::fmt::Debug for CageId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CageId")
+            .field("storage", &ptr::from_ref(self.storage).addr())
+            .field("generation", &self.generation)
+            .finish()
+    }
+}
+
+impl<Role> CageLocator<Role> {
+    fn at(storage: &'static CageStorage, generation: Generation) -> Self {
+        Self {
+            storage,
+            generation,
+            role: core::marker::PhantomData,
+        }
+    }
+}
+
+impl CageId {
+    fn locator(self) -> CageLocator {
+        CageLocator::at(self.storage, self.generation)
+    }
+}
 
 impl CageLocator {
     pub fn id(self) -> CageId {
-        CageId(self)
+        CageId::at(self.storage, self.generation)
     }
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
@@ -301,12 +313,9 @@ impl CageStorage {
     /// Recover accepted closure from the original preallocated position.
     pub fn resume_close(&'static self) -> Result<Option<CageClose>, Error> {
         Ok(self.state.acquire(|state| {
-            state.closing().map(|generation| {
-                CageClose(CageLocator {
-                    storage: self,
-                    generation,
-                })
-            })
+            state
+                .closing()
+                .map(|generation| CageClose(CageLocator::at(self, generation)))
         })?)
     }
 }
@@ -365,8 +374,8 @@ impl CageClose {
         let handle = release.handle;
         plan.acquire(mode, |held| {
             let state = reference.locked(held)?;
-            if state.cursor()? != state.receive_capacity() + handle.slot
-                || state.handle(handle)?.is_vacant()
+            if state.cursor()? != state.receive_capacity() + handle.0.slot().index()
+                || state.handle(handle.0.local())?.is_vacant()
             {
                 return Ok(CloseProgress::Pending);
             }

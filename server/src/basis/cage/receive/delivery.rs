@@ -1,13 +1,14 @@
 //! Install a grant or the complete founding group under the original Turn.
 
 use crate::basis::pend::{BranchRevoker, Derivation, Founding, PendPool};
+use crate::utils::identity::treaty::Key;
 use crate::{
     basis::pend::{DeliveryMode, HoldingAccess, PreparedPosition},
     utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 
 use super::{CageLocator, CageOwner, Error, LocalHandle, LocalReceive, Received, Reservation};
-use super::{InitialHandles, InitialReceive, State};
+use super::{Handles, InitialReceive, State};
 
 /// Admission policy of the original grant reservation. The result of
 /// every admitted operation has the same single-handle shape.
@@ -39,7 +40,7 @@ impl CageLocator {
         held: &mut TurnAccess<'_>,
         receive: LocalReceive,
     ) -> Result<Delivery, Error> {
-        if receive.cage != self.id() {
+        if receive.locator() != self {
             return Err(Error::StaleReceive);
         }
         Delivery::original(self.locked(held)?, receive)
@@ -70,7 +71,7 @@ impl CageOwner {
 
     pub(crate) fn delivery(&self, receive: LocalReceive) -> Result<Delivery, Error> {
         let reference = self.0;
-        if receive.cage != reference.id() {
+        if receive.locator() != reference {
             return Err(Error::StaleReceive);
         }
         reference.storage.state.acquire(|state| {
@@ -107,7 +108,7 @@ impl CageLocator {
         self,
         receive: InitialReceive,
     ) -> Result<[InitialDelivery; 2], Error> {
-        if receive.receipt.cage != self.id() || receive.count != 2 {
+        if receive.receipt.locator() != self || receive.count != 2 {
             return Err(Error::TypeMismatch);
         }
         Ok([0, 1].map(|index| InitialDelivery { receive, index }))
@@ -117,11 +118,15 @@ impl CageLocator {
         held: &mut TurnAccess<'_>,
         receive: InitialReceive,
     ) -> Result<[LocalHandle; 2], Error> {
-        if receive.receipt.cage != self.id() {
+        if receive.receipt.locator() != self {
             return Err(Error::StaleReceive);
         }
         let group = InitialDelivery { receive, index: 0 }.group(self.locked(held)?)?;
-        group.as_slice().try_into().map_err(|_| Error::TypeMismatch)
+        group
+            .in_scope(self.id())
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::TypeMismatch)
     }
     pub(crate) fn initial_delivery(
         &self,
@@ -129,7 +134,7 @@ impl CageLocator {
         index: usize,
     ) -> Result<InitialDelivery, Error> {
         let reference = *self;
-        if receive.receipt.cage != reference.id() {
+        if receive.receipt.locator() != reference {
             return Err(Error::StaleReceive);
         }
         reference.storage.state.acquire(|state| {
@@ -230,7 +235,7 @@ impl Delivery {
             unreachable!("preflighted grant");
         };
         receipt.resolve(Ok(Received::Grant(handle)));
-        handle
+        LocalHandle::at(self.0.locator().id(), handle)
     }
 }
 
@@ -267,7 +272,7 @@ impl InitialDelivery {
         self.cage().plan(plan);
     }
 
-    fn group(&self, state: &mut State) -> Result<InitialHandles, Error> {
+    fn group(&self, state: &mut State) -> Result<Handles<Key<()>>, Error> {
         match state.delivery_destination(self.receive.receipt)? {
             Reservation::Initial(group) if group.count == self.receive.count => Ok(group),
             _ => Err(Error::TypeMismatch),

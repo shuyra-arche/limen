@@ -63,7 +63,7 @@ pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
 static PEND: InitialSpend = InitialSpend::new();
 static CELL_SPEND: InitialSpend = InitialSpend::for_cells();
 static REPLACEMENT: AllocationConstruction = AllocationConstruction::new();
-static PAYLOADS: [AllocationConstruction; 3] = [const { AllocationConstruction::new() }; 3];
+static PAYLOADS: [AllocationConstruction; 4] = [const { AllocationConstruction::new() }; 4];
 static OWNER: Scratch = Scratch(RefCell::new(State {
     allocation: None,
     allowance: None,
@@ -372,11 +372,12 @@ impl Scratch {
         let cell_spending = cell_spending.unwrap();
         let copy = unsafe { super::copy::initialize() };
         use super::copy::Scenario;
-        for (construction, scenario) in
-            PAYLOADS
-                .iter()
-                .zip([Scenario::Capabilities, Scenario::Bytes, Scenario::Close])
-        {
+        for (construction, scenario) in PAYLOADS.iter().zip([
+            Scenario::Capabilities,
+            Scenario::Bytes,
+            Scenario::Close,
+            Scenario::Retained,
+        ]) {
             let payload =
                 candidate_for(source, physical, &mut observations, RamPurpose::Cell).unwrap();
             let payload_id = cell_spending.reserve(payload, construction, Fast).unwrap();

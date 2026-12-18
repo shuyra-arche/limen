@@ -428,6 +428,22 @@ fn publish_group(
         stop_owner.receipts().initial_result(stop.receipt()),
         Ok(Some(stopped))
     );
+    // Retain the complete group after one local installation is gone.
+    // Reserving the first vacant position advances that same local generation.
+    limen_server::cross::holding::CageSource::from_owner(owner)
+        .release(other_handle, Slow)
+        .unwrap();
+    let later = owner.reserve().unwrap();
+    assert_eq!(
+        owner.receipts().initial_result(submit.receipt()),
+        Ok(Some(submitted))
+    );
+    assert_eq!(
+        owner.expose_handle(other_handle),
+        Err(cage::Error::StaleHandle)
+    );
+    owner.receipts().cancel(later).unwrap();
+    owner.receipts().forget(later).unwrap();
     owner.receipts().forget(submit.receipt()).unwrap();
     stop_owner.receipts().forget(stop.receipt()).unwrap();
     write("PASS unit founding group published with independent STOP\n");

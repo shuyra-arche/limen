@@ -6,11 +6,12 @@ use crate::{
     utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 
-use super::LocalHandle;
 use super::{
     Audience, CageLocator, CageOwner, CageReceipts, Cancel, Error, LocalReceive, ReceiveState,
     Received, Reservation, Shape, State,
 };
+use super::{CageId, LocalHandle};
+use crate::utils::identity::treaty::Key;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
@@ -49,7 +50,7 @@ impl From<CopyReceive> for LocalReceive {
 #[derive(Clone, Copy)]
 pub(in crate::basis::cage) struct PayloadPositions {
     pub(super) target: CopyTarget,
-    pub(super) handles: [LocalHandle; 2],
+    pub(super) handles: [Key<()>; 2],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,15 +66,28 @@ impl BytesResult {
     }
 }
 
+pub type PayloadResult = Payload<LocalHandle>;
+
 #[derive(Clone, Copy)]
-pub struct PayloadResult {
+pub struct Payload<H> {
     pub producer: ProducerId,
-    pub select: LocalHandle,
-    pub read: LocalHandle,
+    pub select: H,
+    pub read: H,
     pub(crate) original: PayloadRef,
 }
 
-impl PayloadResult {
+impl Payload<Key<()>> {
+    fn in_scope(self, cage: CageId) -> PayloadResult {
+        PayloadResult {
+            producer: self.producer,
+            select: LocalHandle::at(cage, self.select),
+            read: LocalHandle::at(cage, self.read),
+            original: self.original,
+        }
+    }
+}
+
+impl<H> Payload<H> {
     pub fn message(self) -> MessageId {
         self.original.message()
     }
@@ -156,7 +170,7 @@ impl CageOwner {
 
     /// Delegate this exact destination without granting access to Cage receipts.
     pub fn copy_delivery(&self, receive: CopyReceive) -> Result<CopyDelivery, Error> {
-        if self.0.id() != receive.receipt.cage {
+        if self.0 != receive.receipt.locator() {
             return Err(Error::StaleReceive);
         }
         Ok(CopyDelivery { receive })
@@ -181,7 +195,7 @@ impl CageReceipts {
             return Err(Error::TypeMismatch);
         }
         match self.copy_result(receive)? {
-            Some(Received::Payload { result, .. }) => Ok(Some(result)),
+            Some(Received::Payload { result, .. }) => Ok(Some(result.in_scope(self.0.id()))),
             None => Ok(None),
             Some(_) => unreachable!("checked Copy receive"),
         }
@@ -189,7 +203,7 @@ impl CageReceipts {
 
     fn copy_result(&self, receive: CopyReceive) -> Result<Option<Received>, Error> {
         let reference = self.0;
-        if reference.id() != receive.receipt.cage {
+        if reference != receive.receipt.locator() {
             return Err(Error::StaleReceive);
         }
         reference.storage.state.acquire(|state| {
@@ -335,7 +349,7 @@ impl CopyDelivery {
             .expect("original Payload receipt")
             .resolve(Ok(Received::Payload {
                 maximum: original.target.maximum,
-                result: PayloadResult {
+                result: Payload {
                     producer,
                     select,
                     read,
@@ -363,6 +377,7 @@ impl CopyDelivery {
                 Ok((result.as_slice().len(), Some(result), None))
             }
             Some(Received::Payload { result, .. }) => {
+                let result = result.in_scope(self.cage().id());
                 Ok((result.length(), None, Some([result.select, result.read])))
             }
             _ => Err(Error::Pending),
