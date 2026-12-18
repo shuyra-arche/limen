@@ -198,7 +198,7 @@ impl State {
             return Err(Error::Busy);
         }
         let work = self.retire_address(nest)?;
-        self.decks.drain_one(nest)?;
+        self.decks.drain_one()?;
         Ok(work)
     }
 }
@@ -299,7 +299,7 @@ impl crate::basis::nest::NestLocator<'_> {
                 Err(Error::Busy) => return Ok(Progress::Pending),
                 Err(error) => return Err(error),
             }
-            if state.decks.drain_one(id)? {
+            if state.decks.drain_one()? {
                 return Ok(Progress::Pending);
             }
             if !state.address_settled() {

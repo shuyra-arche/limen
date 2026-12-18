@@ -582,9 +582,11 @@ impl Custody {
         if !primary_drained || !peer_drained {
             return Ok(RequesterProgress::Pending);
         }
-        let grant = nesting
-            .state()
-            .acquire(|state| state.link(original.id()).map(|(_, member)| member.grant()))??;
+        let grant = nesting.state().acquire(|state| {
+            state
+                .link(original.id())
+                .map(|(_, member, _)| member.grant())
+        })??;
         let admission = view.map(|id| nesting.view_admission(id)).transpose()?;
         let mut space = TurnWorkspace::<{ 3 + 4 * pend::CHAIN_TURNS }>::new();
         let mut pins = [const { None }; 4 * pend::CHAIN_TURNS];
@@ -622,12 +624,11 @@ impl Custody {
             };
             let state = held.access(nesting.state()).expect("original Nest");
             let parent = state.nest(deck.nest())?.phase;
-            let (relation_slot, member) = state.link(original.id())?;
+            let (relation_slot, member, link_closing) = state.link(original.id())?;
             if member.grant() != grant {
                 return Err(Error::Scope);
             }
 
-            let deck_open = state.deck(deck)?.phase() == Phase::Living;
             self.check(state)?;
             let Material {
                 native: custody,
@@ -644,13 +645,7 @@ impl Custody {
                 .state
                 .ready_mut()
                 .expect("checked source association");
-            if !scope_open
-                || !projected
-                || !open
-                || member.closing
-                || parent != Phase::Living
-                || !deck_open
-            {
+            if !scope_open || !projected || !open || link_closing || parent != Phase::Living {
                 association.close();
             }
             let closing = !association.accepting();

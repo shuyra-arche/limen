@@ -137,6 +137,12 @@ impl<Id: Copy + Eq> Members<Id> {
         self.len
     }
 
+    /// Reclaim an endpoint only when both the membership count and
+    /// the discoverable head have settled.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0 && self.head.is_none()
+    }
+
     pub(crate) fn prepend(&mut self, id: Id) -> Option<Id> {
         self.len += 1;
         self.head.replace(id)

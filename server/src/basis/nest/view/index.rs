@@ -150,7 +150,7 @@ impl State {
         let memo = self.memo_mut(id.memo()).expect("retained address");
         // The first View is part of the initial Memo publication.
         assert!(
-            memo.views.len() == 0 || memo.admits_project(),
+            memo.views.is_empty() || memo.admits_project(),
             "preflighted View"
         );
         let previous = memo.views.insert_after_head(at);

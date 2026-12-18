@@ -95,7 +95,7 @@ pub struct Deck {
 
 impl Deck {
     fn check_edges_settled(&self) -> Result<(), Error> {
-        if self.views.len() != 0 || self.links.len() != 0 {
+        if !self.views.is_empty() || !self.links.is_empty() {
             return Err(Error::Busy);
         }
         Ok(())

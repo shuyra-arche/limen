@@ -625,12 +625,14 @@ fn shared_associations<'state>(
     deck: DeckId,
     qualification: &'static Qualification,
 ) -> Result<impl Iterator<Item = Result<ObservedLink, Error>> + 'state, Error> {
-    Ok(state.deck_links(deck)?.map(move |(_, id, original)| {
-        if id.source().qualification() != qualification.id() || original.grant().is_some() {
-            return Err(Error::Scope);
-        }
-        Ok((id.source().slot, id.generation, original.closing))
-    }))
+    Ok(state
+        .deck_links(deck)?
+        .map(move |(_, id, original, closing)| {
+            if id.source().qualification() != qualification.id() || original.grant().is_some() {
+                return Err(Error::Scope);
+            }
+            Ok((id.source().slot, id.generation, closing))
+        }))
 }
 
 /// The exact shared-root membership observed before an offer is attempted.

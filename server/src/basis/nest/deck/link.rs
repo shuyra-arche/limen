@@ -1,6 +1,6 @@
 //! Prepaid Deck–source relationships, protected by the original Nest Turn.
 
-use super::{DeckId, Error};
+use super::{DeckId, Error, Phase};
 use crate::{
     basis::{
         nest::{LinkId, PierId, State},
@@ -8,10 +8,7 @@ use crate::{
     },
     utils::{
         identity::treaty::{Generation, Slot},
-        index::{
-            list::Neighbours,
-            slots::{Slots, Supply},
-        },
+        index::{list::Neighbours, slots::Supply},
     },
 };
 
@@ -21,7 +18,8 @@ pub struct Link {
     deck: Slot,
     source: PierId,
     generation: Generation,
-    pub(crate) closing: bool,
+    // Independent withdrawal can precede closure of the original Deck.
+    close_requested: bool,
     grant: Option<RegisteredUse>,
     links: Neighbours<Slot>,
 }
@@ -44,34 +42,36 @@ impl Link {
 /// Space for the actual maximum simultaneous source relationships of a Nest.
 pub type LinkStorage<const N: usize> = Supply<Link, N>;
 
-impl Slots<Link> {
-    pub(super) fn close_all(&mut self, mut cursor: Option<Slot>) {
-        while let Some(slot) = cursor {
-            let original = &mut self[slot];
-            original.closing = true;
-            cursor = original.links.next;
-        }
-    }
-}
-
 impl State {
+    /// A Link cannot change its parent, outlive it or join a closed Deck.
+    /// Observe both gates under the same protection without rewriting the
+    /// entire Link list when the parent closes. Neither gate proves return.
     pub(crate) fn deck_links(
         &self,
         id: DeckId,
-    ) -> Result<impl Iterator<Item = (Slot, LinkId, &Link)>, Error> {
-        let mut cursor = self.deck(id)?.links.head();
+    ) -> Result<impl Iterator<Item = (Slot, LinkId, &Link, bool)>, Error> {
+        let deck = self.deck(id)?;
+        let closed = deck.phase != Phase::Living;
+        let mut cursor = deck.links.head();
         let links = &self.decks.links;
         Ok(core::iter::from_fn(move || {
             let slot = cursor?;
             let original = &links[slot];
             cursor = original.links.next;
-            Some((slot, original.id(id), original))
+            Some((
+                slot,
+                original.id(id),
+                original,
+                closed || original.close_requested,
+            ))
         }))
     }
 
-    pub(crate) fn link(&self, id: LinkId) -> Result<(Slot, &Link), Error> {
+    pub(crate) fn link(&self, id: LinkId) -> Result<(Slot, &Link, bool), Error> {
         self.deck_links(id.deck())?
-            .find_map(|(slot, original, link)| (original == id).then_some((slot, link)))
+            .find_map(|(slot, original, link, closing)| {
+                (original == id).then_some((slot, link, closing))
+            })
             .ok_or(Error::Gone)
     }
 
@@ -82,6 +82,7 @@ impl State {
     pub(crate) fn attach_link(&mut self, slot: Slot, id: LinkId, grant: Option<RegisteredUse>) {
         assert_eq!(self.decks.links.vacant(), Some(slot));
         let deck = self.deck_mut(id.deck()).expect("original Deck");
+        assert_eq!(deck.phase, Phase::Living);
         let next = deck.links.prepend(slot);
         let bank = &mut self.decks.links;
         let links = Neighbours::insert(bank, slot, None, next, |bank, key| &mut bank[key].links);
@@ -91,7 +92,7 @@ impl State {
                 deck: id.deck().directory_position().slot(),
                 source: id.source(),
                 generation: id.generation,
-                closing: false,
+                close_requested: false,
                 grant,
                 links,
             },
@@ -110,14 +111,14 @@ impl State {
                     && link.generation == id.generation
             })
             .ok_or(Error::Gone)?;
-        original.closing = true;
+        original.close_requested = true;
         Ok(())
     }
 
     /// A single original Link is required before native withdrawal.
     pub(crate) fn sole_link(&self, deck: DeckId, expected: LinkId) -> Result<Option<Slot>, Error> {
         let mut links = self.deck_links(deck)?;
-        let Some((slot, link, _)) = links.next() else {
+        let Some((slot, link, ..)) = links.next() else {
             return Ok(None);
         };
         if links.next().is_some() {
@@ -158,7 +159,7 @@ impl State {
         let deck = DeckId::at(key.scope(), key.local());
         let (slot, id) = self
             .deck_links(deck)?
-            .find_map(|(slot, id, member)| (member.grant() == Some(grant)).then_some((slot, id)))
+            .find_map(|(slot, id, member, _)| (member.grant() == Some(grant)).then_some((slot, id)))
             .ok_or(Error::Scope)?;
         self.close_link(slot, id)?;
         Ok(true)

@@ -186,8 +186,8 @@ impl Custody {
                 return Err(Error::Shut);
             }
             let state = held.access(binding.state()).expect("original Nest");
-            let (_, member) = state.link(original.id())?;
-            if member.grant() != Some(grant) || member.closing {
+            let (_, member, closing) = state.link(original.id())?;
+            if member.grant() != Some(grant) || closing {
                 return Err(Error::Shut);
             }
             self.check(state)?;

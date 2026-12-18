@@ -79,5 +79,20 @@ fn two_orders_can_share_a_bank_without_moving_the_stable_head() {
         assert_eq!(newest.head(), last);
         assert_eq!(stable.len(), newest.len());
     }
-    assert_eq!(stable.len(), 0);
+    assert!(stable.is_empty());
+    assert!(newest.is_empty());
+}
+
+#[test]
+fn neither_a_missing_head_nor_a_zero_count_alone_allows_reclamation() {
+    // These inconsistent states are not constructible by the endpoint
+    // protocol. Test both rejection cases at its final settlement guard.
+    assert!(
+        !Members {
+            head: Some(7),
+            len: 0
+        }
+        .is_empty()
+    );
+    assert!(!Members::<usize> { head: None, len: 1 }.is_empty());
 }
