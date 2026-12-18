@@ -427,11 +427,8 @@ fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
         let mut effects = Box::leak(Box::new(EffectStorage::<u64, 2>::new())).bind();
         let local = effects.free_effect().unwrap();
         effects.stage(local, earlier, 10);
-        let ticket = EffectPosition {
-            slot: effects.accept(earlier, view),
-            view,
-        };
-        assert_eq!(ticket.slot, local);
+        let ticket: EffectPosition = (view, effects.accept(earlier, view));
+        assert_eq!(ticket.1, local);
         assert!(!effects.has_preparation());
         let pending = effects.free_effect().unwrap();
         assert_ne!(pending, local);

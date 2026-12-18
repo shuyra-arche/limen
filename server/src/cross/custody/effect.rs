@@ -93,12 +93,12 @@ impl<T, Private> Effects<'_, T, Private> {
     pub(crate) fn editing(&self) -> Option<EffectPosition> {
         let slot = self.editing.map(Edit::slot)?;
         let view = self.slots[slot.index()].original().expect("retained edit");
-        Some(EffectPosition { slot, view })
+        Some((view, slot))
     }
 
-    pub(crate) fn require_removal(&mut self, ticket: EffectPosition) {
+    pub(crate) fn require_removal(&mut self, ticket @ (_, slot): EffectPosition) {
         assert_eq!(self.editing(), Some(ticket));
-        *self.editing = Some(Edit::Removing(ticket.slot));
+        *self.editing = Some(Edit::Removing(slot));
     }
 
     pub(crate) fn removing(&self, id: ViewId) -> bool {
@@ -118,7 +118,7 @@ impl<T, Private> Effects<'_, T, Private> {
     }
 
     pub(crate) fn editing_view(&self) -> Option<ViewId> {
-        self.editing().map(|ticket| ticket.view)
+        self.editing().map(|(view, _)| view)
     }
 }
 
@@ -199,29 +199,29 @@ impl<T, Private> Effects<'_, T, Private> {
         slot
     }
 
-    pub(crate) fn retained(&self, ticket: EffectPosition) -> Result<&T, Error> {
+    pub(crate) fn retained(&self, (view, slot): EffectPosition) -> Result<&T, Error> {
         self.slots
-            .get(ticket.slot.index())
+            .get(slot.index())
             .ok_or(Error::Scope)?
-            .retained(ticket.view)
+            .retained(view)
     }
 
     /// Start or revisit the same edit under its logical owner. A failed
     /// native step retains both its material and its edit in this storage.
-    pub(crate) fn begin_edit(&mut self, ticket: EffectPosition) -> Result<(), Error> {
+    pub(crate) fn begin_edit(&mut self, ticket @ (_, slot): EffectPosition) -> Result<(), Error> {
         if self.editing().is_some_and(|original| original != ticket) {
             return Err(Error::Busy);
         }
         self.retained(ticket)?;
-        self.editing.get_or_insert(Edit::Advancing(ticket.slot));
+        self.editing.get_or_insert(Edit::Advancing(slot));
         Ok(())
     }
 
     /// The provider has exclusive custody. No native reference can outlive
     /// this borrow, and no error path has to return a moved payload.
-    pub(crate) fn editing_mut(&mut self, ticket: EffectPosition) -> &mut T {
+    pub(crate) fn editing_mut(&mut self, ticket @ (_, slot): EffectPosition) -> &mut T {
         assert_eq!(self.editing(), Some(ticket));
-        let EffectSlot::Ready((_, native)) = &mut self.slots[ticket.slot.index()] else {
+        let EffectSlot::Ready((_, native)) = &mut self.slots[slot.index()] else {
             unreachable!("original native edit");
         };
         native
@@ -229,17 +229,17 @@ impl<T, Private> Effects<'_, T, Private> {
 
     /// Called only after the actual owner's native edit has finished and the
     /// corresponding logical revision has been jointly acknowledged.
-    pub(crate) fn complete_edit(&mut self, ticket: EffectPosition) {
+    pub(crate) fn complete_edit(&mut self, ticket @ (_, slot): EffectPosition) {
         assert_eq!(self.editing(), Some(ticket));
-        assert_eq!(*self.editing, Some(Edit::Advancing(ticket.slot)));
+        assert_eq!(*self.editing, Some(Edit::Advancing(slot)));
         *self.editing = None;
     }
 
     /// Logical settlement has already consumed the original physical accesses
     /// and registrations. The original material can now leave this slot.
-    pub(crate) fn settle(&mut self, ticket: EffectPosition) {
+    pub(crate) fn settle(&mut self, ticket @ (_, slot): EffectPosition) {
         assert_eq!(self.editing(), Some(ticket));
-        self.slots[ticket.slot.index()] = EffectSlot::Vacant;
+        self.slots[slot.index()] = EffectSlot::Vacant;
         *self.editing = None;
     }
 }

@@ -119,7 +119,7 @@ impl Editor<'_, '_, '_> {
         ticket: EffectPosition,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
-        let id = ticket.view;
+        let (id, _) = ticket;
         self.binding.locator().with_refreshed_view(
             id,
             self.qualification,
@@ -144,7 +144,7 @@ impl Editor<'_, '_, '_> {
         ticket: EffectPosition,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
-        let id = ticket.view;
+        let (id, _) = ticket;
         let work = &mut *self.work;
         self.binding
             .locator()
@@ -173,7 +173,7 @@ impl Editor<'_, '_, '_> {
         ticket: EffectPosition,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
-        let id = ticket.view;
+        let (id, local) = ticket;
         let translation = self.work.retained(ticket)?;
         if translation.phase() != TranslationPhase::Removed {
             return Err(Error::Cell(cell::Error::Access));
@@ -181,7 +181,7 @@ impl Editor<'_, '_, '_> {
         let result = self.binding.locator().settle_view(
             id,
             crate::basis::nest::logical_range(translation.range()),
-            Some(ticket.slot),
+            Some(local),
             translation.physical(),
             rights(translation.access()),
             mode,

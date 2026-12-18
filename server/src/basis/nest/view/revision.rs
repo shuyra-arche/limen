@@ -130,7 +130,7 @@ impl NestLocator<'static> {
         mode: TurnMode,
         commit: impl FnOnce(),
     ) -> Result<u64, Error> {
-        let id = effect.view;
+        let (id, local) = effect;
         let (slot, grants, recovery) = self.state().acquire(|state| {
             state.nest(self.id())?;
             let original = state.refresh_view(id)?;
@@ -230,7 +230,7 @@ impl NestLocator<'static> {
                     return Err(Error::Busy);
                 }
                 if !ptr::eq(original.view.qualification, qualification)
-                    || original.view.effect_slot() != Some(effect.slot)
+                    || original.view.effect_slot() != Some(local)
                     || !original
                         .view
                         .access

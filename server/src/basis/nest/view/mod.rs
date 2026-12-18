@@ -37,11 +37,7 @@ use revision::Protection;
 
 /// The exact View and its original local native position. The provider
 /// owns the native material and keeps the original edit across polls.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct EffectPosition {
-    pub(crate) slot: Slot,
-    pub(crate) view: ViewId,
-}
+pub(crate) type EffectPosition = (ViewId, Slot);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ViewPhase {
@@ -274,10 +270,7 @@ impl View {
     }
 
     pub(crate) fn effect_position(&self, view: ViewId) -> Result<EffectPosition, Error> {
-        Ok(EffectPosition {
-            slot: self.effect_slot().ok_or(Error::Scope)?,
-            view,
-        })
+        Ok((view, self.effect_slot().ok_or(Error::Scope)?))
     }
 
     fn protect_completion(&self, id: ViewId) -> Option<(ProtectId, &'static ProtectCompletion)> {

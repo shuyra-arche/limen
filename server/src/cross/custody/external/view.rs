@@ -267,7 +267,7 @@ impl Custody {
                     rights,
                 )))
             })?;
-        let (ticket, range, physical, rights) = match removal {
+        let (ticket @ (_, local), range, physical, rights) = match removal {
             ControlFlow::Break(progress) => return Ok(progress),
             ControlFlow::Continue(terms) => terms,
         };
@@ -290,7 +290,7 @@ impl Custody {
             *original = Some(leaf);
             return Err(Error::Table(error));
         }
-        let result = binding.settle_view(id, range, Some(ticket.slot), physical, rights, mode)?;
+        let result = binding.settle_view(id, range, Some(local), physical, rights, mode)?;
         storage.settle(ticket);
         Ok(result)
     }

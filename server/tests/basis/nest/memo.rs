@@ -264,17 +264,11 @@ fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
     let mut supply = EffectStorage::<u64, 2>::new();
     let (a, b) = {
         let mut effects = supply.borrow();
-        let a = EffectPosition {
-            view: first,
-            slot: effects.vacant().unwrap(),
-        };
+        let a: EffectPosition = (first, effects.vacant().unwrap());
         assert_eq!(effects.retained(a), Err(Error::State));
-        assert_eq!(effects.publish(a.slot, first, 11), a.slot);
-        let b = EffectPosition {
-            view: other,
-            slot: effects.vacant().unwrap(),
-        };
-        assert_eq!(effects.publish(b.slot, other, 22), b.slot);
+        assert_eq!(effects.publish(a.1, first, 11), a.1);
+        let b: EffectPosition = (other, effects.vacant().unwrap());
+        assert_eq!(effects.publish(b.1, other, 22), b.1);
         assert_eq!(effects.vacant(), Err(Error::Capacity));
         effects.begin_edit(a).unwrap();
         *effects.editing_mut(a) = 33;
@@ -295,19 +289,16 @@ fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
     assert_eq!(*effects.editing_mut(a), 33);
     effects.settle(a);
     assert_eq!(effects.editing(), None);
-    assert_eq!(effects.vacant(), Ok(a.slot));
+    assert_eq!(effects.vacant(), Ok(a.1));
     effects.begin_edit(b).unwrap();
     effects.complete_edit(b);
     assert_eq!(effects.editing(), None);
     assert_eq!(effects.retained(b), Ok(&22));
-    assert_eq!(effects.vacant(), Ok(a.slot));
-    assert_eq!(effects.publish(a.slot, replacement, 44), a.slot);
+    assert_eq!(effects.vacant(), Ok(a.1));
+    assert_eq!(effects.publish(a.1, replacement, 44), a.1);
     assert_eq!(effects.begin_edit(a), Err(Error::State));
     assert_eq!(effects.editing(), None);
-    let current = EffectPosition {
-        slot: a.slot,
-        view: replacement,
-    };
+    let current: EffectPosition = (replacement, a.1);
     assert_eq!(effects.retained(current), Ok(&44));
     effects.begin_edit(current).unwrap();
     effects.settle(current);
