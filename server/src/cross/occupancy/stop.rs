@@ -10,7 +10,7 @@ use core::ops::Range;
 use {
     crate::{
         basis::{
-            room::{self, Class, FundId, FundedStack, LeaveDestination, Occupancy, Room},
+            room::{self, FundId, FundedStack, LeaveDestination, Occupancy, Room},
             unit::{self, End, Lifecycle, UnitPermit, UnitRights},
         },
         cross::holding::HoldingSource,
@@ -177,7 +177,7 @@ pub unsafe fn stop_preempted_with_permit<'a>(
                 return Ok(prior);
             }
             let (binding, context) = units.live(unit)?;
-            if binding.class != Class::Ordinary
+            if binding.fund.is_some()
                 || binding.span.is_none()
                 || !binding.affinity.fixed(processor)
             {
@@ -281,7 +281,7 @@ pub fn stop_funded_ready_with_permit<'a>(
                 .access_pair(&units.state, &room.state)
                 .expect("Unit and Room");
             let (binding, context) = units.live(unit)?;
-            if binding.class != Class::Funded(fund) || !binding.affinity.fixed(processor) {
+            if binding.fund != Some(fund) || !binding.affinity.fixed(processor) {
                 return Err(Error::Gone);
             }
             let stack = room.retiring_stack(processor, fund, original)?;

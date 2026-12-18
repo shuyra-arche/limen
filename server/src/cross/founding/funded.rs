@@ -5,7 +5,7 @@ use core::ops::Range;
 use super::{Error, immediate::publish_unit};
 use {
     crate::basis::{
-        room::{Class, FundId, Room},
+        room::{FundId, Room},
         unit::{KernelProfile, UnitId},
     },
     metal::processor::treaty::{
@@ -39,7 +39,7 @@ pub unsafe fn create_funded(
         crate::cross::continuation::ExecutionEntry::Kernel(entry),
         Some(affinity),
     );
-    binding.class = Class::Funded(fund);
+    binding.fund = Some(fund);
     binding.span = Some((span.start, span.end));
     publish_unit(units, binding)
 }
@@ -79,7 +79,7 @@ pub unsafe fn create_funded_in_deck(
         crate::cross::continuation::ExecutionEntry::Kernel(entry),
         Some(processor),
     );
-    binding.class = Class::Funded(fund);
+    binding.fund = Some(fund);
     binding.span = Some((span.start, span.end));
     super::immediate::publish_funded_deck(units, binding, native, permit)
 }
@@ -267,7 +267,7 @@ unsafe fn publish_peer(
         }),
         Some(processor),
     );
-    binding.class = Class::Funded(fund);
+    binding.fund = Some(fund);
     binding.span = span;
     super::immediate::publish_funded_peer(
         units,
@@ -311,7 +311,7 @@ pub unsafe fn create_funded_segment(
         crate::cross::continuation::ExecutionEntry::Kernel(entry),
         Some(processor),
     );
-    binding.class = Class::Funded(fund);
+    binding.fund = Some(fund);
     binding.span = Some(span);
     binding.extension = Some(lease);
     publish_unit(units, binding)

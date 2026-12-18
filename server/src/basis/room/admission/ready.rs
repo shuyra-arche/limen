@@ -1,6 +1,6 @@
 //! Class-local FIFO membership and the original idle observation.
 
-use super::super::{Class, Error, Gate, Occupancy, OccupancyId, Placement, Room, RoomState};
+use super::super::{Error, FundId, Gate, Occupancy, OccupancyId, Placement, Room, RoomState};
 use super::AdmissionStore;
 use crate::utils::index::list::{Fifo, Neighbours};
 use core::{
@@ -78,17 +78,17 @@ impl ReadyIndex {
 }
 
 impl RoomState {
-    fn ready_list(&self, class: Class) -> &Fifo<Slot> {
-        match class {
-            Class::Ordinary => &self.ready.ordinary,
-            Class::Funded(id) => &self.participants.fund_for(id).expect("original Fund").ready,
+    fn ready_list(&self, fund: Option<FundId>) -> &Fifo<Slot> {
+        match fund {
+            None => &self.ready.ordinary,
+            Some(id) => &self.participants.fund_for(id).expect("original Fund").ready,
         }
     }
 
-    fn ready_list_mut(&mut self, class: Class) -> (&mut Fifo<Slot>, &mut AdmissionStore) {
-        let list = match class {
-            Class::Ordinary => &mut self.ready.ordinary,
-            Class::Funded(id) => {
+    fn ready_list_mut(&mut self, fund: Option<FundId>) -> (&mut Fifo<Slot>, &mut AdmissionStore) {
+        let list = match fund {
+            None => &mut self.ready.ordinary,
+            Some(id) => {
                 &mut self
                     .participants
                     .fund_for_mut(id)
@@ -109,7 +109,7 @@ impl RoomState {
     pub(in crate::basis::room) fn enqueue(&mut self, slot: Slot) {
         let admission = self.admissions.get(slot);
         assert_eq!(admission.gate, Gate::Opened);
-        let (list, bank) = self.ready_list_mut(admission.class());
+        let (list, bank) = self.ready_list_mut(admission.fund_id());
         assert!(*Self::ready_links(bank, slot) == Neighbours::EMPTY);
         let links = list.append(bank, slot, Self::ready_links);
         *Self::ready_links(bank, slot) = links;
@@ -118,7 +118,7 @@ impl RoomState {
 
     /// The caller consumes or replaces this Ready placement in the same Turn.
     pub(in crate::basis::room) fn unlink_ready(&mut self, slot: Slot) {
-        let (list, bank) = self.ready_list_mut(self.admissions.get(slot).class());
+        let (list, bank) = self.ready_list_mut(self.admissions.get(slot).fund_id());
         list.unlink(bank, slot, Self::ready_links);
     }
 
@@ -132,16 +132,16 @@ impl RoomState {
     pub(in crate::basis::room) fn nominate_for(
         &self,
         processor: ProcessorId,
-        class: Class,
+        fund: Option<FundId>,
     ) -> Result<Option<DispatchCandidate>, Error> {
-        let participation = self.available(processor, class)?;
-        let mut slot = self.ready_list(class).first();
+        let participation = self.available(processor, fund)?;
+        let mut slot = self.ready_list(fund).first();
         while let Some(index) = slot {
             let entry = self.admissions.get(index);
             let Placement::Ready(ready) = entry.placement else {
                 unreachable!("indexed Ready placement");
             };
-            debug_assert_eq!(entry.class(), class);
+            debug_assert_eq!(entry.fund_id(), fund);
             debug_assert_eq!(entry.gate, Gate::Opened);
             if entry.gate == Gate::Opened && entry.processors.permits(processor) {
                 let occupancy = Occupancy {
@@ -165,7 +165,7 @@ impl RoomState {
         &self,
         processor: ProcessorId,
     ) -> Result<Option<DispatchCandidate>, Error> {
-        self.nominate_for(processor, Class::Ordinary)
+        self.nominate_for(processor, None)
     }
 
     /// Recheck the exact Ready and its original eligible participant before
@@ -185,7 +185,7 @@ impl RoomState {
             && participant.processor == original.processor
             && participant.gate == Gate::Opened
             && participant.occupied.is_none()
-            && participant.class() == entry.class()
+            && participant.fund_id() == entry.fund_id()
             && entry.processors.permits(original.processor)
         {
             Ok(())

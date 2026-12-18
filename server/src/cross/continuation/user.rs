@@ -13,10 +13,7 @@ use {
 };
 
 use {
-    crate::basis::{
-        room::Class,
-        unit::{End, ExecutionCause, ExecutionFault, FaultReason},
-    },
+    crate::basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
     metal::processor::treaty::{
         self, Continuation, MeterExit, Terminal,
         user::{self, FundedStep},
@@ -107,7 +104,7 @@ fn funded_execution<'a>(
             _ => false,
         };
         if !user
-            || binding.class != Class::Funded(fund.id)
+            || binding.fund != Some(fund.id)
             || !running.local.on_stack(units.stack_range(occupancy.unit())?)
         {
             return Err(Error::Protection);

@@ -5,8 +5,6 @@ use crate::cross::continuation::{
 };
 use core::ops::Range;
 
-use crate::basis::room::Class;
-
 use super::{Error, UNIT_VIEW_PINS, UNIT_VIEW_TURNS, materials::Materials};
 use {
     crate::{
@@ -490,7 +488,7 @@ fn publish_user_local(
         binding.defer_first(first);
     }
     match admission {
-        DeckAdmission::FundedUser(_, _, fund) => binding.class = Class::Funded(fund),
+        DeckAdmission::FundedUser(_, _, fund) => binding.fund = Some(fund),
         _ => binding.stoppable = true,
     }
     let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS + UNIT_VIEW_TURNS }>::new();

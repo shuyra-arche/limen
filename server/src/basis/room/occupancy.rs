@@ -7,7 +7,7 @@ use crate::basis::{
 use {crate::utils::identity::treaty::Slot, metal::processor::treaty::LeaveReceipt};
 
 use super::{
-    Class, DispatchCandidate, Error, Gate, LeaveRequest, Occupancy, Placement, RoomState,
+    DispatchCandidate, Error, FundId, Gate, LeaveRequest, Occupancy, Placement, RoomState,
     admission::{Admission, Leave, Park, ready::Ready},
     participation::Participant,
 };
@@ -73,16 +73,16 @@ impl RoomState {
         candidate: DispatchCandidate,
         will_resume: bool,
     ) -> Result<Occupancy, Error> {
-        self.occupy_nomination(candidate, Class::Ordinary, will_resume)
+        self.occupy_nomination(candidate, None, will_resume)
     }
 
     pub(super) fn occupy_nomination(
         &mut self,
         candidate: DispatchCandidate,
-        class: Class,
+        fund: Option<FundId>,
         will_resume: bool,
     ) -> Result<Occupancy, Error> {
-        if self.nominate_for(candidate.processor(), class)? != Some(candidate) {
+        if self.nominate_for(candidate.processor(), fund)? != Some(candidate) {
             return Err(Error::Busy);
         }
         if will_resume {
@@ -225,7 +225,7 @@ impl RoomState {
                 park: Park::Call, ..
             }
             | Leave::End => {
-                if participant.class() != Class::Ordinary {
+                if participant.fund.is_some() {
                     return Err(Error::Unsupported);
                 }
                 entry.check_continuing(participant)?;
@@ -242,7 +242,7 @@ impl RoomState {
                         park: Park::Observed(_),
                         ..
                     }
-                ) && entry.class() != Class::Ordinary
+                ) && entry.fund_id().is_some()
                 {
                     return Err(Error::Unsupported);
                 }
@@ -279,7 +279,7 @@ impl RoomState {
 
     fn unfunded_pair(&self, occupancy: Occupancy) -> Result<(Slot, &Participant), Error> {
         let (slot, participant) = self.active_pair(occupancy)?;
-        if participant.class() != Class::Ordinary {
+        if participant.fund.is_some() {
             return Err(Error::Unsupported);
         }
         Ok((slot, participant))

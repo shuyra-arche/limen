@@ -6,7 +6,7 @@ use crate::cross::holding::{
 };
 use crate::{
     basis::{
-        room::{self, AdmissionId, Class, Room, RoomState},
+        room::{self, AdmissionId, Room, RoomState},
         unit::{self, KernelBinding, Pool, PoolState, UnitId, UnitPermit, UnitRights},
     },
     cross::holding::HoldingSource,
@@ -153,7 +153,7 @@ pub fn withdraw_ready(
     with_unit_room(units, room, |units, room| {
         let started = room.ready_started(unit, admission)?;
         let (binding, continuation) = units.live(unit)?;
-        if binding.class != Class::Ordinary || binding.extension.is_some() {
+        if binding.fund.is_some() || binding.extension.is_some() {
             return Err(Error::Unsupported);
         }
         if binding.fault().is_some() {

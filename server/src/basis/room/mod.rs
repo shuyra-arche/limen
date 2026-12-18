@@ -45,14 +45,6 @@ pub enum Error {
     Timing,
 }
 
-/// The immutable dispatch class appointed at Unit creation. Room owns its
-/// interpretation and the actual admission and funded material.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Class {
-    Ordinary,
-    Funded(FundId),
-}
-
 /// Closing a gate forbids new admission or occupancy, not original settlement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Gate {

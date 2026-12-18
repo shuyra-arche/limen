@@ -6,10 +6,7 @@ pub use funded::service_funded_deadlines;
 use core::num::NonZeroUsize;
 use metal::processor::treaty::DispatchSet;
 use {
-    crate::basis::{
-        room::{Class, LeaveDestination},
-        unit::FundedWaitOutcome,
-    },
+    crate::basis::{room::LeaveDestination, unit::FundedWaitOutcome},
     metal::{
         chrono::treaty::Deadline,
         processor::treaty::{self, MeterExit, ProcessorId},
@@ -298,13 +295,13 @@ pub(in crate::cross::park) fn wait_until<const N: usize>(
         if !binding.affinity.fixed(processor) {
             return Err(Error::Unsupported);
         }
-        let class = binding.class;
+        let funding = binding.fund;
         let (room, deadlines) = held
             .access_pair(&room.state, &sign.deadlines)
             .expect("Room and Sign protection");
-        match (class, current.fund_entry().map(|entry| entry.id)) {
-            (Class::Ordinary, None) => room.check_unfunded(occupancy)?,
-            (Class::Funded(id), Some(expected)) if id == expected => {
+        match (funding, current.fund_entry().map(|entry| entry.id)) {
+            (None, None) => room.check_unfunded(occupancy)?,
+            (Some(id), Some(expected)) if id == expected => {
                 room.check_funded(id, occupancy)?;
                 let fund = room.fund(processor, id)?;
                 if fund.sign != sign.identity() || count >= fund.schedule.closes() {

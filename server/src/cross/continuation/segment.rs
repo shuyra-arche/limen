@@ -29,7 +29,7 @@ impl super::Current {
             let (binding, _) = units.live(self.id())?;
             match self.funded.map(|entry| entry.id) {
                 None => room.check_unfunded(occupancy)?,
-                Some(fund) if binding.class == crate::basis::room::Class::Funded(fund) => {
+                Some(fund) if binding.fund == Some(fund) => {
                     room.check_funded(fund, occupancy)?;
                 }
                 Some(_) => return Err(Error::State),

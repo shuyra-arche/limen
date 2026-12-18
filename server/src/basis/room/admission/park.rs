@@ -1,8 +1,6 @@
 //! An original Park stays on its occupancy until the actual machine leave.
 
-use super::super::{
-    AdmissionId, Class, Error, Gate, LeaveRequest, Occupancy, Placement, RoomState,
-};
+use super::super::{AdmissionId, Error, Gate, LeaveRequest, Occupancy, Placement, RoomState};
 use super::{Park, ready::Ready};
 use crate::{
     basis::{
@@ -16,7 +14,7 @@ impl RoomState {
     pub(crate) fn check_observation_arm(&self, occupancy: Occupancy) -> Result<(), Error> {
         let slot = self.active(occupancy)?;
         let entry = self.admissions.get(slot);
-        if entry.class() != Class::Ordinary {
+        if entry.fund_id().is_some() {
             return Err(Error::Unsupported);
         }
         if entry.gate == Gate::Closed

@@ -4,7 +4,7 @@ use crate::cross::continuation::{UnitPool, with_unit_room};
 use {
     crate::{
         basis::{
-            room::{ChargeSettlement, Class, FundId, FundedDeparture, Occupancy, Room, RoomState},
+            room::{ChargeSettlement, FundId, FundedDeparture, Occupancy, Room, RoomState},
             sign::{DeadlineFailure, Deadlines, Sign},
             unit::{End, FundedWaitOutcome},
         },
@@ -121,8 +121,8 @@ fn settle_funded<const N: usize>(
                     .expect("original Unit")
                     .live(occupancy.unit())?
                     .0
-                    .class
-                    != Class::Funded(fund)
+                    .fund
+                    != Some(fund)
                 {
                     return Err(Error::Gone);
                 }
@@ -178,7 +178,7 @@ fn settle_funded<const N: usize>(
     confirm_timer(&local)?;
     let result = with_unit_room(units, room, |units, room| {
         let (binding, _) = units.live(occupancy.unit())?;
-        if binding.class != Class::Funded(fund) {
+        if binding.fund != Some(fund) {
             return Err(Error::Gone);
         }
         let result = room.settle_funded(fund, leave, &closed.receipt, departure)?;

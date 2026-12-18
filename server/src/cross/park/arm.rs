@@ -4,7 +4,7 @@ use {
     crate::{
         basis::{
             pend::UseTarget,
-            room::{Class, LeaveDestination, Occupancy, Room},
+            room::{LeaveDestination, Occupancy, Room},
             sign::{Decision, Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
         },
         utils::sync::treaty::{TurnAccess, TurnMode},
@@ -178,7 +178,7 @@ fn check_arm(
     units.check_wait_result_slot(current.id())?;
     let (binding, continuation) = units.live(current.id())?;
     if current.fund_entry().is_some()
-        || binding.class != Class::Ordinary
+        || binding.fund.is_some()
         || binding.affinity.paired()
         || (timed
             && !binding

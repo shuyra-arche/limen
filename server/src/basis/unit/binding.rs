@@ -5,7 +5,7 @@ use {
     crate::basis::{
         cage::{self, CageLocator},
         nest::{DeckId, NestId, Seat},
-        room::Class,
+        room::FundId,
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},
 };
@@ -50,7 +50,8 @@ pub struct KernelBinding<Entry, Native> {
     pub(crate) entry: Entry,
     pub(crate) stoppable: bool,
     pub(crate) affinity: Affinity,
-    pub(crate) class: Class,
+    // The optional Fund is fixed at creation. Room owns admission and accounting.
+    pub(crate) fund: Option<FundId>,
     // None uses the trusted entry's resident direct environment. Only
     // the original Seat carries the Deck. The native source position
     // belongs to that seat from publication through the Ended commit.
@@ -101,7 +102,7 @@ impl<Entry, Native> KernelBinding<Entry, Native> {
             entry: entry_point,
             stoppable: false,
             affinity: affinity.map_or(Affinity::Any, Affinity::Fixed),
-            class: Class::Ordinary,
+            fund: None,
             memory: None,
             cage: None,
             span: None,

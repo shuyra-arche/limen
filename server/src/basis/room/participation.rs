@@ -11,64 +11,31 @@ use {
 };
 
 use super::{
-    Class, Error, Gate, Occupancy, Participation, ParticipationId, Placement, Room, RoomState,
+    Error, FundId, Gate, Occupancy, Participation, ParticipationId, Placement, Room, RoomState,
     fund::Fund,
 };
-
-pub(super) enum ParticipationClass {
-    Ordinary,
-    Funded(Fund),
-}
 
 pub struct Participant {
     pub(super) round: NonZeroU64,
     pub(super) processor: ProcessorId,
     pub(super) gate: Gate,
     pub(super) occupied: Option<Slot>,
-    class: ParticipationClass,
+    pub(super) fund: Option<Fund>,
 }
 
 impl Participant {
-    pub(super) fn new(
-        processor: ProcessorId,
-        round: NonZeroU64,
-        class: ParticipationClass,
-    ) -> Self {
+    pub(super) fn new(processor: ProcessorId, round: NonZeroU64, fund: Option<Fund>) -> Self {
         Self {
             round,
             processor,
             gate: Gate::Opened,
             occupied: None,
-            class,
+            fund,
         }
     }
 
-    pub(super) fn class(&self) -> Class {
-        match &self.class {
-            ParticipationClass::Ordinary => Class::Ordinary,
-            ParticipationClass::Funded(fund) => Class::Funded(fund.identity()),
-        }
-    }
-
-    pub(super) fn fund(&self) -> Option<&Fund> {
-        match &self.class {
-            ParticipationClass::Ordinary => None,
-            ParticipationClass::Funded(fund) => Some(fund),
-        }
-    }
-
-    pub(super) fn fund_mut(&mut self) -> Option<&mut Fund> {
-        match &mut self.class {
-            ParticipationClass::Ordinary => None,
-            ParticipationClass::Funded(fund) => Some(fund),
-        }
-    }
-
-    pub(super) fn into_fund(self) -> Option<Fund> {
-        match self.class {
-            ParticipationClass::Ordinary => None,
-            ParticipationClass::Funded(fund) => Some(fund),
-        }
+    pub(super) fn fund_id(&self) -> Option<FundId> {
+        self.fund.as_ref().map(Fund::identity)
     }
 }
 
@@ -128,10 +95,7 @@ impl RoomState {
     /// Called after the trusted entry has established the Executor.
     pub(crate) fn attach(&mut self, processor: ProcessorId) -> Result<(), Error> {
         let position = self.attachment_position(processor)?;
-        self.install_participant(
-            position,
-            Participant::new(processor, position.round, ParticipationClass::Ordinary),
-        );
+        self.install_participant(position, Participant::new(processor, position.round, None));
         Ok(())
     }
 
@@ -187,42 +151,34 @@ impl RoomState {
     pub(super) fn available(
         &self,
         processor: ProcessorId,
-        class: Class,
+        fund: Option<FundId>,
     ) -> Result<ParticipationId, Error> {
         let participation = self.participation(processor).ok_or(Error::Unsupported)?;
         let participant = self.participants.original(participation)?;
         if participant.gate != Gate::Opened || participant.occupied.is_some() {
             return Err(Error::Busy);
         }
-        if participant.class() != class {
+        if participant.fund_id() != fund {
             return Err(Error::Unsupported);
         }
         Ok(participation)
     }
 
     pub(super) fn begin_detach(&mut self, id: ParticipationId) -> Result<Option<Occupancy>, Error> {
-        let (class, processor, gate, occupied_slot) = {
-            let participant = self.participants.original(id)?;
-            (
-                participant.class(),
-                participant.processor,
-                participant.gate,
-                participant.occupied,
-            )
-        };
-        if class != Class::Ordinary {
+        let participant = self.participants.original(id)?;
+        if participant.fund.is_some() {
             return Err(Error::Unsupported);
         }
-        let occupied = occupied_slot.map(|slot| {
+        let occupied = participant.occupied.map(|slot| {
             let entry = self.admissions.get(slot);
             let Placement::Occupied { occupancy, .. } = entry.placement else {
                 unreachable!("participant's original occupancy")
             };
             assert_eq!(occupancy.participation, id);
-            assert_eq!(occupancy.processor, processor);
+            assert_eq!(occupancy.processor, participant.processor);
             occupancy
         });
-        if gate == Gate::Opened {
+        if participant.gate == Gate::Opened {
             self.participants.original_mut(id)?.gate = Gate::Closed;
             self.notify_dispatchers();
         }
@@ -238,7 +194,7 @@ impl RoomState {
         if participant.processor != processor {
             return Err(Error::Gone);
         }
-        if participant.class() != Class::Ordinary {
+        if participant.fund.is_some() {
             return Err(Error::Unsupported);
         }
         if participant.gate != Gate::Closed {

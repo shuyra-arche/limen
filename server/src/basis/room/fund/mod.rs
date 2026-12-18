@@ -3,8 +3,7 @@
 use core::time::Duration;
 
 use super::{
-    Class, DispatchCandidate, Error, FundId, Gate, Occupancy, Room, RoomState,
-    participation::{Participant, ParticipationClass},
+    DispatchCandidate, Error, FundId, Gate, Occupancy, Room, RoomState, participation::Participant,
 };
 use {
     crate::{
@@ -101,14 +100,16 @@ pub(crate) enum FundedStack {
 impl super::ParticipantStore {
     pub(super) fn fund_for(&self, id: FundId) -> Result<&Fund, Error> {
         self.original(id.participant)?
-            .fund()
+            .fund
+            .as_ref()
             .filter(|fund| fund.identity() == id)
             .ok_or(Error::Gone)
     }
 
     pub(super) fn fund_for_mut(&mut self, id: FundId) -> Result<&mut Fund, Error> {
         self.original_mut(id.participant)?
-            .fund_mut()
+            .fund
+            .as_mut()
             .filter(|fund| fund.identity() == id)
             .ok_or(Error::Gone)
     }
@@ -143,11 +144,7 @@ impl RoomState {
             admissions: 0,
             ready: Fifo::new(),
         };
-        let participant = Participant::new(
-            processor,
-            fund.participant.round,
-            ParticipationClass::Funded(material),
-        );
+        let participant = Participant::new(processor, fund.participant.round, Some(material));
         self.install_participant(fund.participant, participant);
     }
 
@@ -159,7 +156,8 @@ impl RoomState {
             return Err(Error::Gone);
         }
         participant
-            .fund()
+            .fund
+            .as_ref()
             .filter(|fund| fund.identity() == id)
             .ok_or(Error::Gone)
     }
@@ -231,10 +229,7 @@ impl RoomState {
     ) -> Result<&'static mut [Option<PeriodSettlement>], Error> {
         self.check_fund_detach(processor, id)?;
         let participant = self.participants.remove(id.participant);
-        Ok(participant
-            .into_fund()
-            .expect("funded participation")
-            .records)
+        Ok(participant.fund.expect("funded participation").records)
     }
 
     pub(crate) fn check_funded(&self, id: FundId, occupancy: Occupancy) -> Result<(), Error> {
@@ -247,7 +242,7 @@ impl RoomState {
         fund: FundId,
     ) -> Result<PeriodKey, Error> {
         let original = self.fund(processor, fund)?;
-        self.available(processor, Class::Funded(fund))?;
+        self.available(processor, Some(fund))?;
         Ok(original.current_period()?.period)
     }
 
@@ -258,7 +253,7 @@ impl RoomState {
         key: PeriodKey,
     ) -> Result<PeriodSettlement, Error> {
         let original = self.fund(processor, fund)?;
-        self.available(processor, Class::Funded(fund))?;
+        self.available(processor, Some(fund))?;
         original.closed_period(key)
     }
 
@@ -268,7 +263,7 @@ impl RoomState {
         fund: FundId,
         expected: PeriodKey,
     ) -> Result<PeriodSettlement, Error> {
-        self.available(processor, Class::Funded(fund))?;
+        self.available(processor, Some(fund))?;
         self.participants
             .fund_for_mut(fund)?
             .advance_period(expected)
@@ -280,7 +275,7 @@ impl RoomState {
         fund: FundId,
     ) -> Result<Option<FundedCandidate>, Error> {
         let original = self.fund(processor, fund)?;
-        let Some(ready) = self.nominate_for(processor, Class::Funded(fund))? else {
+        let Some(ready) = self.nominate_for(processor, Some(fund))? else {
             return Ok(None);
         };
         let schedule = &original.schedule;
@@ -303,8 +298,7 @@ impl RoomState {
         candidate: &FundedCandidate,
     ) -> Result<Occupancy, Error> {
         let id = candidate.period.fund();
-        let class = Class::Funded(id);
-        self.available(candidate.ready.processor(), class)?;
+        self.available(candidate.ready.processor(), Some(id))?;
         let fund = self.participants.fund_for(id)?;
         let account = fund.current_period()?;
         if account.period != candidate.period {
@@ -313,7 +307,7 @@ impl RoomState {
         // The checked window belongs to the original immutable schedule.
         debug_assert_eq!(candidate.ceiling, fund.schedule.ceiling);
         let remaining = account.remaining_after(fund.schedule.ceiling)?;
-        let occupancy = self.occupy_nomination(candidate.ready, class, true)?;
+        let occupancy = self.occupy_nomination(candidate.ready, Some(id), true)?;
         self.participants
             .fund_for_mut(id)
             .expect("occupied original Fund")

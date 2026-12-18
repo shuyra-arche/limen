@@ -72,17 +72,13 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     assert_eq!(clock.count_for(shuts), Some(200));
     assert!(state.funded_candidate(processor, fund).unwrap().is_none());
     assert_eq!(state.closed_period(processor, fund, key), Err(Error::Gone));
-    let admission = state
-        .submit(unit, Processors::Any, Class::Funded(fund))
-        .unwrap();
+    let admission = state.submit(unit, Processors::Any, Some(fund)).unwrap();
     let stale = state.funded_candidate(processor, fund).unwrap().unwrap();
     assert_eq!((stale.ready().unit(), stale.period), (unit, key));
     assert_eq!(stale.ceiling(), millis(30));
     assert_eq!(stale.closes(), 300);
     state.withdraw_unstarted(unit, admission).unwrap();
-    state
-        .submit(unit, Processors::Any, Class::Funded(fund))
-        .unwrap();
+    state.submit(unit, Processors::Any, Some(fund)).unwrap();
     assert_eq!(state.occupy_funded(&stale), Err(Error::Busy));
     let candidate = state.funded_candidate(processor, fund).unwrap().unwrap();
     let first = state.occupy_funded(&candidate).unwrap();
@@ -95,7 +91,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     state.begin_fund_detach(fund).unwrap();
     assert_eq!(state.check_fund_detach(processor, fund), Err(Error::Busy));
     assert_eq!(
-        state.submit(late, Processors::Any, Class::Funded(fund)),
+        state.submit(late, Processors::Any, Some(fund)),
         Err(Error::State)
     );
 
@@ -287,7 +283,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     state.attach(processor).unwrap();
     assert_eq!(state.begin_fund_detach(fund), Err(Error::Gone));
     assert_eq!(
-        state.submit(late, Processors::Any, Class::Funded(fund)),
+        state.submit(late, Processors::Any, Some(fund)),
         Err(Error::Gone)
     );
 }
@@ -316,9 +312,7 @@ fn discovery_neither_reserves_credit_nor_bypasses_the_next_budget_check() {
     )
     .unwrap();
     state.attach_fund(processor, fund, schedule, sign.identity(), records, None);
-    state
-        .submit(unit, Processors::Any, Class::Funded(fund))
-        .unwrap();
+    state.submit(unit, Processors::Any, Some(fund)).unwrap();
 
     // Both proposals fit individually. Only the actual occupancy is charged.
     let earlier = state.funded_candidate(processor, fund).unwrap().unwrap();
@@ -410,16 +404,14 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
     );
 
     let first_admission = state
-        .submit(first, Processors::Any, Class::Funded(first_id))
+        .submit(first, Processors::Any, Some(first_id))
         .unwrap();
-    state
-        .submit(ordinary, Processors::Any, Class::Ordinary)
-        .unwrap();
+    state.submit(ordinary, Processors::Any, None).unwrap();
     let second_admission = state
-        .submit(second, Processors::Any, Class::Funded(second_id))
+        .submit(second, Processors::Any, Some(second_id))
         .unwrap();
     let successor_admission = state
-        .submit(successor, Processors::Any, Class::Funded(first_id))
+        .submit(successor, Processors::Any, Some(first_id))
         .unwrap();
     assert_eq!(state.candidate(ordinary_processor), Ok(Some(ordinary)));
     let candidate = |state: &RoomState, processor, fund| {
@@ -441,7 +433,7 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
         Some(successor)
     );
     assert_eq!(
-        state.submit(first, Processors::Any, Class::Funded(first_id)),
+        state.submit(first, Processors::Any, Some(first_id)),
         Err(Error::State)
     );
     state
@@ -523,9 +515,7 @@ fn the_active_pair_alone_retains_the_exact_debit_until_original_settlement() {
         let records = Box::leak(Box::new([None; 2]));
         let original = schedule(records).unwrap();
         state.attach_fund(processor, fund, original, sign.identity(), records, None);
-        state
-            .submit(unit, Processors::Any, Class::Funded(fund))
-            .unwrap();
+        state.submit(unit, Processors::Any, Some(fund)).unwrap();
         let first = state.funded_candidate(processor, fund).unwrap().unwrap();
         let prior = state.occupy_funded(&first).unwrap();
         let bounds = |n| DurationBounds {

@@ -4,7 +4,7 @@ use {
     crate::{
         basis::{
             pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess},
-            room::{AdmissionId, Class, Occupancy, Room, RoomState},
+            room::{AdmissionId, Occupancy, Room, RoomState},
             unit::{UnitId, UnitPermit, UnitRights},
         },
         cross::{
@@ -140,7 +140,7 @@ impl Startup {
         major: ProcessorId,
     ) -> bool {
         unit.cage.is_some()
-            && unit.class == Class::Ordinary
+            && unit.fund.is_none()
             && unit.affinity.fixed(major)
             && unit.native() == Some(expected)
     }

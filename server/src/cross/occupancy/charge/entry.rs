@@ -6,7 +6,7 @@ use {crate::cross::continuation::Current, metal::processor::treaty::MeterExit};
 use {
     crate::{
         basis::{
-            room::{Class, FundId, Occupancy, Room},
+            room::{FundId, Occupancy, Room},
             sign::Sign,
             unit::FundedWaitReply,
         },
@@ -276,7 +276,7 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                 .expect("original Fund owners");
             room.check_candidate_ready(candidate)?;
             let (binding, context, wait_reply) = units.funded_entry(candidate.unit())?;
-            if binding.class != Class::Funded(fund) || !binding.affinity.fixed(processor) {
+            if binding.fund != Some(fund) || !binding.affinity.fixed(processor) {
                 return Err(Error::Gone);
             }
             let link = memory.map(|memory| memory.link());
@@ -448,7 +448,7 @@ impl Prepared {
             room.check_continuing(occupancy)?;
             let (binding, context) = units.live(occupancy.unit())?;
             let link = self.memory.map(|memory| memory.link());
-            if binding.class != Class::Funded(fund)
+            if binding.fund != Some(fund)
                 || binding.native().map(Binding::link) != link
                 || room
                     .fund(binding.affinity.original().ok_or(Error::State)?, fund)?
@@ -703,7 +703,7 @@ impl Prepared {
             }
             let processor = metal::processor::treaty::ProcessorId::new(occupancy.processor());
             if !binding.affinity.fixed(processor)
-                || binding.class != Class::Funded(fund)
+                || binding.fund != Some(fund)
                 || entry.home != home.link()
                 || room.fund(processor, fund)?.link != Some(home.link())
                 || binding.native() != Some(target)
