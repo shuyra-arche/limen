@@ -156,6 +156,10 @@ impl<Scope: Copy, G: Stamp> Key<Scope, G> {
         }
     }
 
+    pub(crate) const fn single(scope: Scope, generation: G) -> Self {
+        Self::new(scope, G::FIRST_INDEX, generation)
+    }
+
     /// The owner must validate the original namespace, or keep it with
     /// this local position when storing a result past that owner's exit.
     pub(crate) fn local(self) -> Key<(), G> {

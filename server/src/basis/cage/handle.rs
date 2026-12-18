@@ -6,6 +6,7 @@ use crate::basis::pend::{
     self, HoldingAccess, HoldingOwner, HoldingPosition, Installed, PendLocator, Position,
     PositionSeal,
 };
+use crate::utils::identity::treaty::Slot;
 
 use super::{
     BindingRef, CageId, CageLocator, CageStorage, Error, Generation, State, TurnAccess, TurnPlan,
@@ -104,8 +105,13 @@ impl State {
 }
 
 impl CageLocator {
-    pub(super) fn position(self, handle: LocalHandle) -> Position {
-        Position::indexed(self.generation, handle.slot, handle.generation)
+    fn position(self, handle: LocalHandle) -> Result<Position, pend::Error> {
+        let slot = Slot::new(handle.slot).ok_or(pend::Error::Receiver)?;
+        Ok(Position::new(
+            Some(self.generation),
+            slot,
+            handle.generation,
+        ))
     }
 
     pub(super) fn prepared(
@@ -113,7 +119,7 @@ impl CageLocator {
         handle: LocalHandle,
         held: &mut TurnAccess<'_>,
     ) -> Result<pend::PreparedPosition, Error> {
-        Ok((self.storage as &'static dyn HoldingOwner).reserved(self.position(handle), held)?)
+        Ok((self.storage as &'static dyn HoldingOwner).reserved(self.position(handle)?, held)?)
     }
 
     pub(crate) fn holding<Permit: Copy>(
@@ -128,7 +134,7 @@ impl CageLocator {
         let state = self.source_state(held, binding)?;
         state
             .holding(handle)?
-            .access(self.storage, self.position(handle))
+            .access(self.storage, self.position(handle)?)
             .ok_or(Error::TypeMismatch)
     }
 
@@ -196,7 +202,7 @@ impl HandleRelease {
             return Err(Error::StaleHandle);
         }
         Ok((reference.storage as &'static dyn HoldingOwner).release(
-            reference.position(self.handle),
+            reference.position(self.handle)?,
             held,
             self.pend,
         )?)

@@ -702,7 +702,16 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         (receive, handle)
     };
 
+    let identity = |owner: &super::CageOwner, handle| {
+        let (access, _) = CageSource::from_owner(owner)
+            .discover_holding::<super::CageBind>(handle)
+            .unwrap();
+        assert_eq!(access.pend_id(), grant.pend_id());
+        access.identity()
+    };
     let (original_receipt, original) = install(&owner);
+    let initial = identity(&owner, original);
+    assert!(initial == identity(&owner, original));
     let first = owner.expose_handle(original).unwrap();
     assert_eq!(owner.expose_handle(original), Ok(first));
     assert_eq!(
@@ -715,6 +724,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     );
     let (other_receipt, other_handle) = install(&other);
     assert_eq!(other.expose_handle(other_handle), Ok(first));
+    assert!(initial != identity(&other, other_handle));
     assert_eq!(
         CageSource::from_owner(&other).resolve_wire(first),
         Ok(other_handle)
@@ -733,6 +743,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     assert_eq!(next.slot, original.slot);
     assert_ne!(next.generation, original.generation);
     // The same Pend is back at the same index, with a new generation.
+    assert!(initial != identity(&owner, next));
     let mut work = TurnWorkspace::<3>::new();
     let mut pins = [const { None }; 1];
     let mut plan = work.plan_with_pins(&mut pins);
@@ -763,6 +774,10 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
 
     let replacement = original_storage.create().unwrap();
     let (receipt, newest) = install(&replacement);
+    // Only the Cage epoch distinguishes these two installations.
+    assert_eq!(newest.slot, original.slot);
+    assert_eq!(newest.generation, original.generation);
+    assert!(initial != identity(&replacement, newest));
     let third = replacement.expose_handle(newest).unwrap();
     assert_ne!(third, second);
     assert_eq!(
@@ -780,6 +795,9 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         .acquire(|state| state.wire_last = u64::MAX)
         .unwrap();
     let (exhausted_receipt, exhausted) = install(&replacement);
+    assert_ne!(newest.slot, exhausted.slot);
+    assert_eq!(newest.generation, exhausted.generation);
+    assert!(identity(&replacement, newest) != identity(&replacement, exhausted));
     assert_eq!(
         replacement.expose_handle(exhausted),
         Err(Error::IdentityExhausted)

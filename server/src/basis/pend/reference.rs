@@ -40,22 +40,20 @@ impl<Permit, Role> PartialEq for HoldingAccess<Permit, Role> {
 
 impl<Permit, Role> Eq for HoldingAccess<Permit, Role> {}
 
-/// Exact installed holding identity, with no projection back to authority.
-#[derive(Clone, Copy, PartialEq)]
+/// Equality only. Each sealed owner installs at most one Pend at an
+/// (owner, epoch, slot, generation), including after a cancelled reservation.
+/// The acting access still needs the exact Pend to plan and recheck it.
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis) struct HoldingIdentity {
     namespace: usize,
     slot: Position,
-    pend: PendId,
 }
-
-impl Eq for HoldingIdentity {}
 
 impl<Permit: Copy, Role> HoldingAccess<Permit, Role> {
     pub(in crate::basis) fn identity(self) -> HoldingIdentity {
         HoldingIdentity {
             namespace: core::ptr::from_ref(self.owner).addr(),
             slot: self.slot,
-            pend: self.pend.id(),
         }
     }
 

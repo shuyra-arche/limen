@@ -178,6 +178,21 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
 
         let (hold_content, content_revoker) = receiver.read(ids[0]).unwrap().unwrap();
         let (hold_recovery, _) = sibling.read(ids[1]).unwrap().unwrap();
+        // Receipt and installation generations advance independently.
+        // Withdrawing a consent did not install a holding in the sibling.
+        let installation = hold_recovery.access().unwrap().identity();
+        assert!(installation != hold_content.access().unwrap().identity());
+        assert!(
+            installation
+                == sibling
+                    .read(ids[1])
+                    .unwrap()
+                    .unwrap()
+                    .0
+                    .access()
+                    .unwrap()
+                    .identity()
+        );
         let local = hold_content.handle();
         assert_eq!(core::mem::size_of_val(&local), core::mem::size_of::<u32>());
         assert_eq!(receiver.lookup(local).unwrap().id(), ids[0]);
