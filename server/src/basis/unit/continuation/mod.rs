@@ -33,25 +33,10 @@ enum Resume {
     Observed(TockId, WaitResult),
 }
 
-pub(crate) enum WaitDestination<'a> {
-    Receive(WaitRecipient<'a>),
-    SettleOnly,
-}
-
-/// The original living Unit's result location, protected until publication.
-pub(crate) struct WaitRecipient<'a>(&'a mut Option<Resume>);
-
-impl<'a> WaitRecipient<'a> {
-    fn check(slot: &'a mut Option<Resume>) -> Result<Self, Error> {
-        if !matches!(slot, None | Some(Resume::Stack)) {
-            return Err(Error::WaitResult);
-        }
-        Ok(Self(slot))
-    }
-
-    pub(crate) fn publish(self, wait: TockId, outcome: WaitResult) {
-        *self.0 = Some(Resume::Observed(wait, outcome));
-    }
+// A stored observation must be consumed before another return can
+// occupy this stack. Wait and Call retain their own refusal contracts.
+fn accepts_result(slot: &Option<Resume>) -> bool {
+    matches!(slot, None | Some(Resume::Stack))
 }
 
 /// Concrete native storage: its record owns a real continuation lease.
@@ -157,22 +142,38 @@ impl<Binding: 'static> Units<Binding> {
     }
 
     pub(crate) fn check_wait_result_slot(&mut self, id: UnitId) -> Result<(), Error> {
-        WaitRecipient::check(self.resume(id)?).map(|_| ())
+        if accepts_result(self.resume(id)?) {
+            Ok(())
+        } else {
+            Err(Error::WaitResult)
+        }
     }
 
-    pub(crate) fn wait_destination(&mut self, id: UnitId) -> Result<WaitDestination<'_>, Error> {
-        match &mut self.unit(id)?.execution {
+    /// Borrow the original slot through Room settlement. Ending still
+    /// discharges the Park but has no recipient. Dropping a prepared
+    /// write on a rejected settlement leaves the slot unchanged.
+    pub(crate) fn wait_recipient(
+        &mut self,
+        id: UnitId,
+    ) -> Result<Option<impl FnOnce(TockId, WaitResult) + '_>, Error> {
+        let slot = match &mut self.unit(id)?.execution {
             Execution::Held {
                 phase: Phase::Living,
                 material,
                 ..
-            } => WaitRecipient::check(&mut material.resume).map(WaitDestination::Receive),
+            } => &mut material.resume,
             Execution::Held {
                 phase: Phase::Ending(_),
                 ..
-            } => Ok(WaitDestination::SettleOnly),
-            Execution::Released(_) => Err(Error::Gone),
+            } => return Ok(None),
+            Execution::Released(_) => return Err(Error::Gone),
+        };
+        if !accepts_result(slot) {
+            return Err(Error::WaitResult);
         }
+        Ok(Some(move |wait, outcome| {
+            *slot = Some(Resume::Observed(wait, outcome));
+        }))
     }
 
     pub(crate) fn take_wait_result(

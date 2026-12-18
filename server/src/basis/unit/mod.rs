@@ -23,9 +23,7 @@ pub(in crate::basis) use continuation::LeaveSeal;
 #[cfg(test)]
 pub(in crate::basis) use continuation::TEST_SEAL;
 pub(crate) use continuation::{CallResult, RETURN_WORDS};
-pub(crate) use continuation::{
-    FundedWaitOutcome, FundedWaitReply, UnitReservation, Units, WaitDestination,
-};
+pub(crate) use continuation::{FundedWaitOutcome, FundedWaitReply, UnitReservation, Units};
 pub use continuation::{KernelPool, Stacks, UnitRecord, fault};
 pub use inspection::{InspectionStorage, ObserverStorage};
 pub(crate) use inspection::{Observation, ObservationLocator};

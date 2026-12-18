@@ -60,14 +60,6 @@ pub(super) enum Call {
     Returning(Occupancy, CallResult),
 }
 
-pub(crate) struct CallRecipient<'a>(&'a mut Option<Call>, Occupancy);
-
-impl CallRecipient<'_> {
-    pub(crate) fn publish(self, result: CallResult) {
-        *self.0 = Some(Call::Returning(self.1, result));
-    }
-}
-
 impl<Binding: 'static> Units<Binding> {
     pub(crate) fn prepare_call(
         &mut self,
@@ -77,7 +69,7 @@ impl<Binding: 'static> Units<Binding> {
         let context = material.stack.context();
         let slot = material.stack.call()?;
         let resume = &mut material.resume;
-        if slot.is_some() || !matches!(resume, None | Some(Resume::Stack)) {
+        if slot.is_some() || !super::accepts_result(resume) {
             return Err(Error::CallState);
         }
         Ok(PreparedLeave::call(
@@ -91,13 +83,18 @@ impl<Binding: 'static> Units<Binding> {
         ))
     }
 
-    pub(crate) fn call_recipient(&mut self, call: Occupancy) -> Result<CallRecipient<'_>, Error> {
+    /// Keep the checked, still-parked position across the joint decision.
+    /// The only available write returns this exact occupancy once.
+    pub(crate) fn call_recipient(
+        &mut self,
+        call: Occupancy,
+    ) -> Result<impl FnOnce(CallResult) + '_, Error> {
         let (_, material) = self.unit(call.unit())?.living()?;
         let slot = material.stack.call()?;
-        match slot {
-            Some(Call::Parked(original)) if *original == call => Ok(CallRecipient(slot, call)),
-            _ => Err(Error::CallState),
+        if !matches!(slot, Some(Call::Parked(original)) if *original == call) {
+            return Err(Error::CallState);
         }
+        Ok(move |result| *slot = Some(Call::Returning(call, result)))
     }
 
     pub(crate) fn take_call(&mut self, call: Occupancy) -> Result<CallResult, Error> {

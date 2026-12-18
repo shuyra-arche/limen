@@ -10,7 +10,7 @@ use {
             pend::{self, CHAIN_TURNS, HOLDING_PINS},
             room::{self, AdmissionId, Occupancy, Room},
             sign::{Member, Sign, TockId, WaitOutcome, WaitResult},
-            unit::{End, UnitId, UnitPermit, UnitRights, WaitDestination},
+            unit::{End, UnitId, UnitPermit, UnitRights},
         },
         cross::holding::{CAGE_HOLDING_TURNS, HoldingSource},
         utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
@@ -377,7 +377,7 @@ fn settle<const C: usize, const M: usize, const D: usize>(
 
 /// A decision can precede Vacate. Busy retains the Tock for another pass.
 /// Only a living recipient receives the result, in the same Turn as Room
-/// settlement. SettleOnly still discharges the original Park.
+/// settlement. An ending Unit still discharges its original Park.
 fn deliver_result(
     held: &mut TurnAccess<'_>,
     units: &UnitPool,
@@ -389,11 +389,11 @@ fn deliver_result(
     let (units, room) = held
         .access_pair(&units.state, &room.state)
         .expect("Unit and Room");
-    let destination = units.wait_destination(original.unit())?;
+    let recipient = units.wait_recipient(original.unit())?;
     match room.settle_observation(original, wait) {
         Ok(()) => {
-            if let WaitDestination::Receive(recipient) = destination {
-                recipient.publish(wait, outcome);
+            if let Some(publish) = recipient {
+                publish(wait, outcome);
             }
             Ok(true)
         }
