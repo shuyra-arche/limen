@@ -24,12 +24,6 @@ impl<const N: usize> QueueOwner<N> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CloseProgress {
-    Pending,
-    Retired,
-}
-
 impl<const N: usize> Queue<N> {
     /// Inspect at most one original grant position per budget unit.
     /// Last withdrawal and Shut commit together; Pend supplies irreversible

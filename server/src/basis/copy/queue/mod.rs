@@ -8,7 +8,6 @@ pub(in crate::basis::copy) mod observation;
 mod retirement;
 
 pub use grants::QueueGrants;
-pub use retirement::CloseProgress;
 pub(crate) use retirement::CloseStep;
 
 use core::{num::NonZeroUsize, ptr};

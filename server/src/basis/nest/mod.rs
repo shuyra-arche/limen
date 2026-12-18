@@ -85,11 +85,7 @@ impl Phase {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Progress {
-    Pending,
-    Retired,
-}
+pub use super::Retirement as Progress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Observation {
