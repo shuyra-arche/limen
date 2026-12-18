@@ -1,6 +1,6 @@
 //! Actual typed authorization material for the Recoverable Flat fixture.
 
-use super::{Spec, PAGE, flat};
+use super::{PAGE, Spec, flat};
 use core::mem::MaybeUninit;
 #[path = "../../../../basis/pend/group.rs"]
 mod group;
