@@ -176,3 +176,22 @@ pub fn exchange_group_roles(
     let _: flat::RecoveryConsent = offer;
     let _: flat::RecoveryOffer = consent;
 }
+
+#[cfg(contract = "basis-fault-roles")]
+pub fn exchange_fault_roles(
+    push: nest::delivery::Push,
+    pull: nest::delivery::Pull,
+    owner: nest::delivery::Owner,
+    close: nest::delivery::Close,
+) {
+    let _: nest::delivery::Pull = push;
+    let _: nest::delivery::Push = pull;
+    let _: nest::delivery::Owner = close;
+    let _: nest::delivery::Close = owner;
+}
+
+#[cfg(contract = "basis-fault-move")]
+pub fn duplicate_fault_custody(owner: nest::delivery::Owner, close: nest::delivery::Close) {
+    let _pair = (owner, close);
+    let _again = (owner, close);
+}

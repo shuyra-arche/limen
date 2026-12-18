@@ -39,14 +39,15 @@ impl FaultNotice {
 
 pub use super::super::DeliveryError as Error;
 
+/// A Queue never reopens. The original endpoint and its direction fix
+/// the permit. Only a live holding can use it under the joint Turn.
 #[derive(Clone, Copy)]
-pub struct Push {
+pub struct Permit<const PUSH: bool> {
     queue: &'static Queue,
 }
-#[derive(Clone, Copy)]
-pub struct Pull {
-    queue: &'static Queue,
-}
+
+pub type Push = Permit<true>;
+pub type Pull = Permit<false>;
 
 /// At most one head is claimed. The queue never reissues a generation,
 /// even when the same notice is released and claimed again.
@@ -91,16 +92,16 @@ struct State {
     routes: &'static mut [Option<SpanId>],
 }
 pub struct Queue(TurnLock<State>);
-/// Unique original shared-publication custody.
-pub struct Owner {
+/// The unique split transfers two independent obligations. Neither is
+/// a permit, and neither may be copied or recovered from a Queue address.
+pub struct Custody<const CLOSER: bool> {
     queue: &'static Queue,
 }
 
-/// Prepaid closure and settlement responsibility, independent of the
-/// original shared authorization or any submitting/receiving holding.
-pub struct Close {
-    queue: &'static Queue,
-}
+/// Unique original shared-publication custody.
+pub type Owner = Custody<false>;
+/// Prepaid closure and settlement, even after publication returns.
+pub type Close = Custody<true>;
 
 pub struct PublishedQueue {
     queue: &'static Queue,
@@ -296,7 +297,7 @@ impl PublishedQueue {
         supply: RootSupply<Push>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<Push>, BranchRevoker), Error> {
-        self.issue(supply, Push { queue: self.queue }, mode)
+        self.issue(supply, mode)
     }
 
     pub fn issue_pull(
@@ -304,18 +305,18 @@ impl PublishedQueue {
         supply: RootSupply<Pull>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<Pull>, BranchRevoker), Error> {
-        self.issue(supply, Pull { queue: self.queue }, mode)
+        self.issue(supply, mode)
     }
 
-    fn issue<P: Copy + Send + Sync + 'static>(
+    fn issue<const PUSH: bool>(
         &self,
-        supply: RootSupply<P>,
-        permit: P,
+        supply: RootSupply<Permit<PUSH>>,
         mode: TurnMode,
-    ) -> Result<(HoldingAccess<P>, BranchRevoker), Error>
+    ) -> Result<(HoldingAccess<Permit<PUSH>>, BranchRevoker), Error>
     where
-        IssueSeal: crate::basis::qualification::Issue<P>,
+        IssueSeal: crate::basis::qualification::Issue<Permit<PUSH>>,
     {
+        let permit = Permit { queue: self.queue };
         let origin = self.object.origin();
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
