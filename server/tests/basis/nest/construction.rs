@@ -230,6 +230,26 @@ fn deck_issue_and_derivation_settle_the_original_typed_pool() {
         let current = original.locator.id();
         assert_eq!(current.generation(), foreign.generation());
         assert_ne!(current, foreign);
+        // Preparing an input fixes its endpoints, without yet admitting
+        // the Memo. Never rebase a foreign key on the grant's parent.
+        use crate::basis::{
+            cell::Rights,
+            nest::{MemoId, ProjectRequest},
+        };
+        let key = id.directory_position();
+        let memo = MemoId(key.in_scope(current));
+        let request = ProjectRequest::new(memo, id, grant, Rights::READ).unwrap();
+        assert_eq!((request.memo(), request.deck()), (memo, id));
+        for parent in [
+            foreign,
+            current.with_generation(Generation::next(Some(current.generation())).unwrap()),
+        ] {
+            let other_memo = MemoId(key.in_scope(parent));
+            assert!(matches!(
+                ProjectRequest::new(other_memo, id, grant, Rights::READ),
+                Err(Error::Scope)
+            ));
+        }
         assert_eq!(other.locate(current).observe(), Err(Error::Gone));
         assert_eq!(nest.locate(foreign).observe(), Err(Error::Gone));
         assert_eq!(close.shut(foreign, TurnMode::Slow), Err(Error::Gone));

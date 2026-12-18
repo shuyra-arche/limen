@@ -132,12 +132,7 @@ impl Custody {
             Rights::WRITE => LeafAccess::Write,
             _ => return Err(Error::Scope),
         };
-        let request = ProjectRequest {
-            memo,
-            deck,
-            rights: input.rights(),
-            permit,
-        };
+        let request = ProjectRequest::new(memo, deck, permit, input.rights())?;
         let (relation, _, span) = binding
             .state()
             .acquire(|state| project_position(state, request))??;

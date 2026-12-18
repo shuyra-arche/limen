@@ -385,15 +385,36 @@ impl ViewEdit<'_> {
 /// must still join the original Deck branch and Cell in the publication.
 #[derive(Clone, Copy)]
 pub struct ProjectRequest {
-    pub(crate) memo: MemoId,
-    pub(crate) deck: DeckId,
+    memo: MemoId,
+    deck: Key<()>,
     pub(crate) rights: Rights,
     pub(crate) permit: HoldingAccess<DeckPermit>,
 }
 
 impl ProjectRequest {
+    pub(crate) fn new(
+        memo: MemoId,
+        deck: DeckId,
+        permit: HoldingAccess<DeckPermit>,
+        rights: Rights,
+    ) -> Result<Self, Error> {
+        if memo.nest() != deck.nest() {
+            return Err(Error::Scope);
+        }
+        Ok(Self {
+            memo,
+            deck: deck.directory_position(),
+            rights,
+            permit,
+        })
+    }
+
+    pub(crate) fn memo(self) -> MemoId {
+        self.memo
+    }
+
     pub fn deck(self) -> DeckId {
-        self.deck
+        DeckId::at(self.memo.nest(), self.deck)
     }
 }
 
@@ -404,7 +425,7 @@ impl State {
         &mut self,
         request: ProjectRequest,
     ) -> Result<ProjectPosition, Error> {
-        let deck = request.deck;
+        let deck = request.deck();
         if self.nest(deck.nest())?.phase != Phase::Living
             || self.deck(deck)?.phase() != Phase::Living
         {
@@ -437,15 +458,7 @@ impl NestStorage {
         permit: HoldingAccess<DeckPermit>,
         rights: Rights,
     ) -> Result<ProjectRequest, Error> {
-        if memo.nest() != deck.nest() {
-            return Err(Error::Scope);
-        }
-        let request = ProjectRequest {
-            memo,
-            deck,
-            rights,
-            permit,
-        };
+        let request = ProjectRequest::new(memo, deck, permit, rights)?;
         self.state.acquire(|state| {
             state.project_position(request)?;
             Ok(request)

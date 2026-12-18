@@ -310,7 +310,7 @@ impl Editor<'_, '_, '_> {
         publish: Option<&Publish>,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
-        if self.binding != request.deck || self.root.installed().is_none() {
+        if self.binding != request.deck() || self.root.installed().is_none() {
             return Err(Error::Scope);
         }
         if self.work.has_preparation() || self.work.is_editing() || self.root.has_pending_edit() {
@@ -321,7 +321,9 @@ impl Editor<'_, '_, '_> {
         let (input, leaf) = view_input(receiver, access).map_err(Error::Cell)?;
         let ((relation, _, span), custody) = binding.state().acquire(|state| {
             let position = state.project_position(request)?;
-            let custody = state.custody_position(request.deck)?.ok_or(Error::Scope)?;
+            let custody = state
+                .custody_position(request.deck())?
+                .ok_or(Error::Scope)?;
             Ok::<_, Error>((position, custody))
         })??;
         if input.rights() != request.rights
@@ -334,7 +336,7 @@ impl Editor<'_, '_, '_> {
             return Err(Error::Scope);
         }
         let (recovery, privilege) = binding.state().acquire(|state| {
-            let source = state.projection_source(relation.placement, request.deck)?;
+            let source = state.projection_source(relation.placement, request.deck())?;
             match (source, publish) {
                 (Some((window, privilege)), Some(publish))
                     if relation.placement == Some(publish.span)
@@ -680,12 +682,7 @@ impl Editor<'_, '_, '_> {
             if let Some(view) = view {
                 return self.observe_recovery_memo(view, &work, &prepared, mode);
             }
-            let project = ProjectRequest {
-                memo: existing,
-                deck: binding,
-                rights: prepared.rights(),
-                permit,
-            };
+            let project = ProjectRequest::new(existing, binding, permit, prepared.rights())?;
             return unsafe {
                 self.project_checked(project, receiver, input.access, Some(&work), mode)
             };

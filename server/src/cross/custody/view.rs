@@ -109,12 +109,12 @@ pub(crate) fn publish_project<'turn, Native>(
     check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
     transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> ControlFlow<Slot, Option<Slot>>,
 ) -> Result<ViewId, Error> {
-    if request.deck != binding || custody.deck() != binding {
+    if request.deck() != binding || custody.deck() != binding {
         return Err(Error::Scope);
     }
     qualification.check_open(held)?;
     let permit = request.permit.resolve(held).map_err(Error::Pend)?;
-    if !permit.admits_project(request.deck) {
+    if !permit.admits_project(request.deck()) {
         return Err(Error::Scope);
     }
     let state = held.access(binding.state()).expect("original Nest");
@@ -136,9 +136,9 @@ pub(crate) fn publish_project<'turn, Native>(
     if recoverable {
         let ceiling = binding
             .locator()
-            .recovery_ceiling(request.memo, held)?
+            .recovery_ceiling(request.memo(), held)?
             .ok_or(Error::Shut)?;
-        if !ceiling.covers(request.rights) || !permit.admits_recovery(request.deck) {
+        if !ceiling.covers(request.rights) || !permit.admits_recovery(request.deck()) {
             return Err(Error::Scope);
         }
     }
