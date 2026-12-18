@@ -36,6 +36,8 @@ mod grants;
 pub(super) mod multiple;
 pub(super) mod wide;
 
+pub(super) const SERVICE_LIMIT: Duration = Duration::from_secs(4);
+
 pub(super) type LocalSign = Sign<'static, 2, Occupancy>;
 type SingleWait = WaitSet<1, 1>;
 static SET: SingleWait = WaitSet::new();
@@ -197,7 +199,7 @@ pub(super) fn check<T>(
             if result != DeadlineProgress::Recheck {
                 return result;
             }
-            assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));
+            assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < SERVICE_LIMIT);
         }
     };
     // These far deadlines never reach the comparator. Either surviving heap
@@ -233,7 +235,7 @@ pub(super) fn check<T>(
         Schedule::Dispatch { next_wait: Some(_) }
     ));
     receive(timer);
-    assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));
+    assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < SERVICE_LIMIT);
     let plain_wait = enter().unwrap();
     assert_eq!(plain_wait.unit(), plain);
     assert_eq!(units.lifecycle(plain), Ok(Lifecycle::Living));
@@ -249,7 +251,7 @@ pub(super) fn check<T>(
             DeadlineProgress::Armed | DeadlineProgress::AwaitInterrupt => {}
             DeadlineProgress::Recheck => unreachable!(),
         }
-        assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));
+        assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < SERVICE_LIMIT);
     }
     for _ in 0..2 {
         let returned = enter().unwrap();

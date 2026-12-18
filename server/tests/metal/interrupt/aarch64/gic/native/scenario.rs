@@ -577,7 +577,12 @@ fn check_virtual_timer(
         timer_consumer::arm(clock, &mut timer, delay);
         if delay == Duration::from_secs(5) {
             assert_eq!(timer.stop(), Err(TimerFailure::Busy));
-            timer_consumer::advance(clock, &mut timer, Duration::from_millis(10));
+            timer_consumer::advance(
+                clock,
+                &mut timer,
+                Duration::from_millis(10),
+                TimerFailure::Range,
+            );
         }
         assert!(timer.stopped_ppi().is_none());
         wait_for_claim(&mut receiver, role.intid as usize);

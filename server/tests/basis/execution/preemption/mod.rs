@@ -50,26 +50,34 @@ where
     // Even with Ready work an expired appointment must not dispatch.
     assert!(matches!(pass(clock.deadline(0)), Schedule::Recheck));
 
-    // A fresh appointment can also expire before the comparator is armed.
-    // Allow one more ordinary pass only after observing that expiry.
-    for _ in 0..2 {
-        let deadline = clock.sample().unwrap().after(interval).unwrap();
+    // A descheduled guest can miss consecutive appointments. Require
+    // expiry on every Recheck and keep the finite wait service bound.
+    assert!(!interval.is_zero());
+    let start = clock.sample().unwrap();
+    let mut sample = start;
+    loop {
+        let deadline = sample.after(interval).unwrap();
         match pass(deadline) {
             Schedule::Dispatch { next_wait } => {
                 unsafe { (&raw mut NEXT_WAIT).write(next_wait) };
                 return;
             }
             Schedule::Recheck => {
+                sample = clock.sample().unwrap();
                 assert!(
-                    clock.sample().unwrap().count() >= clock.count_for(deadline).unwrap(),
+                    sample.count() >= clock.count_for(deadline).unwrap(),
                     "unexpected recheck before the preemption deadline"
+                );
+                assert!(
+                    sample.elapsed_since(start).unwrap()
+                        < super::super::tick_deadline::SERVICE_LIMIT,
+                    "Ready work requires an armed dispatch"
                 );
             }
             Schedule::Idle(_) => panic!("the preemption peer is Ready"),
             Schedule::AwaitInterrupt => panic!("the original interrupt still needs reception"),
         }
     }
-    panic!("Ready work requires an armed dispatch");
 }
 
 pub(super) fn receipt(
