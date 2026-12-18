@@ -1,5 +1,5 @@
 //! Relation to the original deadline entry; the deadline index owns its actual slot.
-use super::{Decision, Live, TockId, Tocks, WaitError, WaitOutcome};
+use super::{Decision, TockId, Tocks, WaitError, WaitOutcome};
 use crate::basis::sign::{SignId, deadlines::DeadlineId};
 
 /// The original finite comparison in its clock owner's shared deadline index.
@@ -32,24 +32,22 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         target: Target,
         deadline: ObservationDeadline,
     ) -> Result<(), WaitError> {
-        let Live::Armed(mut observation) = self.original(id, target)? else {
-            return Err(WaitError::State);
-        };
-        if observation.timing != Timing::Untimed {
+        let clock = self.clock();
+        let observation = self.original_mut(id, target)?;
+        if observation.decision.is_some() || observation.timing != Timing::Untimed {
             return Err(WaitError::State);
         }
-        if self.clock().is_some_and(|sign| sign != deadline.sign) {
+        if clock.is_some_and(|sign| sign != deadline.sign) {
             return Err(WaitError::Gone);
         }
+        observation.timing = Timing::Registered(deadline);
         let (_, registrations) = self.clock.get_or_insert((deadline.sign, 0));
         *registrations += 1;
-        observation.timing = Timing::Registered(deadline);
-        self.update(id, Live::Armed(observation));
         Ok(())
     }
 
     fn timing(&self, id: TockId, target: Target) -> Result<Timing, WaitError> {
-        Ok(self.original(id, target)?.wait().timing)
+        Ok(self.original(id, target)?.timing)
     }
 
     pub(crate) fn deadline(
@@ -84,14 +82,15 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         deadline: ObservationDeadline,
         lower: u64,
     ) -> Result<WaitOutcome, WaitError> {
-        let original = self.original(id, target)?;
-        if original.wait().timing != Timing::Registered(deadline) {
-            return Err(WaitError::Gone);
-        }
-        if lower < deadline.count {
-            return Err(WaitError::State);
-        }
-        let winner = self.decide(id, original, Decision::TimedOut);
+        let winner = self.decide(id, target, |wait| {
+            if wait.timing != Timing::Registered(deadline) {
+                return Err(WaitError::Gone);
+            }
+            if lower < deadline.count {
+                return Err(WaitError::State);
+            }
+            Ok(Decision::TimedOut)
+        })?;
         Ok(winner.result().outcome)
     }
 
@@ -103,14 +102,14 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         target: Target,
         deadline: ObservationDeadline,
     ) -> Result<(), WaitError> {
-        let Live::Resolved(mut observation, outcome) = self.original(id, target)? else {
+        let observation = self.original_mut(id, target)?;
+        if observation.decision.is_none() {
             return Err(WaitError::State);
-        };
+        }
         if observation.timing != Timing::Registered(deadline) {
             return Err(WaitError::Gone);
         }
         observation.timing = Timing::Cleared(deadline.sign);
-        self.update(id, Live::Resolved(observation, outcome));
         Ok(())
     }
 }

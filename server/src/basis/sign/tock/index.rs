@@ -22,8 +22,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         } else {
             0
         };
-        let (key, live) = self.records.published_at(slot)?;
-        let wait = live.wait();
+        let (key, wait) = self.records.published_at(slot)?;
         if clock.is_none() && wait.timing != Timing::Untimed {
             return None;
         }
