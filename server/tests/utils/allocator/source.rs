@@ -747,6 +747,7 @@ fn initial_pend_limits_and_revalidates_the_original_spender() {
         );
         handle.release().unwrap();
         assert_eq!(handle.release(), Err(PendError::Exhausted));
+        assert_eq!(handle.check_origin(&allowance), Err(PendError::Exhausted));
         assert_eq!(revoker.revoked(), Ok(true));
         assert_eq!(revoker.revoke(), Ok(()));
         assert_eq!(
@@ -770,9 +771,17 @@ fn initial_pend_limits_and_revalidates_the_original_spender() {
             .unwrap();
         assert_eq!(different.issue(issued, Fast), Ok(id));
         different.release().unwrap();
+        assert_eq!(
+            different.check_origin(&allowance),
+            Err(PendError::Exhausted)
+        );
         assert_eq!(other_revoker.revoked(), Ok(false));
         other_revoker.revoke().unwrap();
         assert_eq!(other_revoker.revoked(), Ok(true));
+        assert_eq!(
+            different.check_origin(&allowance),
+            Err(PendError::Exhausted)
+        );
         (allowance, before, id)
     };
 
