@@ -129,7 +129,9 @@ impl CareRequest {
             current,
             successor,
         };
-        let request = held.access(&self.0).expect("original maintenance request");
+        let request = held
+            .access(&self.state)
+            .expect("original maintenance request");
         let generation = match request.pending() {
             Some((generation, Work::Offered(original) | Work::Consented(original)))
                 if *original == offer =>
@@ -189,7 +191,7 @@ impl CareRequestId {
 
     pub(super) fn control_successor(self) -> Result<Successor, Error> {
         self.storage()
-            .0
+            .state
             .acquire(|request| match self.read(request)? {
                 Use::Pending(Work::Consented(offer)) => Ok(offer.successor),
                 _ => Err(Error::Conflict),
@@ -243,7 +245,7 @@ impl CareRequestId {
     /// Read the retained decision by its exact request identity. Looking up
     /// the original Cell or Slot is unnecessary after a successful exit.
     pub fn observe(self) -> Result<CareRequestState, Error> {
-        self.storage().0.acquire(|request| {
+        self.storage().state.acquire(|request| {
             Ok(match self.read(request)? {
                 Use::Pending(Work::Offered(_)) => CareRequestState::Offered,
                 Use::Pending(Work::Consented(_)) => CareRequestState::Consented,
@@ -256,7 +258,7 @@ impl CareRequestId {
     /// Read the original accepted takeover decision after a lost return.
     pub fn takeover_recorded(self) -> Result<bool, Error> {
         self.storage()
-            .0
+            .state
             .acquire(|request| match self.read(request)? {
                 Use::Pending(Work::Active(active)) => Ok(active.taken_over()),
                 Use::Ready(receipt) => Ok(receipt.taken_over),
@@ -271,7 +273,7 @@ impl CareRequestId {
         current: HoldingIdentity,
     ) -> Result<(), Error> {
         self.storage()
-            .0
+            .state
             .acquire(|request| match self.read(request)? {
                 Use::Pending(Work::Offered(offer)) | Use::Pending(Work::Consented(offer))
                     if offer.current == current =>
@@ -286,7 +288,7 @@ impl CareRequestId {
     /// Only an acknowledged exact terminal result returns the result slot.
     pub fn acknowledge(self, receipt: CareReceipt) -> Result<(), Error> {
         self.storage()
-            .0
+            .state
             .acquire(|request| match self.read(request)? {
                 Use::Ready(original) if *original == receipt => {
                     request.acknowledge(self.generation())

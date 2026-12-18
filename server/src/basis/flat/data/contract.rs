@@ -250,8 +250,7 @@ impl Flat {
         let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.id.storage().state)
-            .expect("original Flat slot");
+        self.id.storage().plan(&mut plan);
         authority.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             self.check_recovery_role_locked(held, authority, role, range)

@@ -203,7 +203,7 @@ impl Flat {
             let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
             let mut pins = [const { None }; HOLDING_PINS];
             let mut plan = workspace.plan_with_pins(&mut pins);
-            plan.insert(&self.id.storage().state).expect("target Flat");
+            self.id.storage().plan(&mut plan);
             cell.slot().plan(&mut plan);
             hold.plan(&mut plan)?;
             ticket.plan(&mut plan);
@@ -251,7 +251,7 @@ impl Flat {
             let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
             let mut pins = [const { None }; HOLDING_PINS];
             let mut plan = workspace.plan_with_pins(&mut pins);
-            plan.insert(&self.id.storage().state).expect("target Flat");
+            self.id.storage().plan(&mut plan);
             source.plan_disposition(&mut plan);
             cell.slot().plan(&mut plan);
             returning.plan(&mut plan);
@@ -311,8 +311,7 @@ impl Flat {
             let mut pins = [const { None }; 2 * HOLDING_PINS];
             let mut plan = workspace.plan_with_pins(&mut pins);
             original_plan.plan(&mut plan);
-            plan.insert(&target.id.storage().state)
-                .expect("target Flat");
+            target.id.storage().plan(&mut plan);
             transfer.plan(&mut plan)?;
             hold.plan(&mut plan)?;
             ticket.plan(&mut plan);

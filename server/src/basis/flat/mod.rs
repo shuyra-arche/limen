@@ -26,6 +26,8 @@ pub mod data;
 mod slot;
 pub(crate) use care::PAIR_MAINTENANCE_TURNS;
 mod result;
+mod storage;
+use storage::State;
 mod retirement;
 pub(in crate::basis) mod snapshot;
 
@@ -137,16 +139,9 @@ struct Instance {
     source: Option<Source>,
 }
 
-struct State {
-    instance: Option<Instance>,
-    slots: Space<Option<FlatId>, SlotRecord>,
-}
-
 /// Prepaid resident instance and sparse SlotRecord storage. Only a fully
 /// retired generation releases the slot for another publication.
-pub struct FlatStorage {
-    state: TurnLock<State>,
-}
+pub type FlatStorage = storage::Position<State>;
 
 /// A trusted kernel binding to one exact Flat generation. It
 /// contains no borrow of mutable instance or SlotRecord storage.

@@ -174,8 +174,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
         }
         let mut workspace = TurnWorkspace::<{ RECOVERY_ROLE_COUNT + 9 }>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.flat.id.storage().state)
-            .expect("original Flat slot");
+        self.flat.id.storage().plan(&mut plan);
         plan.insert(&self.content)
             .expect("prepared content storage");
         let home = self.home.directory();

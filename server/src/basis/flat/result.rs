@@ -2,7 +2,7 @@
 //! wait has returned. The owner verifies the business operation and result.
 //! The position owns generation, visibility and reuse under that same Turn.
 
-use super::{Error, TurnAccess, TurnLock, TurnPlan};
+use super::{Error, TurnAccess, TurnPlan, storage::Position};
 use crate::utils::identity::treaty::{
     Generation, LocalPosition, Location, Outcome, Use, release_reader, retain_reader,
 };
@@ -26,15 +26,15 @@ pub(super) fn replay_attempt<T>(
 /// A synchronously committed receipt has no pending operation or registered
 /// readers. The original operation supplies the exact replay comparison and
 /// public projection. Only acknowledgement makes the position vacant again.
-pub struct Receipt<T>(TurnLock<Option<T>>);
+pub(super) type Receipt<T> = Position<Option<T>>;
 
 impl<T> Receipt<T> {
     pub const fn new() -> Self {
-        Self(TurnLock::new(None))
+        Self::with_state(None)
     }
 
     pub(super) fn inspect<R>(&self, read: impl FnOnce(Option<&T>) -> R) -> Result<R, Error> {
-        Ok(self.0.acquire(|saved| read(saved.as_ref()))?)
+        Ok(self.state.acquire(|saved| read(saved.as_ref()))?)
     }
 
     pub(super) fn acknowledge_if(
@@ -42,7 +42,7 @@ impl<T> Receipt<T> {
         mismatch: Error,
         matches: impl FnOnce(&T) -> bool,
     ) -> Result<(), Error> {
-        self.0.acquire(|saved| {
+        self.state.acquire(|saved| {
             if !saved.as_ref().is_some_and(matches) {
                 return Err(mismatch);
             }
@@ -51,18 +51,14 @@ impl<T> Receipt<T> {
         })?
     }
 
-    pub(super) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        plan.insert(&self.0).expect("original Flat receipt");
-    }
-
     pub(super) fn saved<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> Option<&'a T> {
-        held.access(&self.0)
+        held.access(&self.state)
             .expect("original Flat receipt")
             .as_ref()
     }
 
     pub(super) fn publish<'a>(&'a self, held: &'a mut TurnAccess<'_>, value: T) -> &'a T {
-        let saved = held.access(&self.0).expect("original Flat receipt");
+        let saved = held.access(&self.state).expect("original Flat receipt");
         assert!(saved.is_none());
         saved.insert(value)
     }
@@ -76,15 +72,11 @@ impl<T> Default for Receipt<T> {
 
 /// A single prepaid operation. The concrete pending and terminal types
 /// distinguish the business protocols, even across a lost return.
-pub struct Request<P, R>(pub(super) TurnLock<Prepaid<P, R>>);
+pub(super) type Request<P, R> = Position<Prepaid<P, R>>;
 
 impl<P, R> Request<P, R> {
     pub const fn new() -> Self {
-        Self(TurnLock::new(Prepaid::EMPTY))
-    }
-
-    pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.0).expect("original Flat request");
+        Self::with_state(Prepaid::EMPTY)
     }
 
     /// No effect until the caller publishes under the same Turn.
@@ -92,7 +84,7 @@ impl<P, R> Request<P, R> {
         &'static self,
         held: &mut TurnAccess<'_>,
     ) -> Result<RequestId<P, R>, Error> {
-        let position = held.access(&self.0).ok_or(Error::Scope)?;
+        let position = held.access(&self.state).ok_or(Error::Scope)?;
         Ok(RequestId::at(self, position.preflight()?))
     }
 }
@@ -124,7 +116,7 @@ impl<P, R> RequestId<P, R> {
         &self,
         held: &'held mut TurnAccess<'_>,
     ) -> &'held mut Prepaid<P, R> {
-        held.access(&self.storage().0)
+        held.access(&self.storage().state)
             .expect("original Flat request")
     }
 

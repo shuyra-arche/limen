@@ -29,7 +29,7 @@ impl<S: ?Sized> PartialEq for Location<S> {
 
 impl<S: ?Sized> Eq for Location<S> {}
 
-pub(crate) struct LocalPosition<State, Audience = (), Stamp = Option<Generation>> {
+pub struct LocalPosition<State, Audience = (), Stamp = Option<Generation>> {
     pub(crate) generation: Stamp,
     pub(crate) audience: Audience,
     pub(crate) state: State,
@@ -76,7 +76,7 @@ pub(crate) fn release_reader(count: &mut usize) -> bool {
 /// Closed material exists only for owners with a use already in flight.
 /// Synchronous readers cannot construct that state.
 #[derive(Clone, Copy)]
-pub(crate) enum Outcome<P, R, D = Infallible> {
+pub enum Outcome<P, R, D = Infallible> {
     Vacant,
     Pending(P),
     Ready(R),

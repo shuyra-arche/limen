@@ -65,8 +65,7 @@ impl FlatIssuer {
         let permit = self.permit(flat, range, right)?;
         let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
-        plan.insert(&flat.id.storage().state)
-            .expect("original Flat issuer");
+        flat.id.storage().plan(&mut plan);
         let origin = self.origin(IssueSeal(()));
         origin.plan(&mut plan);
         supply.plan(&mut plan);

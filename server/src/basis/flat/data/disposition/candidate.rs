@@ -52,8 +52,7 @@ impl Flat {
             let mut workspace = TurnWorkspace::<{ 10 + 4 * RECEIPT_TURNS }>::new();
             let mut pins = [const { None }; 4 * RECEIPT_PINS];
             let mut plan = workspace.plan_with_pins(&mut pins);
-            plan.insert(&self.id.storage().state)
-                .expect("original Flat");
+            self.id.storage().plan(&mut plan);
             spending.plan_initial_access(&mut plan)?;
             slot.plan(&mut plan);
             object.plan_publication(home, &mut plan);

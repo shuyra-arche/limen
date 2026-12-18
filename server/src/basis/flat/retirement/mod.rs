@@ -153,8 +153,7 @@ impl Flat {
         let mut workspace = TurnWorkspace::<6>::new();
         let mut pins = [const { None }; 1];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.id.storage().state)
-            .expect("original Flat");
+        self.id.storage().plan(&mut plan);
         delete.plan(&mut plan);
         let needs_role = self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
@@ -206,8 +205,7 @@ impl Flat {
         }
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.id.storage().state)
-            .expect("original Flat");
+        self.id.storage().plan(&mut plan);
         delete.plan(&mut plan);
         let next = plan.acquire(mode, |held| {
             if matches!(delete.record(held)?, Record::Ready(_)) {

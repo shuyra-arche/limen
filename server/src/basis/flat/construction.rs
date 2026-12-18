@@ -1,8 +1,8 @@
 //! Construction and reuse of an original Flat generation.
 use super::{
     Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatStorage, Generation, Instance,
-    Outcome, PageCount, PageOffset, PageRange, PageSize, SlotStorage, Source, State, TurnLock,
-    TurnMode, TurnWorkspace,
+    Outcome, PageCount, PageOffset, PageRange, PageSize, SlotStorage, Source, State, TurnMode,
+    TurnWorkspace,
 };
 use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
@@ -49,7 +49,7 @@ impl<D: Send + 'static> FlatObject<D> {
         let mut original = Some(self);
         let mut work = TurnWorkspace::<5>::new();
         let mut plan = work.plan();
-        plan.insert(&slot.state).expect("original Flat slot");
+        slot.plan(&mut plan);
         position.plan_publication(home, &mut plan);
         let result = plan.acquire(mode, |held| {
             let state = held.access(&slot.state).expect("original Flat slot");
@@ -105,12 +105,10 @@ impl FlatStorage {
             return Err(Error::Capacity);
         }
         let slots = super::Space::new(None, storage).map_err(|_| Error::Capacity)?;
-        Ok(Self {
-            state: TurnLock::new(State {
-                instance: None,
-                slots,
-            }),
-        })
+        Ok(Self::with_state(State {
+            instance: None,
+            slots,
+        }))
     }
 
     /// Create the private instance and its prepaid independent termination position.
@@ -123,7 +121,7 @@ impl FlatStorage {
     ) -> Result<FlatObject, Error> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
-        plan.insert(&self.state).expect("original Flat slot");
+        self.plan(&mut plan);
         retirement.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             self.construct(held, pages, granule, retirement)
@@ -180,7 +178,7 @@ impl FlatStorage {
         let mut work = TurnWorkspace::<6>::new();
         let mut plan = work.plan();
         object.plan_publication(home, &mut plan);
-        plan.insert(&self.state).expect("original Flat slot");
+        self.plan(&mut plan);
         retirement.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             let (published, (flat, receipt)) =

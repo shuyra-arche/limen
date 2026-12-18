@@ -48,8 +48,7 @@ impl Placement {
         plan: &mut TurnPlan<'_, '_>,
         authority: Handle,
     ) -> Result<(), Error> {
-        plan.insert(&self.flat.state)
-            .expect("original private Flat");
+        self.flat.plan(plan);
         self.retirement.plan_publication(plan);
         authority.plan_initial_access(plan)?;
         self.cell.plan(plan);
@@ -101,8 +100,7 @@ impl Placement {
     }
 
     pub(in crate::basis) fn plan_read(&self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.flat.state)
-            .expect("original private Flat");
+        self.flat.plan(plan);
         self.cell.plan(plan);
     }
 

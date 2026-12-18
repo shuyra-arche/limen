@@ -18,8 +18,8 @@ pub fn exchange_receipts(
 
 #[cfg(contract = "basis-receipt-fields")]
 pub fn open_receipts(conversion: flat::FlatConversion, content: flat::ContentConfirmation) {
-    let _ = conversion.0;
-    let _ = content.0;
+    let _ = conversion.state;
+    let _ = content.state;
 }
 
 #[cfg(contract = "basis-receipt-access")]
@@ -185,8 +185,10 @@ pub fn wrong_action(slot: flat::SlotRequestId, care: flat::CareRequestId) {
 }
 
 #[cfg(contract = "basis-request")]
-pub fn request_state(care: flat::CareRequestId) {
-    let _ = &SLOT.0;
+pub fn request_state(care: flat::CareRequestId, slot: &flat::FlatStorage) {
+    let _ = &SLOT.state;
+    let _ = &CARE.state;
+    let _ = &slot.state;
     let _ = care.0;
 }
 

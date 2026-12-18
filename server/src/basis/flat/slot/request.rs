@@ -236,7 +236,7 @@ impl SlotRequestId {
         super::super::result::replay_attempt(
             || {
                 self.storage()
-                    .0
+                    .state
                     .acquire(|slot| self.check_input(slot, input))?
             },
             operation,
@@ -250,7 +250,10 @@ impl SlotRequestId {
         held: &mut TurnAccess<'_>,
         input: SlotOperation,
     ) -> Result<Option<SlotResult>, Error> {
-        self.check_input(held.access(&self.storage().0).ok_or(Error::Scope)?, input)
+        self.check_input(
+            held.access(&self.storage().state).ok_or(Error::Scope)?,
+            input,
+        )
     }
 
     /// Publish only after the exact input and result position were checked
@@ -283,7 +286,7 @@ impl SlotRequestId {
     /// Reacquire the exact result independently of any original Flat, Cell,
     /// authority, dispatcher, or return response. None means still pending.
     pub fn receipt(self) -> Result<Option<SlotReceipt>, Error> {
-        self.storage().0.acquire(|slot| {
+        self.storage().state.acquire(|slot| {
             Ok(match slot.read(self.generation()).ok_or(Error::Gone)? {
                 Use::Ready(done) => Some(SlotReceipt {
                     request: self,
@@ -296,7 +299,7 @@ impl SlotRequestId {
 
     /// Abandon the exact request if its business operation has not committed.
     pub fn cancel(self) -> Result<(), Error> {
-        self.storage().0.acquire(|slot| {
+        self.storage().state.acquire(|slot| {
             if !matches!(
                 slot.read(self.generation()).ok_or(Error::Gone)?,
                 Use::Pending(_)
@@ -310,7 +313,7 @@ impl SlotRequestId {
 
     /// Acknowledging the exact terminal receipt permits receiver reuse.
     pub fn acknowledge(self, receipt: SlotReceipt) -> Result<(), Error> {
-        self.storage().0.acquire(|slot| {
+        self.storage().state.acquire(|slot| {
             let original = slot.read(self.generation()).ok_or(Error::Gone)?;
             if self != receipt.request
                 || !matches!(original, Use::Ready(done) if done.result() == receipt.result)
