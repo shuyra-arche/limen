@@ -461,17 +461,38 @@ fn check_delivery(race: Option<(Competitor, Order)>) {
     assert!(matches!(inspect(1,42,3,8),Ok(Decision::Body(v)) if v.words()==[2,8,1]));
     assert!(matches!(inspect(1, 42, 3, 9), Ok(Decision::Done)));
     assert_eq!(funded.edges.capacity().unwrap().free, free + 1);
-    assert!(matches!(
+    // Derivation publishes both a child and a history Use. The last pool
+    // slot cannot cover both, even with two different issuing branches.
+    let derive = || {
         run(
             CAGE,
             &[2, 0, 7, 1, 2, 2, 1, 3, 0x501, 1, 0],
             d,
             Operand::Role(s),
             8,
-            None
-        ),
-        Ok(Decision::Word(1))
-    ));
+            None,
+        )
+    };
+    let mut reserved = std::vec::Vec::new();
+    while funded.edges.capacity().unwrap().free > 1 {
+        let mut slot = None;
+        funded.edges.reserve(&mut slot).unwrap();
+        reserved.push(slot.unwrap());
+    }
+    let before = funded.records.capacity().unwrap().free;
+    assert_eq!(derive().err(), Some(Rejection::Denied));
+    assert_eq!(funded.edges.capacity().unwrap().free, 1);
+    assert_eq!(funded.records.capacity().unwrap().free, before);
+    assert_eq!(inspect(2, 42, 8, 8).err(), Some(Rejection::Stale));
+    assert!(matches!(read(2,6),Ok(Decision::Body(v)) if v.words() == [1,0]));
+    reserved.pop().unwrap().cancel().ok().unwrap();
+    assert!(matches!(derive(), Ok(Decision::Word(1))));
+    assert_eq!(funded.edges.capacity().unwrap().free, 0);
+    assert_eq!(funded.records.capacity().unwrap().free, before - 1);
+    assert!(matches!(inspect(2,42,8,8),Ok(Decision::Body(v)) if v.words()==[2,8,1]));
+    for slot in reserved {
+        slot.cancel().ok().unwrap();
+    }
     assert_eq!(inspect(1, 42, 3, 8).err(), Some(Rejection::Stale));
     assert!(matches!(read(2, 7), Ok(Decision::Done)));
 

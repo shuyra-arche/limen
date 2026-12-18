@@ -305,7 +305,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             (Command::Deliver(_, address, _) | Command::Pull(_, address), _) => {
                 let (slot, entry) = held.access(&self.receives).unwrap().get(address.key)?;
                 let original = entry.original(key, origin);
-                let exports = history.publish(held, role, original, |held| {
+                let exports = history.publish(held, role, original, |held, edge| {
                     match (command, operand, entry.destination) {
                         (
                             Command::Deliver(_, _, action),
@@ -331,7 +331,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                             self.owner.check_exports(held, 1).map_err(reject_cage)?;
                             let handle = match action {
                                 Action::Derive(child) => {
-                                    role.check_joint_edges(held, source).map_err(reject_pend)?;
+                                    edge.check_with_child(held, source).map_err(reject_pend)?;
                                     subject
                                         .target
                                         .derive_role_held(

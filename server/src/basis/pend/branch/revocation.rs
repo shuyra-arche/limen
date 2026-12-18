@@ -13,7 +13,7 @@ use crate::utils::{
 
 use super::index::EdgeState;
 use super::{Error, MAX_DEPTH, NodeAccess, PendLocator, Sweep, index};
-use crate::basis::pend::reference::PendRef;
+use crate::basis::pend::{HoldingAccess, reference::PendRef};
 
 /// The resource owner's exact generational identity. Its type and original
 /// scope identify which owner must interpret it and settle the use.
@@ -128,6 +128,21 @@ impl PreparedUse {
                 .filter(|other| core::ptr::eq(pool, other.reference.locator().edge_pool()))
                 .count();
             pool.check_slots_held(held, demand).map_err(Error::Pool)?;
+        }
+        Ok(())
+    }
+
+    /// A child can be installed before this prepared Use. Its parent has
+    /// a separate ordinal space, but the two edges can share a single pool.
+    /// Each individual admission still checks its own index and supply.
+    pub(crate) fn check_with_child<Permit: Copy>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        parent: HoldingAccess<Permit>,
+    ) -> Result<(), Error> {
+        let branch = self.reference.locator();
+        if core::ptr::eq(branch.edge_pool(), parent.pend.edge_pool()) {
+            branch.check_edge_supply(held, 2)?;
         }
         Ok(())
     }
