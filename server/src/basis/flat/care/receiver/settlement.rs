@@ -8,7 +8,7 @@ use crate::basis::{
     flat::Error,
 };
 use crate::utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace};
-use core::{mem, sync::atomic::Ordering::Acquire};
+use core::sync::atomic::Ordering::Acquire;
 
 impl<const N: usize> Operation<N>
 where
@@ -136,10 +136,10 @@ where
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
     ) -> Result<(), Error> {
-        let Position::Pending(Access {
+        let Some(Access {
             sides,
             state: Use::Pending(uses),
-        }) = mem::replace(self.position(held), Position::Vacant)
+        }) = self.position(held).take_pending()
         else {
             unreachable!("preflighted prepared receiver");
         };
@@ -164,10 +164,10 @@ where
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
     ) -> Result<(), Error> {
-        let Position::Pending(Access {
+        let Some(Access {
             sides,
             state: Use::Ready(uses),
-        }) = mem::replace(self.position(held), Position::Vacant)
+        }) = self.position(held).take_pending()
         else {
             unreachable!("preflighted accepted receiver");
         };

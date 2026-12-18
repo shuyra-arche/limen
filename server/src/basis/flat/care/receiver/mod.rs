@@ -5,7 +5,7 @@ use crate::utils::identity::treaty::{Key, Outcome, Use};
 use effect::{COMPLETED, READY};
 
 use core::{
-    array, mem,
+    array,
     sync::atomic::{AtomicU8, Ordering::Relaxed},
 };
 
@@ -468,10 +468,10 @@ impl<const N: usize> Operation<N> {
         for (slot, cell) in access.sides.into_iter().zip(cells) {
             slot.check_receiver(held, cell, Some(receiver))?;
         }
-        let Position::Pending(Access {
+        let Some(Access {
             sides,
             state: Use::Pending(uses),
-        }) = mem::replace(self.position(held), Position::Vacant)
+        }) = self.position(held).take_pending()
         else {
             unreachable!("preflighted receiver");
         };

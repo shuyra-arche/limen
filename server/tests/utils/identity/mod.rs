@@ -344,3 +344,24 @@ fn forgetting_closes_new_uses_and_preserves_only_previously_admitted_work() {
     assert!(synchronous.forget(|_| None));
     assert!(matches!(synchronous, Outcome::Vacant));
 }
+
+#[test]
+fn only_the_matching_occupied_phase_can_move_its_original() {
+    use super::Outcome;
+    struct Item(u8);
+    let mut state: Outcome<Item, Item, Item> = Outcome::Pending(Item(5));
+    assert!(state.take_ready().is_none());
+    let pending = state.take_pending().unwrap();
+    assert_eq!(pending.0, 5);
+    assert!(state.is_vacant());
+    assert!(state.take_pending().is_none());
+    state = Outcome::Pending(pending);
+    state.resolve(Item(7));
+    assert!(state.take_pending().is_none());
+    assert_eq!(state.take_ready().unwrap().0, 7);
+    assert!(state.take_ready().is_none());
+    state = Outcome::Closing(Item(9));
+    assert!(state.take_pending().is_none());
+    assert!(state.take_ready().is_none());
+    assert!(matches!(state, Outcome::Closing(Item(9))));
+}

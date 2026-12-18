@@ -117,6 +117,25 @@ impl<P, R, D> Outcome<P, R, D> {
         }
     }
 
+    /// Move only the checked phase into its owner's protected operation.
+    /// The owner must restore it on refusal or publish the successor before
+    /// releasing protection. A mismatched or draining position is untouched.
+    pub(crate) fn take_pending(&mut self) -> Option<P> {
+        self.pending()?;
+        let Self::Pending(work) = core::mem::replace(self, Self::Vacant) else {
+            unreachable!()
+        };
+        Some(work)
+    }
+
+    pub(crate) fn take_ready(&mut self) -> Option<R> {
+        self.ready()?;
+        let Self::Ready(result) = core::mem::replace(self, Self::Vacant) else {
+            unreachable!()
+        };
+        Some(result)
+    }
+
     pub(crate) fn use_result(&self) -> Option<Use<&P, &R>> {
         match self {
             Self::Pending(p) => Some(Use::Pending(p)),
@@ -140,11 +159,8 @@ impl<P, R, D> Outcome<P, R, D> {
     /// The caller checked authority and the exact generation. A rejected
     /// forget leaves pending work untouched. No new use sees closing data.
     pub(crate) fn forget(&mut self, drain: impl FnOnce(R) -> Option<D>) -> bool {
-        if !matches!(self, Self::Ready(_)) {
+        let Some(result) = self.take_ready() else {
             return false;
-        }
-        let Self::Ready(result) = core::mem::replace(self, Self::Vacant) else {
-            unreachable!()
         };
         if let Some(material) = drain(result) {
             *self = Self::Closing(material)
