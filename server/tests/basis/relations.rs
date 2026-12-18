@@ -266,6 +266,31 @@ pub fn change_nest(mut notice: nest::FaultNotice, replacement: nest::RecoveryAtt
     let _ = notice.deck;
 }
 
+#[cfg(contract = "basis-cage-custody")]
+pub fn exchange_custody(
+    owner: cage::CageOwner,
+    close: cage::CageClose,
+    receipts: cage::CageReceipts,
+) {
+    let _: cage::CageReceipts = owner;
+    let _: cage::CageClose = owner;
+    let _: cage::CageOwner = close;
+    let _: cage::CageReceipts = close;
+    let _: cage::CageOwner = receipts;
+    let _: cage::CageClose = receipts;
+}
+
+#[cfg(contract = "basis-cage-custody-move")]
+pub fn duplicate_custody(
+    owner: cage::CageOwner,
+    close: cage::CageClose,
+    receipts: cage::CageReceipts,
+) {
+    let _ = (owner, owner);
+    let _ = (close, close);
+    let _ = (receipts, receipts);
+}
+
 #[cfg(contract = "basis-cage-key")]
 pub fn borrow_by_identity(id: cage::CageId) {
     let _ = id.locator();

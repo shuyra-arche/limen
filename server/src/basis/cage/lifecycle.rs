@@ -1,6 +1,22 @@
 //! Exact namespace lifetime and its original close cursor.
 
-use super::{Error, Generation, Outcome, State};
+use super::{CageLocator, Error, Generation, Outcome, State};
+
+/// All three roles retain the same original Cage position. The role is a
+/// type parameter only. A recovered close can neither distribute handles
+/// nor consume the owner's receipts.
+pub struct Custody<const ROLE: u8>(pub(super) CageLocator);
+
+const OWNER: u8 = 0;
+const CLOSER: u8 = 1;
+const RECEIPTS: u8 = 2;
+
+/// The manager is issued only when the original Cage opens.
+pub type CageOwner = Custody<OWNER>;
+/// Access to an accepted close in its original Cage generation.
+pub type CageClose = Custody<CLOSER>;
+/// Trusted observation and settlement of owner-audience receipts.
+pub type CageReceipts = Custody<RECEIPTS>;
 
 impl State {
     pub(super) fn prepare(&mut self) -> Result<Generation, Error> {

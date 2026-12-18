@@ -89,6 +89,9 @@ fn resumed_close_preserves_the_cursor_and_cannot_act_on_the_next_generation() {
     let successor = storage.create().unwrap();
     let fresh = successor.reserve().unwrap();
     assert_eq!(resumed.advance_close(Slow), Err(Error::Gone));
+    assert_eq!(owner.begin_close(), Err(Error::Gone));
+    assert_eq!(receipts.result(first), Err(Error::Gone));
+    assert_eq!(receipts.forget(fresh), Err(Error::StaleReceive));
     assert_eq!(successor.receipts().result(fresh), Ok(None));
     assert_eq!(successor.receipts().result(first), Err(Error::StaleReceive));
     successor.receipts().cancel(fresh).unwrap();

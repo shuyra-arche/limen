@@ -322,7 +322,7 @@ impl Directory<'_> {
         plan.acquire(mode, |held| {
             slot.publish_with(self, held, |held| {
                 let child = held.access(&storage.state).ok_or(Error::Protection)?;
-                storage.initialize_open(child).map(CageOwner)
+                storage.initialize_open(child)
             })
         })?
     }

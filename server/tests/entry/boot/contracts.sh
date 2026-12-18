@@ -52,6 +52,7 @@ for group in management:E0308:5 unsealed:E0624:5 issuer-move:E0382:2 \
     entries:E0308:12 entry-keys:E0624:4 view-observation:E0616:3 \
     discovery:E0308:3 cursor:E0624:2 ticket:E0308:2 action:E0599:2 request:E0616:2 issuer:E0624:5 wrong-storage:E0308:13 \
     fields:E0616:7 table:E0624:2 grant:E0599:3 returned:E0308:2 republish:E0599:1 notice:E0616:3 \
+    cage-custody:E0308:6 cage-custody-move:E0382:3 \
     cage-key:E0624:1 cage-roles:E0308:4 copy-ids:E0308:2 copy-fields:E0616:2 copy-terms:E0616:4 group-roles:E0308:4 \
     fault-roles:E0308:4 fault-move:E0382:2 native-source:E0616:2 \
     native-issuer:E0624:3 native-position:E0308:2; do

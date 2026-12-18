@@ -1,7 +1,9 @@
 //! Receipt identities, audiences and protected delivery.
 
 use super::{BindingRef, TurnAccess};
-use super::{CageId, CageLocator, CageOwner, Error, LocalHandle, SUPPLIED_HANDLES, State, pend};
+use super::{
+    CageId, CageLocator, CageOwner, CageReceipts, Error, LocalHandle, SUPPLIED_HANDLES, State, pend,
+};
 use crate::utils::identity::treaty::{Key, LocalPosition, Outcome, Slot, Use};
 
 pub mod consent;
@@ -557,9 +559,6 @@ impl CageOwner {
         })?
     }
 }
-
-/// Trusted observation and settlement of owner-audience receipts.
-pub struct CageReceipts(pub(super) CageLocator);
 
 impl CageReceipts {
     pub fn result(&self, receive: LocalReceive) -> Result<Option<LocalHandle>, Error> {

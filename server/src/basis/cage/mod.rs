@@ -21,13 +21,15 @@ pub use construction::CageTarget;
 pub(crate) use construction::PreparedCage;
 use handle::HandleRelease;
 pub use handle::LocalHandle;
+use lifecycle::Custody;
+pub use lifecycle::{CageClose, CageOwner, CageReceipts};
 pub use permit::CageBind;
 pub(super) use permit::DeriveSeal;
 pub use receive::PayloadResult;
 use receive::ReceiveState;
 pub use receive::consent;
 pub use receive::{BytesResult, CopyDelivery, CopyReceive};
-pub use receive::{CageReceipts, Cancel, GrantModes, InitialHandles, InitialReceive, LocalReceive};
+pub use receive::{Cancel, GrantModes, InitialHandles, InitialReceive, LocalReceive};
 pub(crate) use receive::{Delivery, INITIAL_LIMIT, InitialDelivery};
 pub(super) use receive::{PayloadReceiveSeal, ReceiveSeal};
 use supply::Positions;
@@ -149,7 +151,7 @@ impl CageStorage {
 
     pub fn prepare_private(&'static self) -> Result<PrivateCage, Error> {
         self.state
-            .acquire(|state| self.initialize_open(state).map(CageOwner).map(PrivateCage))?
+            .acquire(|state| self.initialize_open(state).map(PrivateCage))?
     }
 
     fn initialize(&'static self, state: &mut State) -> Result<CageLocator, Error> {
@@ -159,15 +161,8 @@ impl CageStorage {
         Ok(CageLocator::at(self, generation))
     }
 
-    fn initialize_open(&'static self, state: &mut State) -> Result<CageLocator, Error> {
-        let reference = self.initialize(state)?;
-        self.open_prepared(state, reference.position.generation);
-        Ok(reference)
-    }
-
-    fn open_prepared(&self, state: &mut State, generation: Generation) {
-        state.publish(generation);
-        self.distribution.open(generation);
+    fn initialize_open(&'static self, state: &mut State) -> Result<CageOwner, Error> {
+        Ok(self.initialize(state)?.open_prepared(state))
     }
 }
 
@@ -219,6 +214,15 @@ impl CageId {
 }
 
 impl CageLocator {
+    fn open_prepared(self, state: &mut State) -> CageOwner {
+        state.publish(self.position.generation);
+        self.position
+            .storage
+            .distribution
+            .open(self.position.generation);
+        Custody(self)
+    }
+
     pub fn id(self) -> CageId {
         CageId::original(self.position)
     }
@@ -284,15 +288,13 @@ impl Drop for CageBorrow {
     }
 }
 
-pub struct CageOwner(CageLocator);
-
 impl CageOwner {
     pub fn reference(&self) -> CageLocator {
         self.0
     }
 
     pub fn receipts(&self) -> CageReceipts {
-        CageReceipts(self.0)
+        Custody(self.0)
     }
 }
 
@@ -315,7 +317,7 @@ impl CageStorage {
         Ok(self.state.acquire(|state| {
             state
                 .closing()
-                .map(|generation| CageClose(CageLocator::at(self, generation)))
+                .map(|generation| Custody(CageLocator::at(self, generation)))
         })?)
     }
 }
@@ -332,12 +334,9 @@ impl CageOwner {
     }
 
     pub fn advance_close(&self, mode: TurnMode) -> Result<CloseProgress, Error> {
-        CageClose(self.0).advance_close(mode)
+        CageClose::advance_close(&Custody(self.0), mode)
     }
 }
-
-/// Access to an accepted close in its original Cage generation.
-pub struct CageClose(CageLocator);
 
 impl CageClose {
     /// Work discovered under the Cage Turn can require an independent pool

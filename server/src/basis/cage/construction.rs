@@ -105,11 +105,7 @@ impl PreparedCage {
             CageTarget::Fresh(_) => {
                 let state = self.private(held);
                 assert_eq!(state.positions.bindings(), 1);
-                self.reference
-                    .position
-                    .storage
-                    .open_prepared(state, self.reference.position.generation);
-                Some(CageOwner(self.reference))
+                Some(self.reference.open_prepared(state))
             }
         }
     }
