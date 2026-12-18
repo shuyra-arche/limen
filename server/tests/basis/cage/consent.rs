@@ -647,3 +647,58 @@ fn identical_terms_cannot_rebind_consent_to_a_reused_offer() {
         issuer.withdraw(current).unwrap();
     });
 }
+
+#[test]
+fn identical_permits_still_require_the_original_ordinal_before_receiver_acquisition() {
+    local::supply::<8>();
+    with_pend_pool(|supply, material| {
+        let free = material.capacity().unwrap().free;
+        let issuer = Box::leak(Box::new(Group::new())).claim(supply).unwrap();
+        let targets = [(); 2].map(|_| &*Box::leak(Box::new(Target::new())));
+        let receivers = targets.map(|target| target.claim().unwrap());
+        let same = [Permit::Content; 2];
+        let offer = issuer.offer(SOURCE, same).unwrap();
+        let consents = core::array::from_fn(|i| {
+            receivers[i]
+                .consent(offer, i, SOURCE, same[i], TurnMode::Fast)
+                .unwrap()
+        });
+        let [first, second] = consents;
+
+        // Planning must reject a wrong role without acquiring its busy
+        // receiver, even when its permit is identical to the expected one.
+        targets[1]
+            .0
+            .acquire(|_| {
+                let mut work = TurnWorkspace::<6>::new();
+                let mut plan = work.plan();
+                assert_eq!(
+                    issuer.plan(offer, &[second, first], &mut plan),
+                    Err(Error::Receiver)
+                );
+            })
+            .unwrap();
+
+        let mut work = TurnWorkspace::<6>::new();
+        let mut plan = work.plan();
+        issuer.plan(offer, &consents, &mut plan).unwrap();
+        plan.acquire(TurnMode::Fast, |held| {
+            assert!(matches!(
+                issuer.preflight(held, offer, SOURCE, same, [second, first]),
+                Err(Error::Receiver)
+            ));
+            issuer
+                .preflight(held, offer, SOURCE, same, consents)
+                .unwrap();
+        })
+        .unwrap();
+        assert_eq!(offer.receipt(), Ok(None));
+        assert_eq!(material.capacity().unwrap().free, free);
+        for (receiver, consent) in receivers.into_iter().zip(consents) {
+            let resumed = receiver.resume().unwrap().unwrap();
+            assert_eq!(resumed.id(), consent.id());
+            receiver.withdraw(resumed).unwrap();
+        }
+        issuer.withdraw(offer).unwrap();
+    });
+}
