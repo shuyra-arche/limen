@@ -22,10 +22,8 @@ fn settle(
     evidence: DurationBounds,
     departure: FundedDeparture,
 ) -> Result<ChargeSettlement, Error> {
-    let slot = state.funded_departure(fund, occupancy)?;
-    let settlement = state
-        .periods(occupancy.participation)
-        .settlement(occupancy, evidence)?;
+    let (slot, original) = state.funded_departure(fund, occupancy)?;
+    let settlement = original.settlement(occupancy, evidence)?;
     state.commit_funded(slot, settlement, departure)
 }
 
@@ -47,7 +45,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         room: unit.scope(),
         participant: position,
     };
-    let records = Box::leak(Box::new([PeriodRecord::EMPTY, PeriodRecord::EMPTY]));
+    let records = Box::leak(Box::new([None, None]));
     assert!(
         Schedule::new(
             &timing,
@@ -143,7 +141,10 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     let settled = settle(&mut state, fund, first, unused, FundedDeparture::Unused).unwrap();
     assert_eq!(settled.free, millis(100));
     assert_eq!(settled.spent, Duration::ZERO);
-    assert_eq!(state.funded_departure(fund, first), Err(Error::Gone));
+    assert!(matches!(
+        state.funded_departure(fund, first),
+        Err(Error::Gone)
+    ));
     assert_eq!(
         state.retiring_stack(processor, fund, first),
         Ok(FundedStack::Unentered)
@@ -285,8 +286,8 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     assert_eq!(state.closed_period(processor, fund, last), Ok(final_period));
     assert_eq!(state.funded_period(processor, fund), Err(Error::Gone));
     let retired = state.detach_fund(processor, fund).unwrap();
-    assert_eq!(retired[0].settlement(), Some(closed));
-    assert_eq!(retired[1].settlement(), Some(final_period));
+    assert_eq!(retired[0], Some(closed));
+    assert_eq!(retired[1], Some(final_period));
     state.attach(processor).unwrap();
     assert_eq!(state.begin_fund_detach(fund), Err(Error::Gone));
     assert_eq!(
@@ -311,7 +312,7 @@ fn discovery_neither_reserves_credit_nor_bypasses_the_next_budget_check() {
         room: unit.scope(),
         participant: state.attachment_position(processor).unwrap(),
     };
-    let records = Box::leak(Box::new([PeriodRecord::EMPTY]));
+    let records = Box::leak(Box::new([None]));
     let schedule = Schedule::new(
         &timing,
         clock.deadline(100),
@@ -380,7 +381,7 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
         room: first.scope(),
         participant: state.attachment_position(first_processor).unwrap(),
     };
-    let first_records = Box::leak(Box::new([PeriodRecord::EMPTY]));
+    let first_records = Box::leak(Box::new([None]));
     let first_schedule = Schedule::new(
         &first_timing,
         first_clock.deadline(100),
@@ -401,7 +402,7 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
         room: second.scope(),
         participant: state.attachment_position(second_processor).unwrap(),
     };
-    let second_records = Box::leak(Box::new([PeriodRecord::EMPTY]));
+    let second_records = Box::leak(Box::new([None]));
     let second_schedule = Schedule::new(
         &second_timing,
         second_clock.deadline(100),
@@ -503,4 +504,101 @@ fn controlled_timing(processor: ProcessorId) -> metal::chrono::treaty::LocalTimi
         )
     }
     .unwrap()
+}
+
+#[test]
+fn the_active_pair_alone_retains_the_exact_debit_until_original_settlement() {
+    let (_, [unit]) = room_units::<1>();
+    let processor = ProcessorId::new(1);
+    let timing = controlled_timing(processor);
+    let clock = timing.clock();
+    let sign = Sign::<1, Occupancy>::new(clock);
+    let schedule = |records: &[Option<PeriodSettlement>]| {
+        Schedule::new(
+            &timing,
+            clock.deadline(100),
+            clock.deadline(200),
+            millis(100),
+            millis(30),
+            records,
+        )
+    };
+    assert!(schedule(&[]).is_none());
+    for bill in [0_u64, 1, 29, 30, 31, 65, 101] {
+        let mut state = RoomState::new(
+            unit.scope(),
+            Box::leak(Box::new(Admissions::<1>::new())),
+            Box::leak(Box::new(Participants::<1>::new())),
+        );
+        let fund = FundId {
+            room: unit.scope(),
+            participant: state.attachment_position(processor).unwrap(),
+        };
+        let records = Box::leak(Box::new([None; 2]));
+        let original = schedule(records).unwrap();
+        state.attach_fund(processor, fund, original, sign.identity(), records);
+        state
+            .submit(unit, Processors::Any, Class::Funded(fund))
+            .unwrap();
+        let first = state.funded_candidate(processor, fund).unwrap().unwrap();
+        let prior = state.occupy_funded(&first).unwrap();
+        let bounds = |n| DurationBounds {
+            minimum: Duration::ZERO,
+            maximum: millis(n),
+        };
+        let departure = FundedDeparture::Interrupted;
+        settle(&mut state, fund, prior, bounds(7), departure).unwrap();
+        let next = state.funded_candidate(processor, fund).unwrap().unwrap();
+        let active = state.occupy_funded(&next).unwrap();
+        assert_eq!(prior.admission(), active.admission());
+        assert_ne!(prior, active);
+        let account = |state: &RoomState| {
+            *state
+                .fund(processor, fund)
+                .unwrap()
+                .current_period()
+                .unwrap()
+        };
+        let debited = account(&state);
+        assert_eq!((debited.spent, debited.free), (millis(7), millis(63)));
+        assert_eq!(debited.period, first.period);
+        // An old receipt for the same participant, window and slot cannot
+        // refund the new charge, even with the very same ceiling.
+        assert_eq!(
+            settle(&mut state, fund, prior, bounds(bill), departure),
+            Err(Error::Gone)
+        );
+        assert_eq!(
+            state.advance_period(processor, fund, next.period),
+            Err(Error::Busy)
+        );
+        assert_eq!(state.withdraw_prepared(active), Err(Error::Unsupported));
+        assert_eq!(account(&state), debited);
+        let result = settle(&mut state, fund, active, bounds(bill), departure).unwrap();
+        assert_eq!(result.occupancy, active);
+        assert_eq!(result.spent, millis(7 + bill));
+        assert_eq!(result.free, millis(63 + 30_u64.saturating_sub(bill)));
+        assert_eq!(result.excess, millis(bill.saturating_sub(30)));
+        assert_eq!(result.spent + result.free, millis(100) + result.excess);
+        assert_eq!(
+            settle(&mut state, fund, active, bounds(bill), departure),
+            Err(Error::Gone)
+        );
+        let final_account = account(&state);
+        let closed = state.advance_period(processor, fund, next.period);
+        if bill > 30 {
+            assert_eq!(closed, Err(Error::Budget));
+            assert_eq!(account(&state), final_account);
+        } else {
+            assert_eq!(closed, Ok(final_account));
+            assert_eq!(account(&state).free, millis(100));
+            assert_eq!(
+                state.closed_period(processor, fund, next.period),
+                Ok(final_account)
+            );
+            assert_eq!(state.occupy_funded(&next), Err(Error::Gone));
+        }
+        // Even a syntactically valid returned balance is not empty supply.
+        assert!(schedule(&[None, Some(final_account)]).is_none());
+    }
 }

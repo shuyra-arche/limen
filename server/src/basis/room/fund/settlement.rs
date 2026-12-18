@@ -36,7 +36,7 @@ impl RoomState {
         departure: FundedDeparture,
     ) -> Result<ChargeSettlement, Error> {
         let occupancy = leave.occupancy();
-        let slot = self.funded_departure(fund, occupancy)?;
+        let (slot, original) = self.funded_departure(fund, occupancy)?;
         if meter.occupancy() != occupancy {
             return Err(Error::Gone);
         }
@@ -44,9 +44,7 @@ impl RoomState {
             return Err(Error::State);
         }
         let evidence = meter.evidence().ok_or(Error::Timing)?;
-        let settlement = self
-            .periods(occupancy.participation)
-            .settlement(occupancy, evidence)?;
+        let settlement = original.settlement(occupancy, evidence)?;
         if leave.suspended() != matches!(departure, FundedDeparture::Interrupted)
             || leave.unused() != matches!(departure, FundedDeparture::Unused)
             || leave.preparation_denied() != matches!(departure, FundedDeparture::PreparationDenied)
@@ -102,11 +100,13 @@ impl RoomState {
             self.request_leave(occupancy, destination)?;
         }
 
-        let index = occupancy.participation;
-        let id = self.periods(index).identity();
+        let id = settlement.period.fund();
         self.commit_leave(occupancy)
             .expect("exact funded departure");
-        self.periods_mut(index).settle(settlement);
+        self.participants
+            .fund_for_mut(id)
+            .expect("original charged Fund")
+            .settle(settlement);
         if let Some(stack) = stack {
             self.admissions.get_mut(slot).set_funded_stack(id, stack);
         }

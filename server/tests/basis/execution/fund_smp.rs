@@ -14,7 +14,7 @@ use core::{
 };
 use guest::LocalStorage;
 use guest::execution::Resident;
-use limen_server::basis::room::{ChargeSettlement, PeriodRecord};
+use limen_server::basis::room::{ChargeSettlement, PeriodSettlement};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
@@ -80,7 +80,7 @@ struct Local {
     timer: UnsafeCell<MaybeUninit<StopSource<Timer<'static>>>>,
     fund: UnsafeCell<MaybeUninit<FundId>>,
     closes: AtomicUsize,
-    periods: UnsafeCell<[PeriodRecord; 1]>,
+    periods: UnsafeCell<[Option<PeriodSettlement>; 1]>,
     first: UnsafeCell<MaybeUninit<Occupancy>>,
     ready: AtomicUsize,
     entered: AtomicUsize,
@@ -107,7 +107,7 @@ impl Local {
             timer: UnsafeCell::new(MaybeUninit::uninit()),
             fund: UnsafeCell::new(MaybeUninit::uninit()),
             closes: AtomicUsize::new(0),
-            periods: UnsafeCell::new([PeriodRecord::EMPTY]),
+            periods: UnsafeCell::new([None]),
             first: UnsafeCell::new(MaybeUninit::uninit()),
             ready: AtomicUsize::new(0),
             entered: AtomicUsize::new(0),
@@ -644,7 +644,7 @@ fn schedule(index: usize) {
     };
     let detached =
         funded::detach_fund(&execution.room, &execution.dispatchers, fund, sign).unwrap();
-    let retained = detached.periods[0].settlement().unwrap();
+    let retained = detached.periods[0].unwrap();
     assert_eq!(retained.period, period);
     assert_eq!(retained.spent, final_charge.spent);
     if let Some(closed) = closed_at_boundary {
@@ -660,7 +660,7 @@ fn schedule(index: usize) {
     let (spent, original) = retire::check(index, fund, successor, shuts);
     let retired =
         funded::detach_fund(&execution.room, &execution.dispatchers, successor, sign).unwrap();
-    assert_eq!(retired.periods[0].settlement().unwrap().spent, spent);
+    assert_eq!(retired.periods[0].unwrap().spent, spent);
     let (renewed, _) = reattach(index, retired);
     assert_ne!(renewed, successor);
     retire::reuse(index, successor, renewed, original);
@@ -679,7 +679,7 @@ fn reattach(index: usize, detached: funded::DetachedFund) -> (FundId, u64) {
     let sign = local.sign();
     // Reuse these exact supplies for an independent participation. Returning
     // the historical accounts gave their owner permission to clear them.
-    detached.periods.fill_with(|| PeriodRecord::EMPTY);
+    detached.periods.fill(None);
     let now = clock.sample().unwrap().count();
     let frequency = clock.frequency();
     let timing = unsafe {

@@ -106,9 +106,9 @@ stack and any bindings in one operation. No new stack or record is needed for
 recovery. Closing a Room participation leaves the Executor and its settlement
 supply resident.
 
-With `nightly-2026-11-25`, the RV64 compiler reports 880 bytes for
+With `nightly-2026-11-25`, the RV64 compiler reports 752 bytes for
 `UnitRecord<KernelBinding>`, 208 bytes for `Room`, 216 bytes for a participant
-entry before its index link and 176 bytes for a prepaid `PeriodRecord`.
+entry before its index link and 96 bytes per prepaid `Option<PeriodSettlement>`.
 A 216-byte `PreparedFund` owns the original supplies until attachment
 commits. Each stack position pays separately for the 16 KiB stack, its
 machine continuation and the free-list entry. These sizes describe the
@@ -728,14 +728,29 @@ physical timing bounds require a separately qualified target.
 A trusted platform prepares the original schedule, period storage and
 local comparator for funded attachment. Rejected attachment returns
 the linear preparation. Successful attachment moves the Schedule and
-prepaid Periods into Room and the comparator, LocalTiming and StopBounds
+the empty window array into Room and the comparator, LocalTiming and StopBounds
 into the original Metal dispatcher. Room derives a FundId from the
 original Room scope and its one-shot Participation. The Unit queue and
 Current retain that typed FundId. The IRQ receiver uses the dispatcher
 and its actual comparator and Occupancy.
 
 A funded Unit is pinned to that participant and enters only with a
-Charge against its current Period. The trusted profile supplies
+Charge against its current Period. The funded participant has exactly
+one active Occupancy, and the Schedule fixes its ceiling for the whole
+attachment. Room debits that ceiling while establishing the pair. It
+cannot advance the Period or return the supply while the pair is active.
+The exact pair and ceiling therefore identify the outstanding debit. A
+second saved Occupancy in every window would have no independent writer.
+
+The caller supplies a nonempty slice of `None` entries. The active window
+holds the account with the ceiling already deducted. After the dispatcher
+matches the original Leave and Meter, settlement updates that entry in the
+same Turn as departure. Only closed accounts can be read back. Detach
+returns each final balance in its original position and leaves unopened
+windows empty. The last open window and exhaustion fill the same positions,
+so the Fund separately retains the current index.
+
+The trusted profile supplies
 validity, frequency and read-error bounds for
 the original clock, the worst entry delay, and separate elapsed and
 charged stop tails. Measure these obligations from the verified platform

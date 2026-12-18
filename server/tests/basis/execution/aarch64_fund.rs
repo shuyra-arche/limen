@@ -8,7 +8,7 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
-use limen_server::basis::room::PeriodRecord;
+use limen_server::basis::room::PeriodSettlement;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
@@ -58,7 +58,7 @@ static mut RECEIVER: MaybeUninit<CpuInterface<'static>> = MaybeUninit::uninit();
 static mut TIMER: MaybeUninit<StopSource<LocalTimer<'static, 'static, 'static>>> =
     MaybeUninit::uninit();
 static mut SIGN: MaybeUninit<Sign<'static, 1, Occupancy>> = MaybeUninit::uninit();
-static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
+static mut PERIODS: [Option<PeriodSettlement>; 1] = [None];
 static mut EXECUTION: Option<&'static Resident> = None;
 static ENTRIES: AtomicU8 = AtomicU8::new(0);
 static INTERRUPTS: AtomicU8 = AtomicU8::new(0);

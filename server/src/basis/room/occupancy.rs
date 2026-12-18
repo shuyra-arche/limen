@@ -301,7 +301,9 @@ impl RoomState {
     pub(crate) fn release_end_park(&mut self, receipt: LeaveReceipt<Occupancy>) {
         let occupancy = receipt.occupancy();
         assert!(receipt.cooperative());
-        let slot = self.active(occupancy).expect("original End Park");
+        let (slot, _) = self
+            .unfunded_pair(occupancy)
+            .expect("original ordinary End Park");
         let admission = self.admissions.get_mut(slot);
         let Placement::Occupied {
             leave: Some(request @ LeaveRequest::End),

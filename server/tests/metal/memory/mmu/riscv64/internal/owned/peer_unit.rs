@@ -682,7 +682,7 @@ fn check_funded_peer(
     use {
         limen_server::{
             basis::{
-                room::{Occupancy, PeriodRecord},
+                room::{Occupancy, PeriodSettlement},
                 sign::Sign,
                 unit::Lifecycle,
             },
@@ -727,7 +727,7 @@ fn check_funded_peer(
     static mut LINE: MaybeUninit<Reception> = MaybeUninit::uninit();
     static mut SOURCE: MaybeUninit<StopSource<Timer<'static>>> = MaybeUninit::uninit();
     static mut SIGN: MaybeUninit<Sign<'static, 1, Occupancy>> = MaybeUninit::uninit();
-    static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
+    static mut PERIODS: [Option<PeriodSettlement>; 1] = [None];
     let counter = unsafe {
         (&mut *(&raw mut COUNTER))
             .write(Counter::admit::<guest::CounterRegister>(timebase, hart).unwrap())

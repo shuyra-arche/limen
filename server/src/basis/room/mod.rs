@@ -16,7 +16,7 @@ pub(crate) use admission::ready::DispatchCandidate;
 pub use admission::ready::IdleObservation;
 use admission::ready::ReadyIndex;
 use admission::{AdmissionStore, LeaveRequest, Placement};
-pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
+pub use fund::{ChargeSettlement, PeriodKey, PeriodSettlement};
 pub(crate) use fund::{FundedDeparture, FundedStack, Schedule};
 use identity::OccupancyId;
 pub(crate) use identity::ParticipationId;

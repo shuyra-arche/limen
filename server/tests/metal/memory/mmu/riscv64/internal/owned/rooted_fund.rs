@@ -19,7 +19,7 @@ use {
         basis::{
             cage::{CageStorage, CloseProgress},
             cell::table::CellPage,
-            room::{FundId, Occupancy, PeriodRecord},
+            room::{FundId, Occupancy, PeriodSettlement},
             sign::Sign,
             unit::{End, Lifecycle},
         },
@@ -146,7 +146,7 @@ pub(super) fn check(
 
     let (timer, clock) = unsafe { (&mut *SOURCE.0.get()).take().unwrap() };
     static mut TIMER: MaybeUninit<StopSource<Timer<'static>>> = MaybeUninit::uninit();
-    static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
+    static mut PERIODS: [Option<PeriodSettlement>; 1] = [None];
     let timer = unsafe { (&mut *(&raw mut TIMER)).write(StopSource::new(timer)) };
     let original: &'static OriginalSign =
         unsafe { (&mut *(&raw mut SIGN)).write((clock, Sign::new(clock))) };
@@ -528,7 +528,7 @@ fn check_funded_user(
     timer: &'static mut dyn StopTimer<Failure = StopFailure>,
 ) {
     static CAGE: CageStorage = CageStorage::new();
-    static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
+    static mut PERIODS: [Option<PeriodSettlement>; 1] = [None];
     let now = clock.sample().unwrap();
     let hz = clock.frequency();
     let timing = unsafe {

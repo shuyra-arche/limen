@@ -288,7 +288,7 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
     );
     assert!(detached.comparator.pending_effect().unwrap().is_none());
     assert!(detached.comparator.confirmed_deadline().unwrap().is_none());
-    assert_eq!(detached.periods[0].settlement().unwrap().spent, paid.spent);
+    assert_eq!(detached.periods[0].unwrap().spent, paid.spent);
 }
 
 fn drain(local: &'static Local, fund: FundId) {

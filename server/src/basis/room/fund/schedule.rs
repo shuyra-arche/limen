@@ -4,7 +4,7 @@ use core::{num::NonZeroUsize, time::Duration};
 
 use metal::chrono::treaty::{Clock, Deadline, LocalTiming};
 
-use super::{FundId, PeriodKey, PeriodRecord};
+use super::{FundId, PeriodKey, PeriodSettlement};
 
 /// The exact finite window supply admitted for one Room Fund.
 pub(crate) struct Schedule<'clock> {
@@ -24,11 +24,11 @@ impl<'clock> Schedule<'clock> {
         shuts: Deadline<'clock>,
         quota: Duration,
         ceiling: Duration,
-        records: &[PeriodRecord],
+        records: &[Option<PeriodSettlement>],
     ) -> Option<Self> {
         if quota < ceiling
             || ceiling.is_zero()
-            || !PeriodRecord::accepts(records)
+            || records.iter().any(Option::is_some)
             || !timing.window_valid(opens, shuts)
         {
             return None;
