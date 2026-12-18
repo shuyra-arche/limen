@@ -1164,9 +1164,11 @@ pub(super) fn check_unit_commit(
     }
     for holding in chain.into_iter().rev() {
         holding.release().unwrap();
-        reserve_authority::child(supply, holding.pend_id())
-            .reclaim(Fast)
-            .unwrap();
+        reserve_authority::record(holding.pend_id(), |cursor| {
+            supply.discover_child(cursor, 64)
+        })
+        .reclaim(Fast)
+        .unwrap();
     }
     root.release().unwrap();
     reserve_authority::root(owner, supply, root.pend_id())

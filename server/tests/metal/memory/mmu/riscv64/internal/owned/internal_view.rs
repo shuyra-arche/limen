@@ -1008,7 +1008,7 @@ fn check_reserved(
     );
     grant.release().unwrap();
     leaf.release().unwrap();
-    mapping::reserve_authority::child(supply, leaf.pend_id())
+    mapping::reserve_authority::record(leaf.pend_id(), |cursor| supply.discover_child(cursor, 64))
         .reclaim(Fast)
         .unwrap();
     root.release().unwrap();

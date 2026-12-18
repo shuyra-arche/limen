@@ -25,10 +25,10 @@ use {
         treaty::{LeafAccess, LocalContext, Memory},
     },
 };
+#[path = "../../../basis/pend/find.rs"]
+mod find;
 #[path = "../../../basis/pend/supply.rs"]
 mod pend_supply;
-#[path = "../../../basis/nest/retirement_owner.rs"]
-mod retirement_owner;
 #[path = "../../../metal/memory/mmu/internal/owned.rs"]
 mod tree;
 pub(super) const PAGES: usize = tree::PAGES;
@@ -302,7 +302,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     grant.release().unwrap();
     initial.release().unwrap();
     for original in [grant, initial] {
-        retirement_owner::root(original.pend_id(), |cursor| {
+        find::record(original.pend_id(), |cursor| {
             object.discover_root(deck_supply, cursor, 64)
         })
         .reclaim(Fast)
