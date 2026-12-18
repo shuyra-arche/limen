@@ -3,7 +3,7 @@
 
 use super::{
     Error, HoldingAccess, HoldingSlot, PendId, PendLocator, PendPool, PreparedPosition, Sweep,
-    branch::{Branch, Child, MAX_DEPTH, Parent, ParentLocator},
+    branch::{Branch, MAX_DEPTH, Parent, ParentLocator},
     reference::RecordObservation,
 };
 use crate::basis::qualification::{Receive, Seal};
@@ -369,14 +369,8 @@ pub(super) fn derive<Permit: Copy + Send + Sync>(
         return Err(Error::Protection);
     }
 
-    let (edge, link) = Child::prepare(parent, held)?;
-    supply.publish_dependency(
-        held,
-        receiver,
-        narrowed,
-        Source::Derived(edge),
-        |held, child| link.attach(held, child),
-    )
+    let (edge, attach) = Parent::prepare(parent, held)?;
+    supply.publish_dependency(held, receiver, narrowed, Source::Derived(edge), attach)
 }
 
 /// The target and the branch that qualifies the original revoker.

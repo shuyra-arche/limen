@@ -1304,6 +1304,72 @@ fn derivation_settles_once_only_after_successful_publication() {
 }
 
 #[test]
+fn check_group_refuses_a_missing_repeated_reversed_or_spent_prefix_without_an_edge() {
+    local::supply::<16>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
+    let edges = pool.scope().edge_pool();
+    let available = edges.capacity().unwrap().free;
+    let (left, _) = issue(pool, place()).unwrap();
+    let (right, _) = issue(pool, place()).unwrap();
+    let target = |index: usize| {
+        UseTarget::new::<u8>(
+            ptr::from_ref(pool).addr(),
+            Generation::FIRST,
+            index,
+            Generation::FIRST,
+        )
+    };
+    let mut workspace = TurnWorkspace::<{ 2 * (CHAIN_TURNS + 1) }>::new();
+    let mut pins = [const { None }; 2 * MAX_DEPTH];
+    let mut plan = workspace.plan_with_pins(&mut pins);
+    left.plan(&mut plan).unwrap();
+    right.plan(&mut plan).unwrap();
+    plan.acquire(TurnMode::Fast, |held| {
+        let a = left.prepare_use(held, target(0)).unwrap();
+        let b = left.prepare_use_after(held, target(1), 1).unwrap();
+        let repeated = left.prepare_use(held, target(1)).unwrap();
+        let peer = right.prepare_use(held, target(1)).unwrap();
+        // A different branch on the same pool cannot supply the missing prefix.
+        for bad in [[&peer, &b], [&a, &repeated], [&b, &a]] {
+            assert_eq!(
+                PreparedUse::check_group(held, bad.into_iter()),
+                Err(Error::Receiver)
+            );
+        }
+        for holding in [left, right] {
+            let mut node = holding.pend.get(held).unwrap();
+            assert!(node.uses().is_empty());
+            assert_eq!(node.uses().next_ordinal(0), Ok(1));
+        }
+        PreparedUse::check_group(held, [&a, &peer, &b].into_iter()).unwrap();
+        // Only the relative order on one branch matters.
+        let owners = [peer, a, b].map(|entry| entry.publish(held));
+        let [other, first, second] = owners.each_ref().map(RegisteredUse::locator);
+        assert_eq!(first.target(held), Ok(Some(target(0))));
+        assert_eq!(second.target(held), Ok(Some(target(1))));
+        assert_eq!(other.target(held), Ok(Some(target(1))));
+        for registration in [first, other, second] {
+            registration.unregister(held).unwrap();
+        }
+        // Even a completely drained index cannot reuse an earlier preparation.
+        assert_eq!(
+            PreparedUse::check_group(held, [&repeated].into_iter()),
+            Err(Error::Receiver)
+        );
+        assert_eq!(left.pend.get(held).unwrap().uses().next_ordinal(0), Ok(3));
+        assert_eq!(right.pend.get(held).unwrap().uses().next_ordinal(0), Ok(2));
+    })
+    .unwrap();
+    assert_eq!(edges.capacity().unwrap().free, available);
+    for holding in [left, right] {
+        holding.release().unwrap();
+        reclaim(pool, holding.pend_id(), TurnMode::Slow).unwrap();
+    }
+    funding.finish();
+}
+
+#[test]
 fn paired_uses_share_capacity_and_check_both_branches_before_discovery() {
     local::supply::<16>();
     paired_uses(0);

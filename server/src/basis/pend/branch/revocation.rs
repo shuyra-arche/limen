@@ -69,8 +69,7 @@ pub(crate) struct Registration {
 /// accepted edge exists yet, so it cannot protect the original storage.
 pub(crate) struct PreparedUse {
     reference: PendRef,
-    position: index::Position,
-    target: UseTarget,
+    edge: index::Edge<UseTarget>,
 }
 
 /// The owner keeps a linear record of its exact edge. The edge itself
@@ -87,7 +86,7 @@ impl RegisteredUse {
 
 impl PreparedUse {
     pub(crate) fn target(&self) -> UseTarget {
-        self.target
+        self.edge.value
     }
 
     pub(crate) fn pend_id(&self) -> super::PendId {
@@ -97,34 +96,43 @@ impl PreparedUse {
     /// Check the actual combined slot demand before publishing any member.
     /// All candidates belong to this same held Turn. Equal pool addresses
     /// describe one supply, even when the branches and permit types differ.
-    /// This does not validate index positions. Callers must establish
-    /// distinct branches or prepare and publish each branch in prefix order.
+    /// Within each branch the checked edges must form the exact next
+    /// prefix. Publish that subsequence in order. Independent branches
+    /// may publish in either order.
     pub(crate) fn check_group<'a>(
         held: &mut TurnAccess<'_>,
         group: impl Iterator<Item = &'a Self> + Clone,
     ) -> Result<(), Error> {
         for (index, entry) in group.clone().enumerate() {
-            let pool = entry.reference.locator().edge_pool();
-            let same_pool =
-                |other: &&Self| core::ptr::eq(pool, other.reference.locator().edge_pool());
-            if group.clone().take(index).any(|other| same_pool(&other)) {
+            let branch = entry.reference.locator();
+            let pool = branch.edge_pool();
+            let mut earlier = 0;
+            let mut first = true;
+            for previous in group.clone().take(index) {
+                let prior = previous.reference.locator();
+                earlier += usize::from(prior == branch);
+                first &= !core::ptr::eq(pool, prior.edge_pool());
+            }
+            if branch.get(held)?.uses().next_ordinal(earlier)? != entry.edge.ordinal {
+                return Err(Error::Receiver);
+            }
+            if !first {
                 continue;
             }
-            pool.check_slots_held(held, group.clone().filter(same_pool).count())
-                .map_err(Error::Pool)?;
+            let demand = group
+                .clone()
+                .filter(|other| core::ptr::eq(pool, other.reference.locator().edge_pool()))
+                .count();
+            pool.check_slots_held(held, demand).map_err(Error::Pool)?;
         }
         Ok(())
     }
 
     pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> RegisteredUse {
         let branch = self.reference.locator();
-        let material = branch
-            .edge_pool()
-            .occupy_value_held(held, index::EdgeMaterial::new(&self.position, self.target))
-            .ok()
-            .expect("checked group edge supply in the same Turn");
-        let mut record = branch.get(held).expect("preflighted branch");
-        let ordinal = record.uses().insert(self.position, self.target, material);
+        let ordinal = self
+            .edge
+            .publish(held, branch, |original| &mut original.uses);
         // The index now owns the obligation. Release the preparation's
         // counted borrow before leaving this Turn.
         RegisteredUse(Registration { branch, ordinal })
@@ -239,12 +247,14 @@ impl PendLocator {
         target: UseTarget,
         earlier: usize,
     ) -> Result<PreparedUse, Error> {
-        let position = self.get(held)?.uses().prepare_after(earlier)?;
+        let ordinal = self.get(held)?.uses().next_ordinal(earlier)?;
         self.check_edge_supply(held, earlier.checked_add(1).ok_or(Error::Capacity)?)?;
         Ok(PreparedUse {
             reference: PendRef::retain(self, held)?,
-            position,
-            target,
+            edge: index::Edge {
+                ordinal,
+                value: target,
+            },
         })
     }
 }

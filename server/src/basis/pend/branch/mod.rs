@@ -135,42 +135,28 @@ impl NodeAccess<'_> {
     }
 }
 
-/// The in-turn index reservation is consumed immediately after publication.
-pub(super) struct Child {
-    parent: PendLocator,
-    index: index::Position,
-}
-
-impl Child {
+impl Parent {
+    /// The child needs its exact ancestry at publication. Only the matching
+    /// one-shot continuation may install the reverse edge in this Turn.
     pub(super) fn prepare(
-        parent: PendLocator,
+        branch: PendLocator,
         held: &mut TurnAccess<'_>,
-    ) -> Result<(Parent, Self), Error> {
-        let index = parent.get(held)?.children().prepare()?;
-        parent.check_edge_supply(held, 1)?;
-        let edge = Parent {
-            branch: parent,
-            ordinal: index.ordinal,
-        };
-        Ok((edge, Self { parent, index }))
-    }
-
-    pub(super) fn attach(self, held: &mut TurnAccess<'_>, child: PendLocator) {
-        let Self { parent, index } = self;
-        let pool = parent.edge_pool();
-        // The child record is published only after checking the actual edge
-        // supply. Its typed record pool cannot consume an EdgeMaterial slot.
-        let material = pool
-            .occupy_value_held(held, EdgeMaterial::new(&index, child))
-            .ok()
-            .expect("checked child supply in the same Turn");
-        parent
-            .get(held)
-            .expect("checked parent")
-            .children()
-            .insert(index, child, material);
+    ) -> Result<(Self, impl FnOnce(&mut TurnAccess<'_>, PendLocator) + use<>), Error> {
+        let ordinal = branch.get(held)?.children().next_ordinal(0)?;
+        branch.check_edge_supply(held, 1)?;
+        Ok((
+            Self { branch, ordinal },
+            move |held: &mut TurnAccess<'_>, child| {
+                index::Edge {
+                    ordinal,
+                    value: child,
+                }
+                .publish(held, branch, |parent| &mut parent.children);
+            },
+        ))
     }
 }
+
 /// Exact locator for an admitted revocation. Recovered from the original
 /// branch record, it can advance settlement without fresh revoke authority.
 #[derive(Clone, Copy, Eq, PartialEq)]

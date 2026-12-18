@@ -5,16 +5,16 @@ use crate::basis::pend::Error;
 fn terminal_ordinal_refuses_new_edges_without_consuming_index_capacity() {
     let mut children = Index::<PendLocator, 2>::new();
     children.last = u64::MAX - 1;
-    assert_eq!(children.prepare().unwrap().ordinal, u64::MAX);
+    assert_eq!(children.next_ordinal(0).unwrap(), u64::MAX);
     assert!(matches!(
-        children.prepare_after(1),
+        children.next_ordinal(1),
         Err(Error::OrdinalExhausted)
     ));
     assert!(children.is_empty());
 
     let mut uses = Index::<UseTarget, 2>::new();
     uses.last = u64::MAX;
-    assert!(matches!(uses.prepare(), Err(Error::OrdinalExhausted)));
+    assert!(matches!(uses.next_ordinal(0), Err(Error::OrdinalExhausted)));
     assert!(uses.is_empty());
     assert_eq!(uses.last, u64::MAX);
 }
@@ -22,14 +22,14 @@ fn terminal_ordinal_refuses_new_edges_without_consuming_index_capacity() {
 #[test]
 fn same_index_group_needs_a_prefix_before_any_publication() {
     let uses = Index::<UseTarget, 2>::new();
-    let first = uses.prepare().unwrap();
-    let repeated = uses.prepare().unwrap();
-    let second = uses.prepare_after(1).unwrap();
+    let first = uses.next_ordinal(0).unwrap();
+    let repeated = uses.next_ordinal(0).unwrap();
+    let second = uses.next_ordinal(1).unwrap();
 
-    assert_eq!((first.index, first.ordinal), (0, 1));
-    assert_eq!((repeated.index, repeated.ordinal), (0, 1));
-    assert_eq!((second.index, second.ordinal), (1, 2));
-    assert!(matches!(uses.prepare_after(2), Err(Error::Capacity)));
+    assert_eq!(first, 1);
+    assert_eq!(repeated, first);
+    assert_eq!(second, 2);
+    assert!(matches!(uses.next_ordinal(2), Err(Error::Capacity)));
     assert!(uses.is_empty());
     assert_eq!(uses.last, 0);
 }

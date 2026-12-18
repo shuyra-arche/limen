@@ -18,11 +18,6 @@ pub(super) struct Edge<T> {
     pub(super) value: T,
 }
 
-pub(super) struct Position {
-    index: usize,
-    pub(super) ordinal: u64,
-}
-
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Target {
     Child(PendLocator),
@@ -71,16 +66,37 @@ pub struct EdgeMaterial {
 
 type Material = Occupied<'static, 'static, EdgeMaterial>;
 
-impl EdgeMaterial {
-    pub(super) fn new<T: Relation>(position: &Position, value: T) -> Self {
-        Self {
+impl<T: Relation> Edge<T> {
+    /// Issue the checked ordinal into the original branch in this same Turn.
+    /// Both the logical index and the pool token take this one exact edge.
+    pub(super) fn publish<const N: usize>(
+        self,
+        held: &mut TurnAccess<'_>,
+        branch: PendLocator,
+        index: impl FnOnce(&mut super::Branch) -> &mut Index<T, N>,
+    ) -> u64 {
+        let value = EdgeMaterial {
             edge: Edge {
-                ordinal: position.ordinal,
-                value: value.target(),
+                ordinal: self.ordinal,
+                value: self.value.target(),
             },
             state: EdgeState::Registered,
             next: None,
-        }
+        };
+        let mut material = branch
+            .edge_pool()
+            .occupy_value_held(held, value)
+            .ok()
+            .expect("checked edge supply in the same Turn");
+        let record = branch.get(held).expect("preflighted branch");
+        let index = index(&mut record.state.branch);
+        assert!(usize::from(index.count) < N);
+        assert_eq!(index.last.checked_add(1), Some(self.ordinal));
+        material.get_mut().next = index.head.take();
+        index.head = Some(material);
+        index.count += 1;
+        index.last = self.ordinal;
+        self.ordinal
     }
 }
 
@@ -118,40 +134,22 @@ impl RemovedEdge {
 }
 
 impl<T: Relation, const N: usize> Index<T, N> {
-    pub(super) fn prepare(&self) -> Result<Position, super::Error> {
-        self.prepare_after(0)
-    }
-
-    pub(super) fn prepare_after(&self, earlier: usize) -> Result<Position, super::Error> {
+    /// A preparation does not occupy a physical position. Every edge is
+    /// linked at the head and only a successful issue advances the ordinal.
+    pub(super) fn next_ordinal(&self, earlier: usize) -> Result<u64, super::Error> {
         let count = usize::from(self.count)
             .checked_add(earlier)
             .ok_or(super::Error::Capacity)?;
         if count >= N {
             return Err(super::Error::Capacity);
         }
-        let index = count;
         let distance = u64::try_from(earlier)
             .ok()
             .and_then(|count| count.checked_add(1))
             .ok_or(super::Error::OrdinalExhausted)?;
-        let ordinal = self
-            .last
+        self.last
             .checked_add(distance)
-            .ok_or(super::Error::OrdinalExhausted)?;
-        Ok(Position { index, ordinal })
-    }
-
-    pub(super) fn insert(&mut self, position: Position, value: T, mut material: Material) -> u64 {
-        assert!(usize::from(self.count) < N);
-        assert_eq!(self.last.checked_add(1), Some(position.ordinal));
-        assert_eq!(position.index, usize::from(self.count));
-        assert_eq!(material.get().edge.ordinal, position.ordinal);
-        assert!(material.get().edge.value == value.target());
-        material.get_mut().next = self.head.take();
-        self.head = Some(material);
-        self.count += 1;
-        self.last = position.ordinal;
-        position.ordinal
+            .ok_or(super::Error::OrdinalExhausted)
     }
 
     /// Within this original index each successful issue strictly advances
