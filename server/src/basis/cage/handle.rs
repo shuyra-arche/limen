@@ -33,7 +33,7 @@ impl HoldingOwner for CageStorage {
         epoch: Option<Generation>,
     ) -> Result<(), pend::Error> {
         let state = self.handle_state(held, epoch)?;
-        match state.lifecycle.check_open() {
+        match state.check_open() {
             Ok(()) => Ok(()),
             Err(Error::Shutting) => Err(pend::Error::DistributionClosed),
             Err(_) => Err(pend::Error::Receiver),
@@ -58,7 +58,7 @@ impl CageStorage {
         epoch: Option<Generation>,
     ) -> Result<&'a mut State, pend::Error> {
         let state = held.access(&self.state).ok_or(pend::Error::Protection)?;
-        if epoch.is_none() || state.lifecycle.live() != epoch {
+        if epoch.is_none() || state.live() != epoch {
             return Err(pend::Error::Receiver);
         }
         Ok(state)

@@ -26,6 +26,14 @@ impl<S, A, G: Stamp> LocalPosition<S, A, Option<G>> {
     }
 }
 
+impl<P, R, D, A, G: Stamp> LocalPosition<Outcome<P, R, D>, A, Option<G>> {
+    /// The latest generation remains an exhaustion barrier after
+    /// retirement. It names an instance only while the position is held.
+    pub(crate) fn occupied_generation(&self) -> Option<G> {
+        self.generation.filter(|_| !self.state.is_vacant())
+    }
+}
+
 /// The owner first validates the original position and controls admission.
 /// Readers belong to that position even across local retries.
 pub(crate) fn retain_reader(count: &mut usize) -> Option<()> {

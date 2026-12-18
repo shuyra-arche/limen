@@ -101,7 +101,7 @@ impl CageLocator {
         let _ = pool.plan(&mut plan);
         let segment = plan.acquire(mode, |held| {
             let state = self.locked(held)?;
-            state.lifecycle.cursor()?;
+            state.cursor()?;
             let original = state.positions.supplied.as_ref().ok_or(Error::Gone)?;
             if !ptr::eq(original.pool(), pool) {
                 return Err(Error::Gone);
@@ -130,7 +130,7 @@ impl CageLocator {
                     return Err(Error::Pool(error));
                 }
             };
-            self.locked(held)?.lifecycle.retire();
+            self.locked(held)?.retire();
             Ok(segment)
         })??;
         drop(segment);

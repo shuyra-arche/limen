@@ -157,7 +157,7 @@ impl Binding {
             .access(&binding.reference.storage.state)
             .expect("original bound Cage");
         assert_eq!(
-            state.lifecycle.instance(),
+            state.publication.occupied_generation(),
             Some(binding.reference.generation)
         );
         assert!(state.has_binding(binding));

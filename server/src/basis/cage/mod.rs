@@ -10,7 +10,7 @@ use core::{
 
 use crate::utils::{
     allocator::treaty::pool,
-    identity::treaty::Generation,
+    identity::treaty::{Generation, LocalPosition, Outcome},
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -21,7 +21,6 @@ pub use construction::CageTarget;
 pub(crate) use construction::PreparedCage;
 use handle::HandleRelease;
 pub use handle::LocalHandle;
-use lifecycle::Lifecycle;
 pub use permit::CageBind;
 pub(super) use permit::DeriveSeal;
 pub use receive::PayloadResult;
@@ -94,9 +93,16 @@ const SUPPLIED_HANDLES: usize = 2;
 const SUPPLIED_RECEIVES: usize = 2;
 const SUPPLIED_BINDINGS: usize = 4;
 
+// The close position includes the boundary immediately after the last
+// handle. Check the combined resident and extension capacities at build time.
+const _: () =
+    assert!(RECEIVES + SUPPLIED_RECEIVES + HANDLES + SUPPLIED_HANDLES <= u8::MAX as usize);
+
 struct State {
     wire_last: u64,
-    lifecycle: Lifecycle,
+    // A private generation admits construction only. Once public,
+    // closure retains the same generation and the exact close cursor.
+    publication: LocalPosition<Outcome<(), (), u8>>,
     positions: Positions,
     objects: object::Objects,
 }
@@ -104,14 +110,14 @@ struct State {
 impl State {
     const EMPTY: Self = Self {
         wire_last: 0,
-        lifecycle: Lifecycle::Vacant(None),
+        publication: LocalPosition {
+            generation: None,
+            audience: (),
+            state: Outcome::Vacant,
+        },
         positions: Positions::EMPTY,
         objects: object::Objects::EMPTY,
     };
-
-    fn check_open(&self) -> Result<(), Error> {
-        self.lifecycle.check_open()
-    }
 }
 
 /// Caller-owned resident storage. Only the trusted constructor can create a
@@ -146,12 +152,9 @@ impl CageStorage {
     }
 
     fn initialize(&'static self, state: &mut State) -> Result<CageLocator, Error> {
-        let generation = state.lifecycle.prepare()?;
-        *state = State {
-            lifecycle: state.lifecycle,
-            wire_last: state.wire_last,
-            ..State::EMPTY
-        };
+        let generation = state.prepare()?;
+        state.positions = Positions::EMPTY;
+        state.objects = object::Objects::EMPTY;
         Ok(CageLocator {
             storage: self,
             generation,
@@ -165,7 +168,7 @@ impl CageStorage {
     }
 
     fn open_prepared(&self, state: &mut State, generation: Generation) {
-        state.lifecycle.publish(generation);
+        state.publish(generation);
         self.distribution.open(generation);
     }
 }
@@ -209,7 +212,7 @@ impl CageLocator {
     }
 
     fn check(self, state: &State) -> Result<(), Error> {
-        if state.lifecycle.live() != Some(self.generation) {
+        if state.live() != Some(self.generation) {
             return Err(Error::Gone);
         }
         Ok(())
@@ -292,7 +295,7 @@ impl CageStorage {
     /// Recover accepted closure from the original preallocated position.
     pub fn resume_close(&'static self) -> Result<Option<CageClose>, Error> {
         Ok(self.state.acquire(|state| {
-            state.lifecycle.closing().map(|generation| {
+            state.closing().map(|generation| {
                 CageClose(CageLocator {
                     storage: self,
                     generation,
@@ -308,7 +311,7 @@ impl CageOwner {
         home.storage.state.acquire(|state| {
             home.check(state)?;
             home.storage.distribution.shut();
-            state.lifecycle.shut();
+            state.shut();
             Ok(())
         })?
     }
@@ -356,13 +359,13 @@ impl CageClose {
         let handle = release.handle;
         plan.acquire(mode, |held| {
             let state = reference.locked(held)?;
-            if state.lifecycle.cursor()? != state.receive_capacity() + handle.slot
+            if state.cursor()? != state.receive_capacity() + handle.slot
                 || state.handle(handle)?.is_vacant()
             {
                 return Ok(CloseProgress::Pending);
             }
             release.settle(held, None)?;
-            reference.locked(held)?.lifecycle.advance();
+            reference.locked(held)?.advance();
             Ok(CloseProgress::Pending)
         })?
     }
@@ -377,11 +380,11 @@ enum CloseStep {
 
 impl State {
     fn close_step(&mut self, reference: CageLocator) -> Result<CloseStep, Error> {
-        let cursor = self.lifecycle.cursor()?;
+        let cursor = self.cursor()?;
         let receives = self.receive_capacity();
         if cursor < receives {
             self.close_receive(cursor);
-            self.lifecycle.advance();
+            self.advance();
             return Ok(CloseStep::Pending);
         }
         if self.retire_abandoned_receive()
@@ -397,7 +400,7 @@ impl State {
             if let Some(release) = HandleRelease::at(reference, slot, position) {
                 return Ok(CloseStep::Release(release));
             }
-            self.lifecycle.advance();
+            self.advance();
             return Ok(CloseStep::Pending);
         }
 
@@ -411,7 +414,7 @@ impl State {
         if let Some(segment) = self.positions.supplied.as_ref() {
             return Ok(CloseStep::ReturnSegment(segment.pool()));
         }
-        self.lifecycle.retire();
+        self.retire();
         Ok(CloseStep::Retired)
     }
 }

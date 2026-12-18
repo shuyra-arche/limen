@@ -1,6 +1,6 @@
 //! Private Fresh generations and retained Existing targets for Unit construction.
 
-use super::{Binding, CageBorrow, CageOwner, Error, Lifecycle, State, TurnAccess, TurnPlan};
+use super::{Binding, CageBorrow, CageOwner, Error, State, TurnAccess, TurnPlan};
 use super::{CageLocator, CageStorage};
 
 /// The trusted constructor supplies either vacant resident storage or the exact
@@ -84,10 +84,7 @@ impl PreparedCage {
         let state = held
             .access(&self.reference.storage.state)
             .expect("prepared Cage Turn");
-        assert_eq!(
-            state.lifecycle,
-            Lifecycle::Preparing(self.reference.generation)
-        );
+        state.check_prepared(self.reference.generation);
         state
     }
 
@@ -122,7 +119,7 @@ impl PreparedCage {
         if let CageTarget::Fresh(_) = self.target {
             let state = self.private(held);
             assert_eq!(state.positions.bindings, 0);
-            state.lifecycle.cancel(self.reference.generation);
+            state.cancel_prepared(self.reference.generation);
         }
         drop(self.retention);
     }

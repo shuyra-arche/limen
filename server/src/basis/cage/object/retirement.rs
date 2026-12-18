@@ -78,7 +78,7 @@ impl CageLocator {
     ) -> Result<Option<Sweep>, Error> {
         let entry = self.storage.state.acquire(|s| {
             self.check(s)?;
-            s.lifecycle.cursor()?;
+            s.cursor()?;
             Ok::<_, Error>(s.objects.next())
         })??;
         if let Some(entry) = entry {
