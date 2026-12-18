@@ -210,18 +210,21 @@ impl Memo {
         state.span_at(nest, self.range.start())
     }
 
+    pub(super) fn bytes(&self) -> metal::model::ByteRange {
+        let length = metal::model::ByteLength::new(self.range.length().get());
+        self.byte_start
+            .range(length)
+            .expect("admitted byte interval")
+    }
+
     /// Map checks equal lengths. Project and Protect preserve this exact
     /// slice. Even the last Removing View stays linked until settlement.
     pub(super) fn target(&self, views: &super::Views) -> cell::Slice {
         let head = self.views.head().expect("retained Memo has a View");
         let (_, view) = views.published_at(head.index()).expect("retained View");
-        let length = metal::model::ByteLength::new(self.range.length().get());
         cell::Slice {
             cell: view.cell(),
-            bytes: self
-                .byte_start
-                .range(length)
-                .expect("admitted byte interval"),
+            bytes: self.bytes(),
         }
     }
 

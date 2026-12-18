@@ -112,10 +112,10 @@ impl Custody {
         let driver = resident.command.as_mut().ok_or(Error::Scope)?;
         let binding = self.locator();
         let admission = binding.view_admission(view)?;
-        let grant = binding.state().acquire(|state| {
+        let (grant, rights) = binding.state().acquire(|state| {
             let grant = state.link(original.id())?.1.grant().ok_or(Error::Scope)?;
             self.check(state)?;
-            Ok::<_, Error>(grant)
+            Ok::<_, Error>((grant, state.initial_view_rights(view)?))
         })??;
         // The exclusive worker and source keep this native material, range,
         // drivers and function selection stable across the joint claim.
@@ -123,7 +123,7 @@ impl Custody {
             return Err(Error::Scope);
         }
         let material = &self.payload;
-        let work = material.effects.only().retained(view)?;
+        let leaf = material.effects.only().retained(view)?;
         if !material
             .native
             .binding_active(original.binding)
@@ -131,10 +131,11 @@ impl Custody {
         {
             return Err(Error::Busy);
         }
-        let start = work.range.start();
-        if bytes.get() > work.range.length().get()
+        let range = leaf.as_ref().ok_or(Error::State)?.range();
+        let start = range.start();
+        if bytes.get() > range.length().get()
             || !matches!(
-                (direction, work.rights),
+                (direction, rights),
                 (_, Rights::READ_WRITE)
                     | (Direction::ReadMemory, Rights::READ)
                     | (Direction::WriteMemory, Rights::WRITE)

@@ -311,6 +311,16 @@ recover its exact owner there. Reuse with a new ViewId rejects old evidence.
 The provider retains one editing position per independent usage. Shared
 native evidence and the logical revision still need their own checks.
 
+A device position holds the exact ViewId and an optional original leaf.
+Commands take their range from the leaf. An idle device cannot revise
+access in place. The retained first revision has the original rights and
+qualification. The Memo's byte interval and the accepted Cell access
+identify its physical extent. Recheck the owner, interval, rights and
+native address before withdrawal. On native refusal the same leaf stays
+in its position. After a successful unmap the position stays occupied
+without a leaf until logical settlement succeeds. A retry reconstructs
+the same terms under protection without removing a descriptor twice.
+
 The dedicated Cell adapter checks the original issuer, allocation layout,
 Cell slot and TableStore generation under one Turn. It publishes the
 private page and its original holding together. Accept consumes the

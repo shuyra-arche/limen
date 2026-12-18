@@ -268,6 +268,15 @@ impl View {
 }
 
 impl View {
+    // A provider without protection edits can use the original terms
+    // only while the first revision still has no successor in flight.
+    fn initial_rights(&self) -> Result<Rights, Error> {
+        if self.revision != 1 || self.stage.target().is_some() {
+            return Err(Error::State);
+        }
+        Ok(self.rights)
+    }
+
     fn grants(&self) -> [Option<Registration>; 4] {
         [
             self.authorization.as_ref().map(RegisteredUse::locator),
@@ -289,6 +298,23 @@ pub(crate) struct ViewEdit<'a> {
 impl ViewEdit<'_> {
     pub(crate) fn view(&self) -> &View {
         self.view
+    }
+
+    /// Return the original terms for a provider that only installs and
+    /// removes. The Memo and accepted access survive native withdrawal
+    /// and cannot change before the last joint settlement.
+    pub(crate) fn initial_extent(
+        &self,
+        id: ViewId,
+        cell: &mut cell::CellTurn<'_>,
+    ) -> Result<(metal::model::PhysicalRange, Rights), Error> {
+        let rights = self.view.initial_rights()?;
+        let extent = self
+            .view
+            .access
+            .original_extent(cell, id.consumer(), self.memo.bytes(), rights)
+            .map_err(Error::Cell)?;
+        Ok((extent, rights))
     }
 
     /// The native owner has confirmed this exact effect under the joined
@@ -475,6 +501,10 @@ impl State {
         }
         edit.remove();
         Ok(())
+    }
+
+    pub(crate) fn initial_view_rights(&self, id: ViewId) -> Result<Rights, Error> {
+        self.retained_view(id)?.initial_rights()
     }
 
     pub(crate) fn view_pier(&mut self, id: ViewId) -> Result<PierId, Error> {

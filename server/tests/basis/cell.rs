@@ -322,6 +322,28 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
             let accepted = candidate.accept(held, owner, candidate.audience).unwrap();
             assert_eq!(accepted.id(), current);
             let mut cell = slot.locked(held);
+            let other_range = ByteRange::new(ByteOffset::new(8), ByteOffset::new(4096)).unwrap();
+            assert_eq!(
+                accepted.original_extent(
+                    &mut cell,
+                    original.consumer::<ByteRequest>(),
+                    range,
+                    Rights::READ
+                ),
+                Err(Error::Scope)
+            );
+            assert_eq!(
+                accepted.original_extent(&mut cell, owner, other_range, Rights::READ),
+                Err(Error::Scope)
+            );
+            assert_eq!(
+                accepted.original_extent(&mut cell, owner, range, Rights::READ_WRITE),
+                Err(Error::Access)
+            );
+            assert_eq!(
+                accepted.original_extent(&mut cell, owner, range, Rights::READ),
+                Ok(physical)
+            );
             assert_eq!(
                 accepted.finish_locked(
                     &mut cell,

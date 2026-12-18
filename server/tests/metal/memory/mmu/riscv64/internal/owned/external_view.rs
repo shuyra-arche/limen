@@ -554,15 +554,22 @@ pub(super) fn check(
     assert_eq!(unsafe { pte.read_volatile() }, entry);
     assert_eq!(group::recover(nest, &mut native, deck, source), old_peer);
     smp::with_view_retirement_held(&FIRST_REMOVAL, first, || {
-        assert_eq!(
-            native.advance_view(first, Fast),
-            Err(nest::Error::Acquire(TurnAcquireError::Busy))
-        );
-        assert_eq!(unsafe { pte.read_volatile() }, 0);
-        let pending = nest.observe_view(first).unwrap();
-        assert_eq!(pending.phase, nest::ViewPhase::Removing);
-        assert_eq!(pending.access, original.access);
-        assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((2, 3)));
+        // The first call removes the real descriptor. A second Busy must
+        // use the same logical access, without another native unmap.
+        for _ in 0..2 {
+            assert_eq!(
+                native.advance_view(first, Fast),
+                Err(nest::Error::Acquire(TurnAcquireError::Busy))
+            );
+            assert_eq!(unsafe { pte.read_volatile() }, 0);
+            let pending = nest.observe_view(first).unwrap();
+            assert_eq!(pending.phase, nest::ViewPhase::Removing);
+            assert_eq!(pending.access, original.access);
+            assert_eq!(pending.range, original.range);
+            assert_eq!(pending.rights, original.rights);
+            assert_eq!(pending.revision, original.revision);
+            assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((2, 3)));
+        }
     });
     assert_eq!(FIRST_REMOVAL.observe(first), Ok(None));
     assert_eq!(native.advance_view(first, Fast), Ok(ViewProgress::Removed));
@@ -1082,7 +1089,7 @@ pub(super) fn check(
     owner.finish_release_span(reused).unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));
     metal::boot::treaty::write(
-        "PASS nest-device-projection same-mapping=1 closed-source=1 distinct-rights=1 retained-address=1 revoked=1 last-refund=1\n",
+        "PASS nest-device-projection same-mapping=1 closed-source=1 distinct-rights=1 retained-address=1 revoked=1 last-refund=1 unmap-once=1 busy-retries=2\n",
     );
     metal::boot::treaty::write(
         "PASS nest-projected-dma cpu-va-equals-iova=1 edu-read=1 read-only-denied=1 edu-write=1 revoke-before-observe=1 drain-held=1 partial-submit=1 original-refund=1\n",

@@ -173,7 +173,6 @@ impl Custody {
             )
         }
         .map_err(Error::Table)?;
-        let native_range = prepared.range();
         let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
         let mut pins = [const { None }; 3 * HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
@@ -200,17 +199,7 @@ impl Custody {
                 |checked, id, held| {
                     // The original idle tree excludes every native walker.
                     let leaf = unsafe { checked.publish(held) };
-                    let published = effects.publish(
-                        effect,
-                        id,
-                        Work {
-                            qualification,
-                            range: native_range,
-                            physical,
-                            rights: input.rights(),
-                            leaf: Some(leaf),
-                        },
-                    );
+                    let published = effects.publish(effect, id, Some(leaf));
                     ControlFlow::Continue(Some(published))
                 },
             )
@@ -246,68 +235,62 @@ impl Custody {
         if position.original() != Some(id) {
             return Err(Error::Gone);
         }
-        let qualification = position.retained(id)?.qualification;
-        if custody.binding().is_some() {
-            let active = binding.with_refreshed_view(id, qualification, mode, |edit, _| {
+        let bound = custody.binding().is_some();
+        if !bound && !custody.is_idle() {
+            return Err(Error::Scope);
+        }
+        // The same joint publication attached this leaf and admitted
+        // the original qualification. Even after the source leaves, the
+        // exact View retains the qualification through final settlement.
+        let admission = binding.view_admission(id)?;
+        let removal =
+            admission.refresh(binding, admission.qualification(), mode, |edit, cell| {
                 if edit.view().effect_slot() != effect_slot() {
                     return Err(Error::State);
                 }
-                Ok(edit.view().phase() == ViewPhase::Active)
+                let phase = edit.view().phase();
+                if phase == ViewPhase::Active {
+                    return Ok(ControlFlow::Break(ViewProgress::Active));
+                }
+                if bound {
+                    return Ok(ControlFlow::Break(ViewProgress::Pending));
+                }
+                if phase != ViewPhase::Removing {
+                    return Err(Error::State);
+                }
+                let ticket = edit.view().effect_position(id)?;
+                let (physical, rights) = edit.initial_extent(id, cell)?;
+                Ok(ControlFlow::Continue((
+                    ticket, edit.range, physical, rights,
+                )))
             })?;
-            return Ok(if active {
-                ViewProgress::Active
-            } else {
-                ViewProgress::Pending
-            });
-        }
-        if !custody.is_idle() {
-            return Err(Error::Scope);
-        }
-        let (phase, ticket) = binding.with_refreshed_view(id, qualification, mode, |edit, _| {
-            if edit.view().effect_slot() != effect_slot() {
-                return Err(Error::State);
-            }
-            Ok((edit.view().phase(), edit.view().effect_position(id)?))
-        })?;
-        match phase {
-            ViewPhase::Active => return Ok(ViewProgress::Active),
-            ViewPhase::Removing => {}
-            _ => return Err(Error::State),
-        }
+        let (ticket, range, physical, rights) = match removal {
+            ControlFlow::Break(progress) => return Ok(progress),
+            ControlFlow::Continue(terms) => terms,
+        };
         let mut storage = effects.borrow();
         storage.begin_edit(ticket)?;
-        let work = storage.editing_mut(ticket);
-        if let Some(leaf) = work.leaf.take()
-            && let Err((original, error)) = unsafe { custody.unmap_idle_page(leaf, mode) }
+        let original = storage.editing_mut(ticket);
+        // None inside this occupied position records an actual successful
+        // unmap. A Busy logical settlement must never repeat that effect.
+        if let Some(leaf) = original.as_ref() {
+            let native = leaf.range();
+            if native.start().get() != range.start().get()
+                || native.length().get() != range.length().get()
+            {
+                return Err(Error::State);
+            }
+        }
+        if let Some(leaf) = original.take()
+            && let Err((leaf, error)) = unsafe { custody.unmap_idle_page(leaf, mode) }
         {
-            work.leaf = Some(original);
+            *original = Some(leaf);
             return Err(Error::Table(error));
         }
-        let range = NestAddress::new(work.range.start().get())
-            .range(limen_treaty::model::ByteLength::new(
-                work.range.length().get(),
-            ))
-            .expect("validated device range");
-        let result = binding.settle_view(
-            id,
-            range,
-            Some(ticket.slot),
-            work.physical,
-            work.rights,
-            mode,
-        )?;
+        let result = binding.settle_view(id, range, Some(ticket.slot), physical, rights, mode)?;
         storage.settle(ticket);
         Ok(result)
     }
-}
-
-/// One original external leaf and the qualification under which it was admitted.
-pub(crate) struct Work {
-    pub(crate) qualification: &'static Qualification,
-    pub(crate) range: metal::model::ExternalRange,
-    pub(crate) physical: metal::model::PhysicalRange,
-    pub(crate) rights: Rights,
-    pub(crate) leaf: Option<metal::memory::mmu::external::usage::Leaf>,
 }
 
 impl Custody {
@@ -395,17 +378,7 @@ impl Custody {
                     |held| prepared.check(held).map_err(Error::Table),
                     |checked, id, held| {
                         let leaf = unsafe { checked.publish(held) };
-                        let published = effects.publish(
-                            effect,
-                            id,
-                            Work {
-                                qualification: source.qualification(),
-                                range: native_range,
-                                physical,
-                                rights,
-                                leaf: Some(leaf),
-                            },
-                        );
+                        let published = effects.publish(effect, id, Some(leaf));
                         ControlFlow::Continue(Some(published))
                     },
                 )

@@ -2,23 +2,52 @@
 use super::{AdoptedUse, UseCandidate, physical};
 use crate::basis::cell::{Error, Rights, UseConsumer};
 use core::ptr;
-use metal::model::PhysicalRange;
+use metal::model::{ByteRange, PhysicalRange};
 
 impl AdoptedUse {
+    fn original<'a>(
+        &self,
+        held: &'a mut crate::basis::cell::CellTurn<'_>,
+        owner: UseConsumer,
+    ) -> Result<(&'a super::super::UseRecord, PhysicalRange), Error> {
+        let key = self.access.position(held)?;
+        let slot = held.state.general_mut()?;
+        let base = slot.record()?.plot.physical().start();
+        let record = slot.uses.accepted(key, owner)?;
+        Ok((record, physical(base, record.range)?))
+    }
+
     fn original_locked<'a>(
         &self,
         held: &'a mut crate::basis::cell::CellTurn<'_>,
         owner: UseConsumer,
         extent: PhysicalRange,
     ) -> Result<&'a super::super::UseRecord, Error> {
-        let key = self.access.position(held)?;
-        let slot = held.state.general_mut()?;
-        let base = slot.record()?.plot.physical().start();
-        let record = slot.uses.accepted(key, owner)?;
-        if physical(base, record.range)? != extent {
+        let (record, original) = self.original(held, owner)?;
+        if original != extent {
             return Err(Error::Scope);
         }
         Ok(record)
+    }
+
+    /// A retained consumer may recover its original physical extent from
+    /// the exact Cell, byte interval and unchanged access. Check these
+    /// before allowing any native handoff to use the recovered evidence.
+    pub(in crate::basis) fn original_extent(
+        &self,
+        held: &mut crate::basis::cell::CellTurn<'_>,
+        owner: UseConsumer,
+        bytes: ByteRange,
+        rights: Rights,
+    ) -> Result<PhysicalRange, Error> {
+        let (record, extent) = self.original(held, owner)?;
+        if record.range != bytes {
+            return Err(Error::Scope);
+        }
+        if record.rights != rights {
+            return Err(Error::Access);
+        }
+        Ok(extent)
     }
 
     /// Validate the original accepted use and, for widening, match the

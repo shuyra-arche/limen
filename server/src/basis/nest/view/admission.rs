@@ -40,16 +40,8 @@ impl NestLocator<'static> {
         mode: TurnMode,
         operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let original = self.view_admission(id)?;
-        let mut workspace = TurnWorkspace::<VIEW_TURNS>::new();
-        let mut pins = [const { None }; VIEW_PINS];
-        let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(self.state()).expect("original Nest");
-        qualification.plan(&mut plan)?;
-        original.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            original.with_refreshed_view(self, held, qualification, operation)
-        })?
+        self.view_admission(id)?
+            .refresh(self, qualification, mode, operation)
     }
 
     pub(crate) fn view_admission(self, id: ViewId) -> Result<ViewAdmission, Error> {
@@ -93,6 +85,26 @@ pub(crate) struct ViewAdmission {
 }
 
 impl ViewAdmission {
+    /// Plan the exact captured positions and join them once for the
+    /// provider. A distinct hardware qualification must also be planned.
+    pub(crate) fn refresh<R>(
+        &self,
+        binding: NestLocator<'static>,
+        qualification: &'static Qualification,
+        mode: TurnMode,
+        operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let mut workspace = TurnWorkspace::<VIEW_TURNS>::new();
+        let mut pins = [const { None }; VIEW_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        self.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            self.with_refreshed_view(binding, held, qualification, operation)
+        })?
+    }
+
     pub(crate) fn qualification(&self) -> &'static Qualification {
         self.qualification
     }
