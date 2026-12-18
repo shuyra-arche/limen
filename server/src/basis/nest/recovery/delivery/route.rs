@@ -1,7 +1,9 @@
 //! The original fault route and both discoverable sides of its registration.
 use super::{Close, Push, Queue};
 use crate::basis::flat::RecoveryWindow;
-use crate::basis::nest::{Error, NestId, NestReserve, NestStorage, Phase, SpanId, SpanPhase};
+use crate::basis::nest::{
+    Error, NestId, NestReserve, NestStorage, Phase, SpanId, SpanPhase, bond::Bond,
+};
 use crate::basis::pend::{self, HOLDING_TURNS};
 use crate::basis::pend::{HoldingAccess, Registration, UseTarget};
 use crate::utils::sync::treaty::{TurnAccess, TurnPlan};
@@ -17,28 +19,40 @@ impl Close {
             if !s.publication.is_vacant() {
                 return Err(crate::basis::nest::Error::Busy);
             }
-            Ok(s.routes
+            s.routes
                 .get(at)
-                .ok_or(crate::basis::nest::Error::Capacity)?
-                .as_ref()
-                .map(|(span, grant)| (*span, grant.locator())))
+                .copied()
+                .ok_or(crate::basis::nest::Error::Capacity)
         })??;
-        if let Some((span, grant)) = route {
+        if let Some(span) = route {
             span.0
                 .scope()
                 .storage()
-                .settle_delivery_route(span, grant, mode)?;
+                .settle_delivery_route(span, self.queue, at, mode)?;
         }
         Ok(())
     }
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::basis::nest) struct FaultRoute {
+pub(in crate::basis::nest) struct FaultRoute<G = Registration> {
     queue: &'static Queue,
-    pub(in crate::basis::nest) grant: Registration,
+    pub(in crate::basis::nest) grant: G,
     index: usize,
     closing: bool,
+}
+
+impl Bond {
+    /// Only the original Bond owns the linear use. Discovery can copy
+    /// its exact locator for planning and recheck it under the joint Turn.
+    pub(in crate::basis::nest::recovery) fn fault_route(&self) -> Option<FaultRoute> {
+        self.route.as_ref().map(|route| FaultRoute {
+            queue: route.queue,
+            grant: route.grant.locator(),
+            index: route.index,
+            closing: route.closing,
+        })
+    }
 }
 
 impl NestStorage {
@@ -58,9 +72,13 @@ impl NestStorage {
         let queue = plan.acquire(mode, |held| {
             push.resolve(held).map(|p| p.queue).map_err(Error::Pend)
         })??;
-        let (source, original) = self.state.acquire(|s| {
+        let (source, original, reservation) = self.state.acquire(|s| {
             let bond = s.recovery_for(span)?;
-            Ok::<_, Error>((bond.source, bond.route))
+            Ok::<_, Error>((
+                bond.source,
+                bond.fault_route(),
+                s.span_authorization(span)?.ok_or(Error::State)?,
+            ))
         })??;
         let mut work = TurnWorkspace::<
             { 5 + RecoveryWindow::TURNS + 2 * HOLDING_TURNS + pend::CHAIN_TURNS },
@@ -77,10 +95,6 @@ impl NestStorage {
                 .map_err(Error::Pend)?;
         }
         source.plan(&mut plan).map_err(Error::Flat)?;
-        let reservation = self
-            .state
-            .acquire(|s| s.span_authorization(span))??
-            .ok_or(Error::State)?;
         if reservation.pend_id() != reserve.pend_id() {
             return Err(Error::Scope);
         }
@@ -104,7 +118,8 @@ impl NestStorage {
             if !authority.admits(span.0.scope(), observation.range) {
                 return Err(Error::Scope);
             }
-            if state.recovery_for(span)?.route.map(|r| r.grant) != original.map(|r| r.grant) {
+            if state.recovery_for(span)?.fault_route().map(|r| r.grant) != original.map(|r| r.grant)
+            {
                 return Err(Error::Busy);
             }
             let queue_state = held.access(&queue.0).expect("original queue");
@@ -120,11 +135,10 @@ impl NestStorage {
                     .ok_or(Error::Capacity)?,
             };
             if let Some(prior) = original {
-                let (s, grant) = held.access(&prior.queue.0).expect("original queue").routes
-                    [prior.index]
-                    .as_ref()
-                    .ok_or(Error::Gone)?;
-                if grant.locator() != prior.grant || *s != span {
+                if held.access(&prior.queue.0).expect("original queue").routes[prior.index]
+                    != Some(span)
+                    || !prior.grant.registered(held).map_err(Error::Pend)?
+                {
                     return Err(Error::Gone);
                 }
                 if prior.grant.pend_id() == push.pend_id() && core::ptr::eq(prior.queue, queue) {
@@ -135,7 +149,6 @@ impl NestStorage {
                 .prepare_use(held, NestId::use_target::<FaultRoute>(span.0))
                 .map_err(Error::Pend)?;
             let grant = prepared.publish(held);
-            let locator = grant.locator();
             if let Some(prior) = original {
                 prior
                     .grant
@@ -143,13 +156,13 @@ impl NestStorage {
                     .expect("live owner retained original registration");
                 held.access(&prior.queue.0).expect("original queue").routes[prior.index] = None;
             }
-            held.access(&queue.0).expect("original queue").routes[index] = Some((span, grant));
+            held.access(&queue.0).expect("original queue").routes[index] = Some(span);
             held.access(&self.state)
                 .expect("original Nest")
                 .recovery_mut(span)?
                 .route = Some(FaultRoute {
                 queue,
-                grant: locator,
+                grant,
                 index,
                 closing: false,
             });
@@ -165,7 +178,7 @@ impl NestStorage {
     ) -> Result<(), Error> {
         let route = self
             .state
-            .acquire(|s| s.recovery_for(span)?.route.ok_or(Error::Gone))??;
+            .acquire(|s| s.recovery_for(span)?.fault_route().ok_or(Error::Gone))??;
         self.drop_fault_route(span, route, mode)
     }
 
@@ -173,7 +186,7 @@ impl NestStorage {
     pub fn settle_fault_route(&self, span: SpanId, mode: TurnMode) -> Result<(), Error> {
         let route = self
             .state
-            .acquire(|s| s.recovery_for(span)?.route.ok_or(Error::Gone))??;
+            .acquire(|s| s.recovery_for(span)?.fault_route().ok_or(Error::Gone))??;
         if !route.closing {
             return Err(Error::Busy);
         }
@@ -200,16 +213,13 @@ impl NestStorage {
                 .access(&self.state)
                 .expect("original Nest")
                 .recovery_for(span)?
-                .route
+                .fault_route()
                 .is_none_or(|r| r.grant != route.grant)
             {
                 return Err(Error::Gone);
             }
             let queue_state = held.access(&route.queue.0).expect("original queue");
-            if queue_state.routes[route.index]
-                .as_ref()
-                .is_none_or(|(s, grant)| *s != span || grant.locator() != route.grant)
-            {
+            if queue_state.routes[route.index] != Some(span) {
                 return Err(Error::Gone);
             }
             route.grant.unregister(held).map_err(Error::Pend)?;
@@ -222,16 +232,20 @@ impl NestStorage {
         })?
     }
 
-    fn settle_delivery_route(
+    // Only a permanently shut queue discovers a reverse slot. It can
+    // lose this route, but neither this Span nor any other Span can join
+    // it again. A stale discovery must not touch a replacement queue.
+    pub(super) fn settle_delivery_route(
         &self,
         span: SpanId,
-        grant: Registration,
+        queue: &'static Queue,
+        index: usize,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let route = self.state.acquire(|s| {
             s.recovery_for(span)?
-                .route
-                .filter(|r| r.grant == grant)
+                .fault_route()
+                .filter(|r| core::ptr::eq(r.queue, queue) && r.index == index)
                 .ok_or(Error::Gone)
         })??;
         self.drop_fault_route(span, route, mode)
@@ -251,7 +265,7 @@ impl super::super::super::State {
             .recovery_mut(SpanId(key))?
             .route
             .as_mut()
-            .filter(|r| r.grant == grant)
+            .filter(|r| r.grant.locator() == grant)
             .ok_or(Error::Gone)?;
         route.closing = true;
         Ok(true)

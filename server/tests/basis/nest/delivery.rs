@@ -398,6 +398,8 @@ pub fn check_delivery(
         retry(binding, &next),
         Err(nest::Error::Delivery(delivery::Error::Shut))
     );
+    let observed = queue.0.acquire(|state| state.routes[0]).unwrap();
+    assert_eq!(observed, Some(terms.span));
     // The queue owner independently settles the replacement route while an
     // original claim is still retained. Neither action consumes the request.
     close.close_route_at(0, Fast).unwrap();
@@ -428,7 +430,15 @@ pub fn check_delivery(
         pull.pend_id(),
     );
 
-    check_fifo(binding, terms, permit, reserve, occupancy, supplies, claim);
+    check_fifo(
+        binding,
+        terms,
+        permit,
+        reserve,
+        occupancy,
+        supplies,
+        (claim, queue, observed.unwrap()),
+    );
     metal::boot::treaty::write(
         "PASS fault-queue wrap=1 request-reuse=1 original-descriptor=1 last-claim=1 shutdown-drain=1\n",
     );
@@ -463,7 +473,7 @@ fn check_fifo(
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
     ),
-    foreign: delivery::Claim,
+    foreign: (delivery::Claim, &'static delivery::Queue, nest::SpanId),
 ) {
     static mut STORAGE: [delivery::Storage<3, 1>; 2] = [const { delivery::Storage::new() }; 2];
     static mut QUEUES: [MaybeUninit<delivery::Queue>; 2] = [const { MaybeUninit::uninit() }; 2];
@@ -497,6 +507,17 @@ fn check_fifo(
             .unwrap();
         nest.configure_fault_route(terms.span, reserve, push, Fast)
             .unwrap();
+        // The previous closure worker saved the same Span and index
+        // before another worker unlinked its route. Its late settlement
+        // cannot remove the replacement even after the old root retired.
+        assert_eq!(
+            nest.settle_delivery_route(foreign.2, foreign.1, 0, Fast),
+            Err(nest::Error::Gone)
+        );
+        assert_eq!(
+            queue.0.acquire(|state| state.routes[0]).unwrap(),
+            Some(terms.span)
+        );
         let first = publish(binding, terms, permit, occupancy).unwrap();
         let second = retry(binding, &first).unwrap();
         let third = retry(binding, &second).unwrap();
@@ -506,7 +527,7 @@ fn check_fifo(
         );
         let (old, notice) = queue.claim(pull, Fast).unwrap().unwrap();
         assert_eq!(notice, first);
-        assert_eq!(queue.receive(foreign), Err(delivery::Error::Gone));
+        assert_eq!(queue.receive(foreign.0), Err(delivery::Error::Gone));
         assert_eq!(queue.descriptor(old), Ok(first.descriptor(1)));
         assert_eq!(queue.receive(old), Ok(first));
         let fourth = retry(binding, &third).unwrap();

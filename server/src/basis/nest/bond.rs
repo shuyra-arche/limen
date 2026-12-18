@@ -21,7 +21,7 @@ use metal::memory::mmu::treaty::Privilege;
 pub struct Bond {
     pub(super) span: Slot,
     grants: [pend::RegisteredUse; 2],
-    pub(super) route: Option<delivery::route::FaultRoute>,
+    pub(super) route: Option<delivery::route::FaultRoute<pend::RegisteredUse>>,
     pub(crate) source: RecoveryWindow,
     pub(super) draining: bool,
     pub(crate) ceiling: Rights,

@@ -118,7 +118,7 @@ impl FaultCandidate {
             if allowed != privilege {
                 return Err(Error::Scope);
             }
-            let route = source.route.ok_or(Error::Shut)?;
+            let route = source.fault_route().ok_or(Error::Shut)?;
             state.check_fault_position(self.terms, current.range)?;
             Ok(FaultTarget {
                 terms: self.terms,
@@ -161,7 +161,7 @@ impl FaultTarget {
         if allowed != self.privilege {
             return Err(Error::Scope);
         }
-        let current = source.route.ok_or(Error::Shut)?;
+        let current = source.fault_route().ok_or(Error::Shut)?;
         if self.route.grant != current.grant {
             return Err(Error::Shut);
         }
@@ -225,7 +225,7 @@ impl NestStorage {
         let retry = self.prepare_retry(&notice.attempt, Some(notice.target()))?;
         let route = self.state.acquire(|s| {
             s.check_recovery_address(notice.target())?
-                .route
+                .fault_route()
                 .ok_or(Error::Shut)
         })??;
         Ok(FaultRetry {
@@ -247,7 +247,7 @@ impl<'a> FaultRetry<'a> {
             .access(&self.notice.attempt.nest().storage().state)
             .expect("Nest")
             .check_recovery_address(self.notice.target())?
-            .route
+            .fault_route()
             .ok_or(Error::Shut)?;
         if route.grant != self.route.grant {
             return Err(Error::Shut);

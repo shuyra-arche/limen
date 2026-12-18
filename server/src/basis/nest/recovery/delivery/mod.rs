@@ -3,7 +3,7 @@
 use crate::basis::{
     cage::{self, Directory, ObjectSlot, Published},
     nest::SpanId,
-    pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse, RootSupply},
+    pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply},
 };
 use crate::utils::{
     identity::treaty::{LocalPosition, Outcome},
@@ -58,9 +58,9 @@ pub struct Claim {
 
 pub struct Storage<const M: usize, const R: usize> {
     messages: [Option<FaultNotice>; M],
-    // The queue owns each PUSH edge. The reverse endpoint includes the
-    // exact Nest and Span generations, including after either gate closes.
-    routes: [Option<(SpanId, RegisteredUse)>; R],
+    // The Bond owns the PUSH edge. This queue cannot reopen after
+    // closure, so no replacement can return to a discovered position.
+    routes: [Option<SpanId>; R],
 }
 impl<const M: usize, const R: usize> Storage<M, R> {
     pub const fn new() -> Self {
@@ -88,7 +88,7 @@ struct State {
     received: u64,
     claim: LocalPosition<bool, (), Option<NonZeroU64>>,
     messages: &'static mut [Option<FaultNotice>],
-    routes: &'static mut [Option<(SpanId, RegisteredUse)>],
+    routes: &'static mut [Option<SpanId>],
 }
 pub struct Queue(TurnLock<State>);
 /// Unique original shared-publication custody.
