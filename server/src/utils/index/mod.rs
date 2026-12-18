@@ -8,6 +8,36 @@ use core::cmp::Ordering;
 
 use crate::utils::identity::treaty::Slot;
 
+/// The next position inside one particular scope. The owner determines
+/// when an observation is enough to advance and when handoff must finish
+/// first. A copied position carries no right to the object found there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Cursor<Scope> {
+    scope: Scope,
+    next: usize,
+}
+
+impl<Scope: Copy> Cursor<Scope> {
+    pub(crate) fn start(scope: Scope) -> Self {
+        Self { scope, next: 0 }
+    }
+
+    pub(crate) fn scope(self) -> Scope {
+        self.scope
+    }
+
+    pub(crate) fn position(self) -> usize {
+        self.next
+    }
+
+    /// The owner checked the position against its bounded directory.
+    pub(crate) fn advance(&mut self) -> usize {
+        let examined = self.next;
+        self.next = examined.checked_add(1).expect("bounded directory");
+        examined
+    }
+}
+
 /// The outcome of a bounded search. Finding a value conveys only the
 /// observation supplied by its owner. More cannot certify exhaustion.
 /// End is local to this pass, even if an earlier position has changed.

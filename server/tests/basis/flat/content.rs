@@ -357,6 +357,46 @@ pub(in crate::basis::flat) fn boundaries()
 }
 
 #[test]
+fn history_search_respects_budget_and_keeps_a_foreign_cursor_intact() {
+    use crate::utils::identity::treaty::Generation;
+    let slot = Box::leak(Box::new(
+        FlatStorage::new(Box::leak(Box::new(SlotStorage::<1>::new()))).unwrap(),
+    ));
+    let first = Generation::next(None).unwrap();
+    let original = FlatId::at(slot, first);
+    let replacement = FlatId::at(slot, Generation::next(Some(first)).unwrap());
+    let index = |id| {
+        Box::leak(Box::new(ContentStorage::<17>::new()))
+            .table(id)
+            .unwrap()
+    };
+    let earlier = index(original);
+    let later = index(replacement);
+    let mut cursor = None;
+    assert_eq!(
+        earlier.discover(&mut cursor, NonZeroUsize::MAX, Phase::Living),
+        Ok(ContentHistoryDiscovery::More)
+    );
+    let saved = cursor.expect("sixteen prepaid positions examined");
+    assert_eq!(saved.position(), 16);
+    assert_eq!(
+        later.discover(&mut cursor, NonZeroUsize::MIN, Phase::Living),
+        Err(ContentError::Scope)
+    );
+    assert_eq!(cursor, Some(saved));
+    assert_eq!(
+        earlier.discover(&mut cursor, NonZeroUsize::MIN, Phase::Retiring),
+        Ok(ContentHistoryDiscovery::End)
+    );
+    assert_eq!(cursor, None);
+    assert_eq!(
+        later.discover(&mut cursor, NonZeroUsize::MIN, Phase::Living),
+        Ok(ContentHistoryDiscovery::More)
+    );
+    assert_eq!(cursor.unwrap().position(), 1);
+}
+
+#[test]
 fn decisions_preserve_original_boundaries_and_history_across_reuse() {
     std::thread::spawn(|| {
         crate::utils::sync::local::supply::<12>();
@@ -431,20 +471,19 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         let pending = index.inspect(id, Phase::Living).unwrap();
         assert_eq!(pending.spec, first);
         assert_eq!(pending.state, DecisionState::Prepared);
-        let ContentHistoryDiscovery::Found {
-            decision: first_found,
-            next,
-        } = index
-            .discover(None, NonZeroUsize::MIN, Phase::Living)
+        let mut cursor = None;
+        let ContentHistoryDiscovery::Found(first_found) = index
+            .discover(&mut cursor, NonZeroUsize::MIN, Phase::Living)
             .unwrap()
         else {
             panic!("discover the originally retained preparation")
         };
         assert_eq!(first_found, pending);
         assert_eq!(
-            index.discover(Some(next), NonZeroUsize::MIN, Phase::Living),
-            Ok(ContentHistoryDiscovery::Complete)
+            index.discover(&mut cursor, NonZeroUsize::MIN, Phase::Living),
+            Ok(ContentHistoryDiscovery::End)
         );
+        assert_eq!(cursor, None);
         assert_eq!(
             index.acknowledge(pending, Phase::Living),
             Err(ContentError::Busy)
@@ -588,10 +627,8 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         let (resumed, resume_proof, _) =
             publish_prepared(&mut index, &mut data, Phase::Living, resume);
         assert_ne!(resumed, id);
-        let ContentHistoryDiscovery::Found {
-            decision: reissued, ..
-        } = index
-            .discover(None, NonZeroUsize::MIN, Phase::Living)
+        let ContentHistoryDiscovery::Found(reissued) = index
+            .discover(&mut cursor, NonZeroUsize::MIN, Phase::Living)
             .unwrap()
         else {
             panic!("the original index slot has been reused")

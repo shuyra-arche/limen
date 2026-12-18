@@ -399,20 +399,20 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         foreign_delete
             .acknowledge(foreign_delete.receipt().unwrap().unwrap(), Fast)
             .unwrap();
-        let ContentHistoryDiscovery::Found {
-            decision: prepared,
-            next,
-        } = flat
-            .discover_content_history(&history, None, NonZeroUsize::MIN, Fast)
+        let mut cursor = None;
+        let ContentHistoryDiscovery::Found(prepared) = flat
+            .discover_content_history(&history, &mut cursor, NonZeroUsize::MIN, Fast)
             .unwrap()
         else {
             panic!("independent history recipient must find the lost original result")
         };
         assert_eq!(prepared.id, lookup.decision);
+        let saved = cursor.expect("found the original decision");
         assert_eq!(
-            flat.discover_content_history(foreign_history, Some(next), NonZeroUsize::MIN, Fast),
+            flat.discover_content_history(foreign_history, &mut cursor, NonZeroUsize::MIN, Fast),
             Err(flat::Error::Pend(pend::Error::Receiver))
         );
+        assert_eq!(cursor, Some(saved));
         assert_eq!(prepared.state, DecisionState::Prepared);
         flat.begin_delete(delete, Fast).unwrap();
         // The original DELETE holding has been released and acknowledged.
@@ -499,9 +499,10 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         if LOSE_HISTORY {
             history.release().unwrap();
             assert_eq!(
-                flat.discover_content_history(&history, None, NonZeroUsize::MIN, Fast),
+                flat.discover_content_history(&history, &mut cursor, NonZeroUsize::MIN, Fast),
                 Err(flat::Error::Pend(pend::Error::Exhausted))
             );
+            assert_eq!(cursor, Some(saved));
             assert_eq!(flat.phase(), Ok(flat::Phase::Retiring));
             assert_eq!(
                 flat.advance_retirement(delete, Fast),
@@ -516,11 +517,9 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             flat.acknowledge_content(foreign_history, cancelled, Fast),
             Err(flat::Error::Pend(pend::Error::Receiver))
         );
-        let ContentHistoryDiscovery::Found {
-            decision: discovered,
-            ..
-        } = flat
-            .discover_content_history(&history, None, NonZeroUsize::MIN, Fast)
+        cursor = None;
+        let ContentHistoryDiscovery::Found(discovered) = flat
+            .discover_content_history(&history, &mut cursor, NonZeroUsize::MIN, Fast)
             .unwrap()
         else {
             panic!("terminal history survives original caller and Holding")

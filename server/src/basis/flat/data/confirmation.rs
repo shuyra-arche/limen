@@ -234,13 +234,15 @@ impl Flat {
     }
 
     /// Discover original decision records without a confirmation receipt or
-    /// a decision ID. Each call examines up to sixteen prepaid slots. Restart
-    /// after concurrent publication or acknowledgment to see new generations.
-    /// The ordinary acknowledgment path still matches an exact terminal result.
+    /// a decision ID. Each call examines up to sixteen prepaid slots. Start
+    /// with None. Found and More advance the cursor. End resets it, and
+    /// rejection leaves it intact. Restart after concurrent publication or
+    /// acknowledgment to see new generations. Acknowledgment still matches
+    /// the exact terminal result under its own authorization.
     pub fn discover_content_history(
         &self,
         authority: &RecoveryHolding,
-        cursor: Option<ContentHistoryCursor>,
+        cursor: &mut Option<ContentHistoryCursor>,
         budget: NonZeroUsize,
         mode: TurnMode,
     ) -> Result<ContentHistoryDiscovery, Error> {
