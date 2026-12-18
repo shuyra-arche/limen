@@ -33,7 +33,6 @@ pub struct Offer {
 /// The Slot binds this request and the Cell owns the exact round and
 /// current controller. Only the unconsumed consent or its result lives
 /// here. Candidate and DELETE rounds start without a successor.
-#[derive(Clone, Copy)]
 pub struct Active {
     round: CareId,
     takeover: Outcome<Successor, ()>,
@@ -83,7 +82,6 @@ impl Active {
     }
 }
 
-#[derive(Clone, Copy)]
 pub enum Work {
     Offered(Offer),
     Consented(Offer),
