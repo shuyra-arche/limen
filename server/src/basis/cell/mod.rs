@@ -245,5 +245,5 @@ use usage::UsePhase;
 pub use usage::{UseConsumer, UseId, UseRequest};
 
 #[cfg(test)]
-#[path = "../../../tests/basis/cell.rs"]
+#[path = "../../../tests/basis/cell/mod.rs"]
 mod tests;

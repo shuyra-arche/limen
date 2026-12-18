@@ -111,8 +111,11 @@ pub fn duplicate_issuer(flat: flat::FlatIssuer, unit: unit::PublishedUnit) {
 
 #[cfg(contract = "basis-position-roles")]
 pub fn swap_positions(
-    flat: flat::FlatId, decision: flat::data::DecisionId, slot: flat::SlotRequestId,
-    nest: nest::NestId, deck: nest::DeckId,
+    flat: flat::FlatId,
+    decision: flat::data::DecisionId,
+    slot: flat::SlotRequestId,
+    nest: nest::NestId,
+    deck: nest::DeckId,
 ) {
     let _: flat::data::DecisionId = flat;
     let _: flat::data::DecisionId = slot;
@@ -154,7 +157,11 @@ pub fn directory_entries(
     request: nest::RecoveryRequestId,
     observation: nest::ViewObservation,
 ) -> [nest::NestId; 4] {
-    let _ = (observation.phase(), observation.revision(), observation.access());
+    let _ = (
+        observation.phase(),
+        observation.revision(),
+        observation.access(),
+    );
     let _ = (observation.target(), observation.target_access());
     [deck.nest(), memo.nest(), span.nest(), request.nest()]
 }
