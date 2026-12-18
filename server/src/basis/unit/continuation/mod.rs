@@ -15,29 +15,23 @@ pub use stack::Stacks;
 pub(crate) use stack::{FundedWaitOutcome, FundedWaitReply};
 
 use super::{
-    End, Error, Execution, KernelBinding, Origin, Phase, Pool, PoolState, Record, UnitId,
+    End, Error, Execution, KernelBinding, Origin, Pool, PoolState, Record, UnitId,
     pool::Reservation,
 };
+use crate::utils::identity::treaty::Outcome;
 use stack::{StackLease, StackPool};
 
 /// Actual material owned by a live native Unit, including the outstanding
 /// resume obligation after withdrawal or a completed wait.
 pub struct Resident {
     stack: StackLease,
-    resume: Option<Resume>,
+    resume: Resume,
     exit: [Option<exit::Intent>; exit::POSITIONS],
 }
 
-enum Resume {
-    Stack,
-    Observed(TockId, WaitResult),
-}
-
-// A stored observation must be consumed before another return can
-// occupy this stack. Wait and Call retain their own refusal contracts.
-fn accepts_result(slot: &Option<Resume>) -> bool {
-    matches!(slot, None | Some(Resume::Stack))
-}
+// Vacant has no return obligation. Pending retains only the stack. A
+// completed observation must be taken before another result can arrive.
+type Resume = Outcome<(), (TockId, WaitResult)>;
 
 /// Concrete native storage: its record owns a real continuation lease.
 pub type UnitRecord<Binding> = Record<Binding, Resident>;
@@ -62,7 +56,7 @@ impl<Binding: 'static> Units<Binding> {
             let stack = supply.claim(deck)?;
             Ok(Resident {
                 stack,
-                resume: None,
+                resume: Resume::Vacant,
                 exit: [const { None }; exit::POSITIONS],
             })
         })
@@ -119,8 +113,8 @@ impl<Binding: 'static> Units<Binding> {
 
     pub(crate) fn stack_range(&mut self, id: UnitId) -> Result<core::ops::Range<usize>, Error> {
         match &self.unit(id)?.execution {
-            Execution::Held { material, .. } => Ok(material.stack.range()),
-            Execution::Released(_) => Err(Error::NotLive),
+            Execution::Pending((_, material, _)) => Ok(material.stack.range()),
+            Execution::Ready(_) => Err(Error::NotLive),
         }
     }
 
@@ -129,13 +123,16 @@ impl<Binding: 'static> Units<Binding> {
         Ok((binding, material.stack.context()))
     }
 
-    fn resume(&mut self, id: UnitId) -> Result<&mut Option<Resume>, Error> {
+    fn resume(&mut self, id: UnitId) -> Result<&mut Resume, Error> {
         let (_, material) = self.unit(id)?.living()?;
         Ok(&mut material.resume)
     }
 
     pub(crate) fn retain_stack(&mut self, id: UnitId) -> Result<(), Error> {
-        self.resume(id)?.get_or_insert(Resume::Stack);
+        let resume = self.resume(id)?;
+        if resume.is_vacant() {
+            *resume = Resume::Pending(());
+        }
         Ok(())
     }
 
@@ -143,12 +140,12 @@ impl<Binding: 'static> Units<Binding> {
     /// across withdrawal and any subsequent admission.
     pub(crate) fn has_continuation(&mut self, id: UnitId) -> Result<bool, Error> {
         Ok(
-            matches!(&self.unit(id)?.execution, Execution::Held { material, phase: Phase::Living, .. } if material.resume.is_some()),
+            matches!(&self.unit(id)?.execution, Execution::Pending((_, material, None)) if !material.resume.is_vacant()),
         )
     }
 
     pub(crate) fn check_wait_result_slot(&mut self, id: UnitId) -> Result<(), Error> {
-        if accepts_result(self.resume(id)?) {
+        if self.resume(id)?.ready().is_none() {
             Ok(())
         } else {
             Err(Error::WaitResult)
@@ -163,22 +160,15 @@ impl<Binding: 'static> Units<Binding> {
         id: UnitId,
     ) -> Result<Option<impl FnOnce(TockId, WaitResult) + '_>, Error> {
         let slot = match &mut self.unit(id)?.execution {
-            Execution::Held {
-                phase: Phase::Living,
-                material,
-                ..
-            } => &mut material.resume,
-            Execution::Held {
-                phase: Phase::Ending(_),
-                ..
-            } => return Ok(None),
-            Execution::Released(_) => return Err(Error::Gone),
+            Execution::Pending((_, material, None)) => &mut material.resume,
+            Execution::Pending((_, _, Some(_))) => return Ok(None),
+            Execution::Ready(_) => return Err(Error::Gone),
         };
-        if !accepts_result(slot) {
+        if slot.ready().is_some() {
             return Err(Error::WaitResult);
         }
         Ok(Some(move |wait, outcome| {
-            *slot = Some(Resume::Observed(wait, outcome));
+            *slot = Resume::Ready((wait, outcome));
         }))
     }
 
@@ -189,8 +179,8 @@ impl<Binding: 'static> Units<Binding> {
     ) -> Result<WaitResult, Error> {
         let resume = self.resume(id)?;
         match *resume {
-            Some(Resume::Observed(original, outcome)) if original == wait => {
-                *resume = Some(Resume::Stack);
+            Resume::Ready((original, outcome)) if original == wait => {
+                *resume = Resume::Pending(());
                 Ok(outcome)
             }
             _ => Err(Error::WaitResult),
@@ -224,11 +214,9 @@ impl<Entry: 'static, Native: 'static> Units<KernelBinding<Entry, Native>> {
         unit: UnitId,
     ) -> Result<Option<&'static Continuation>, Error> {
         match &self.unit(unit)?.execution {
-            Execution::Held {
-                phase: Phase::Ending(End::Cancelled),
-                binding,
-                material,
-            } if binding.stoppable => Ok(Some(material.stack.context())),
+            Execution::Pending((binding, material, Some(End::Cancelled))) if binding.stoppable => {
+                Ok(Some(material.stack.context()))
+            }
             _ => Ok(None),
         }
     }

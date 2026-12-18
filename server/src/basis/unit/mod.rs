@@ -35,7 +35,7 @@ pub(crate) use pool::room_units;
 pub use supervision::{MemberPage, MemberStorage, Origin};
 
 use crate::utils::{
-    identity::treaty::{Entry, Key},
+    identity::treaty::{Entry, Key, Use},
     sync::treaty::TurnAcquireError,
 };
 use core::num::NonZeroU64;
@@ -141,19 +141,9 @@ enum Custody {
     Delegated,
 }
 
-enum Execution<Binding, Material> {
-    Held {
-        binding: Binding,
-        material: Material,
-        phase: Phase,
-    },
-    Released(End),
-}
-
-enum Phase {
-    Living,
-    Ending(End),
-}
+// A held binding and its material stay in place while the first cause is
+// selected. Only FinishEnd can exchange that pair for a retained result.
+type Execution<Binding, Material> = Use<(Binding, Material, Option<End>), End>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum End {
@@ -213,36 +203,22 @@ pub enum Lifecycle {
 impl<Binding, Material> Unit<Binding, Material> {
     fn lifecycle(&self) -> Lifecycle {
         match self.execution {
-            Execution::Held {
-                phase: Phase::Living,
-                ..
-            } => Lifecycle::Living,
-            Execution::Held {
-                phase: Phase::Ending(_),
-                ..
-            } => Lifecycle::Ending,
-            Execution::Released(end) => Lifecycle::Ended(end),
+            Execution::Pending((_, _, None)) => Lifecycle::Living,
+            Execution::Pending((_, _, Some(_))) => Lifecycle::Ending,
+            Execution::Ready(end) => Lifecycle::Ended(end),
         }
     }
 
     fn living(&mut self) -> Result<(&mut Binding, &mut Material), Error> {
         match &mut self.execution {
-            Execution::Held {
-                binding,
-                material,
-                phase: Phase::Living,
-            } => Ok((binding, material)),
+            Execution::Pending((binding, material, None)) => Ok((binding, material)),
             _ => Err(Error::NotLive),
         }
     }
 
     fn ending_binding(&mut self) -> Result<&mut Binding, Error> {
         match &mut self.execution {
-            Execution::Held {
-                binding,
-                phase: Phase::Ending(_),
-                ..
-            } => Ok(binding),
+            Execution::Pending((binding, _, Some(_))) => Ok(binding),
             _ => Err(Error::NotEnding),
         }
     }
@@ -259,16 +235,8 @@ impl<Binding, Material> Unit<Binding, Material> {
     /// Fix the first cause in place. The binding and material stay held.
     fn begin_end(&mut self, end: End) -> Result<(), Error> {
         match &mut self.execution {
-            Execution::Held {
-                phase: phase @ Phase::Living,
-                ..
-            } => *phase = Phase::Ending(end),
-            Execution::Held {
-                phase: Phase::Ending(first),
-                ..
-            }
-            | Execution::Released(first)
-                if *first == end => {}
+            Execution::Pending((_, _, cause @ None)) => *cause = Some(end),
+            Execution::Pending((_, _, Some(first))) | Execution::Ready(first) if *first == end => {}
             _ => return Err(Error::NotLive),
         }
         Ok(())
@@ -278,16 +246,12 @@ impl<Binding, Material> Unit<Binding, Material> {
     /// the same Turn before another observer can see the retained End.
     fn finish_end(&mut self) -> Result<Option<(Binding, Material)>, Error> {
         let end = match self.execution {
-            Execution::Held {
-                phase: Phase::Ending(end),
-                ..
-            } => end,
-            Execution::Released(_) => return Ok(None),
+            Execution::Pending((_, _, Some(end))) => end,
+            Execution::Ready(_) => return Ok(None),
             _ => return Err(Error::NotEnding),
         };
-        let Execution::Held {
-            binding, material, ..
-        } = core::mem::replace(&mut self.execution, Execution::Released(end))
+        let Execution::Pending((binding, material, _)) =
+            core::mem::replace(&mut self.execution, Execution::Ready(end))
         else {
             unreachable!("validated ending Unit")
         };
@@ -309,11 +273,7 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
         let unit = Unit {
             origin,
             custody: Custody::Pool,
-            execution: Execution::Held {
-                binding,
-                material,
-                phase: Phase::Living,
-            },
+            execution: Execution::Pending((binding, material, None)),
         };
         // Validate the exact linear reservation before mutating the
         // supervisor. Its prepaid edge remains free in this same Turn.
@@ -333,8 +293,8 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
 
     pub(crate) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
         Ok(match &self.unit(id)?.execution {
-            Execution::Held { binding, .. } => Some(binding),
-            Execution::Released(_) => None,
+            Execution::Pending((binding, _, _)) => Some(binding),
+            Execution::Ready(_) => None,
         })
     }
 

@@ -143,7 +143,7 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
     /// generation, terminal state and remaining obligations before reuse.
     pub(super) fn reap(&mut self, id: UnitId, custody: Custody) -> Result<End, Error> {
         let unit = self.unit(id)?;
-        let Execution::Released(end) = unit.execution else {
+        let Execution::Ready(end) = unit.execution else {
             return Err(Error::NotEnded);
         };
         if unit.custody != custody {

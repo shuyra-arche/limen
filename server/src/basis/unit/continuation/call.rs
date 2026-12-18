@@ -69,7 +69,7 @@ impl<Binding: 'static> Units<Binding> {
         let context = material.stack.context();
         let slot = material.stack.call()?;
         let resume = &mut material.resume;
-        if slot.is_some() || !super::accepts_result(resume) {
+        if slot.is_some() || resume.ready().is_some() {
             return Err(Error::CallState);
         }
         Ok(PreparedLeave::call(
@@ -77,7 +77,7 @@ impl<Binding: 'static> Units<Binding> {
             call,
             move |call| {
                 *slot = Some(Call::Parked(call));
-                *resume = Some(Resume::Stack);
+                *resume = Resume::Pending(());
                 context
             },
         ))
