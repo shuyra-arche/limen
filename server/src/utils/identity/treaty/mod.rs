@@ -294,8 +294,15 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
             return Err(InitializeError::UsedStorage);
         }
         let entries = self.entries.as_mut();
-        for entry in entries.iter_mut() {
-            *entry.entry_mut() = Entry::EMPTY;
+        // First issues consume a prefix in order. Cancel, reclamation and
+        // exhaustion all retain the generation. The untouched suffix already
+        // represents the implicit free chain of the next scope.
+        for row in entries.iter_mut() {
+            let entry = row.entry_mut();
+            if entry.generation.is_none() {
+                break;
+            }
+            *entry = Entry::EMPTY;
         }
         self.free = Self::head(entries.len());
         self.scope = scope;
