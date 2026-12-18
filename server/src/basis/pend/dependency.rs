@@ -381,7 +381,7 @@ pub(super) fn derive<Permit: Copy + Send + Sync>(
     }
     let pool = parent.edge_pool();
     // A supplied tree inherits the actual edge source at derivation.
-    if !core::ptr::eq(pool, supply.scope.edge_pool()) {
+    if !core::ptr::eq(pool, supply.scope().edge_pool()) {
         return Err(Error::Protection);
     }
 

@@ -1289,13 +1289,21 @@ fn paired_uses(first_cut: usize) {
 
     let first = fund_pend_pool::<u8>();
     let second = fund_pend_pool::<u16>();
-    let edges = first.supply.scope.edge_pool();
+    let edges = first.supply.scope().edge_pool();
     // Different typed record supplies still draw from the same edge pool.
     let peer = &*Box::leak(Box::new(PendPool::new(second.records, edges)));
+    assert!(ptr::eq(first.supply.records(), first.records));
+    assert!(ptr::eq(peer.records(), second.records));
+    assert!(ptr::eq(peer.scope().edge_pool(), edges));
     let (left, revoke_left) = issue(first.supply, place()).unwrap();
     let (right, revoke_right) = peer
         .test_issue(Box::leak(Box::new(HoldingSlot::new())), 9)
         .unwrap();
+    assert!(left.pend.has_permit::<u8>());
+    assert!(!left.pend.has_permit::<u16>());
+    assert!(right.pend.has_permit::<u16>());
+    assert!(!right.pend.has_permit::<u8>());
+    assert_ne!(left.pend_id(), right.pend_id());
     let target = UseTarget::new::<u8>(
         ptr::from_ref(first.supply).addr(),
         Generation::FIRST,
