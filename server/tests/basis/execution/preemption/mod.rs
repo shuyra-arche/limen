@@ -6,6 +6,7 @@ mod stop;
 use core::{
     ops::Range,
     sync::atomic::{AtomicU8, Ordering},
+    time::Duration,
 };
 use guest::execution::Resident;
 use limen_server::cross::admission;
@@ -38,25 +39,43 @@ static mut NEXT_WAIT: Option<Deadline<'static>> = None;
 static A_WAIT: AtomicU8 = AtomicU8::new(1);
 static B_WAIT: AtomicU8 = AtomicU8::new(1);
 
-pub(super) fn schedule<T: Reminder>(
-    runtime: &'static Resident,
-    timer: &mut T,
-    deadline: Deadline<'_>,
-) where
+pub(super) fn schedule<T: Reminder>(runtime: &'static Resident, timer: &mut T, interval: Duration)
+where
     T::Failure: core::fmt::Debug,
 {
-    let Schedule::Dispatch { next_wait } =
+    let (clock, _) = super::super::tick_sources();
+    let mut pass = |deadline| {
         super::super::tick_deadline::schedule(runtime, &delivery::SET, timer, deadline).unwrap()
-    else {
-        panic!("Ready work requires an armed dispatch");
     };
-    unsafe { (&raw mut NEXT_WAIT).write(next_wait) };
+    // Even with Ready work an expired appointment must not dispatch.
+    assert!(matches!(pass(clock.deadline(0)), Schedule::Recheck));
+
+    // A fresh appointment can also expire before the comparator is armed.
+    // Allow one more ordinary pass only after observing that expiry.
+    for _ in 0..2 {
+        let deadline = clock.sample().unwrap().after(interval).unwrap();
+        match pass(deadline) {
+            Schedule::Dispatch { next_wait } => {
+                unsafe { (&raw mut NEXT_WAIT).write(next_wait) };
+                return;
+            }
+            Schedule::Recheck => {
+                assert!(
+                    clock.sample().unwrap().count() >= clock.count_for(deadline).unwrap(),
+                    "unexpected recheck before the preemption deadline"
+                );
+            }
+            Schedule::Idle(_) => panic!("the preemption peer is Ready"),
+            Schedule::AwaitInterrupt => panic!("the original interrupt still needs reception"),
+        }
+    }
+    panic!("Ready work requires an armed dispatch");
 }
 
 pub(super) fn receipt(
     execution: &Resident,
     receipt: TimerReceipt<'_>,
-    mut retry: impl FnMut(&TimerReceipt<'_>, core::time::Duration, Option<Deadline<'static>>) -> bool,
+    mut retry: impl FnMut(&TimerReceipt<'_>, Duration, Option<Deadline<'static>>) -> bool,
 ) {
     match STAGE.load(Ordering::Acquire) {
         0 => {
@@ -70,9 +89,9 @@ pub(super) fn receipt(
                 let wait = unsafe { (&raw const NEXT_WAIT).read() };
                 // Invalid intervals consume neither the receipt nor the
                 // ability to settle this exact expiry and program its retry.
-                assert!(!retry(&receipt, core::time::Duration::ZERO, wait));
-                assert!(retry(&receipt, core::time::Duration::from_millis(40), wait));
-                assert!(!retry(&receipt, core::time::Duration::from_secs(2), wait));
+                assert!(!retry(&receipt, Duration::ZERO, wait));
+                assert!(retry(&receipt, Duration::from_millis(40), wait));
+                assert!(!retry(&receipt, Duration::from_secs(2), wait));
                 FIRST_DECLINED.store(0, Ordering::Release);
             }
             Preemption::ReturnRequested => assert_eq!(FIRST_DECLINED.load(Ordering::Acquire), 0),

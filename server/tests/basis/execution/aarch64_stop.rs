@@ -164,8 +164,7 @@ pub(super) fn check(
         |dispatch| {
             let start = clock.sample().unwrap();
             LIMIT.store(start.count() + 5 * clock.frequency().get(), Relaxed);
-            let deadline = start.after(Duration::from_millis(20)).unwrap();
-            preemption::schedule(execution, timer, deadline);
+            preemption::schedule(execution, timer, Duration::from_millis(20));
             let leave = reception::capture(timer, Some(preemption_receipt), |_| dispatch());
             assert!(timer.confirmed_deadline().unwrap().is_none());
             assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
