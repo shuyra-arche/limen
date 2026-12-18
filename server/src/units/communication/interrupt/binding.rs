@@ -1,6 +1,6 @@
 //! Admission of the two original uses and the private sending position.
 
-use super::{Binding, BindingId, Error, InterruptSource, Link, Sender, State};
+use super::{Binding, BindingId, Error, InterruptSource, Sender};
 use crate::{
     basis::{
         pend::{
@@ -9,10 +9,7 @@ use crate::{
         sign::{SignPermit, SignRights, Tick},
     },
     cross::holding::{CAGE_HOLDING_TURNS, HoldingSource, SourceError},
-    utils::{
-        identity::treaty::Generation,
-        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
-    },
+    utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 impl<const N: usize> InterruptSource<N> {
@@ -56,10 +53,11 @@ impl<const N: usize> InterruptSource<N> {
             .role_held(held, control, Self::class())
             .map_err(SourceError::from)?;
         tick.authorize_held(held, raise, Some(SignRights::RAISE))?;
-        let State::Vacant(previous) = held.access(&self.state).expect("IRQ record") else {
+        let position = held.access(&self.state).expect("IRQ record");
+        if position.state.is_some() {
             return Err(Error::Occupied);
-        };
-        let generation = Generation::next(*previous).ok_or(Error::Exhausted)?;
+        }
+        let generation = position.next_generation().ok_or(Error::Exhausted)?;
         let target = self.target(generation);
         // The permit types force distinct branch indices, but both
         // indices can still draw their material from one shared pool.
@@ -77,18 +75,20 @@ impl<const N: usize> InterruptSource<N> {
             .deliver(held, &self.sender, DeliveryMode::Share)
             .map_err(SourceError::from)?;
         let binding = Binding {
+            sender: Some(Sender { tick, holding }),
             hardware: super::Hardware::EMPTY,
             uses: pair.map(|entry| entry.publish(held)),
         };
-        *held.access(&self.state).expect("IRQ record") =
-            State::Registered(binding, Link::Bound(Sender { tick, holding }));
-        Ok(BindingId(target))
+        held.access(&self.state)
+            .expect("IRQ record")
+            .advance(generation, Some(binding));
+        Ok(self.identity(generation))
     }
 
     pub(super) fn live(&self, id: BindingId) -> Result<([Registration; 2], Sender<N>), Error> {
         self.state.acquire(|state| {
-            let (binding, link) = state.lookup(id)?;
-            Ok((binding.keys(), link.sender()?))
+            let binding = self.original(state, id)?;
+            Ok((binding.keys(), binding.sender.ok_or(Error::Shutting)?))
         })?
     }
 
@@ -113,8 +113,8 @@ impl<const N: usize> InterruptSource<N> {
         id: BindingId,
         keys: [Registration; 2],
     ) -> Result<Sender<N>, Error> {
-        let (b, link) = held.access(&self.state).expect("IRQ record").lookup(id)?;
-        let sender = link.sender()?;
+        let b = self.original(held.access(&self.state).expect("IRQ record"), id)?;
+        let sender = b.sender.ok_or(Error::Shutting)?;
         if b.keys() != keys {
             return Err(Error::Stale);
         }

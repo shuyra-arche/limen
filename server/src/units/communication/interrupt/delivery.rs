@@ -1,5 +1,5 @@
 //! Copy the original claim identity, never the controller's completion authority.
-use super::{BindingId, Error, InterruptSource, Link};
+use super::{BindingId, Error, InterruptSource};
 use crate::{
     basis::pend::{CHAIN_TURNS, HOLDING_PINS},
     utils::sync::treaty::{TurnMode, TurnWorkspace},
@@ -44,7 +44,7 @@ impl Claim {
 enum Dispatch {
     Idle(u64),
     Pending(u64),
-    Active { batch: Batch, queued: bool },
+    Active { round: u64, queued: bool },
 }
 
 impl Dispatch {
@@ -64,37 +64,38 @@ impl Dispatch {
         }
     }
 
-    fn active(self) -> Option<Batch> {
+    // The enclosing binding fixes the source and generation. Only an
+    // exported worker ticket needs both that identity and the local round.
+    fn active(self) -> Option<u64> {
         match self {
-            Self::Active { batch, .. } => Some(batch),
+            Self::Active { round, .. } => Some(round),
             Self::Idle(_) | Self::Pending(_) => None,
         }
     }
 
-    fn take(&mut self, binding: BindingId) -> Result<Batch, Error> {
+    fn take(&mut self) -> Result<u64, Error> {
         let Self::Pending(last) = *self else {
             return Err(Error::Pending);
         };
         let round = last.checked_add(1).ok_or(Error::Exhausted)?;
-        let batch = Batch { binding, round };
         *self = Self::Active {
-            batch,
+            round,
             queued: false,
         };
-        Ok(batch)
+        Ok(round)
     }
 
-    fn finish(&mut self, original: Batch, outcome: Outcome) -> Result<(), Error> {
-        let Self::Active { batch, queued } = *self else {
+    fn finish(&mut self, original: u64, outcome: Outcome) -> Result<(), Error> {
+        let Self::Active { round, queued } = *self else {
             return Err(Error::Stale);
         };
-        if batch != original {
+        if round != original {
             return Err(Error::Stale);
         }
         *self = match outcome {
-            Outcome::Published if queued => Self::Pending(batch.round),
-            Outcome::Retry => Self::Pending(batch.round),
-            Outcome::Published | Outcome::Cancelled => Self::Idle(batch.round),
+            Outcome::Published if queued => Self::Pending(round),
+            Outcome::Retry => Self::Pending(round),
+            Outcome::Published | Outcome::Cancelled => Self::Idle(round),
         };
         Ok(())
     }
@@ -131,7 +132,7 @@ enum Effect {
     Software,
     Claim(ClaimId, bool),
     Take,
-    Publish(Batch),
+    Publish(u64),
 }
 
 impl<const N: usize> InterruptSource<N> {
@@ -157,8 +158,13 @@ impl<const N: usize> InterruptSource<N> {
     /// The original receiver has observed Completion::Settled for this
     /// exact claim. An uncertain native response is not settlement.
     pub unsafe fn settled(&self, id: BindingId, claim: ClaimId) -> Result<(), Error> {
-        self.state
-            .acquire(|state| state.original(id)?.hardware.delivery.claim.settle(claim))?
+        self.state.acquire(|state| {
+            self.original(state, id)?
+                .hardware
+                .delivery
+                .claim
+                .settle(claim)
+        })?
     }
 
     pub fn take(&'static self, id: BindingId, mode: TurnMode) -> Result<Batch, Error> {
@@ -166,7 +172,7 @@ impl<const N: usize> InterruptSource<N> {
     }
 
     pub fn publish(&'static self, batch: Batch, mode: TurnMode) -> Result<(), Error> {
-        self.deliver(batch.binding, Effect::Publish(batch), mode)
+        self.deliver(batch.binding, Effect::Publish(batch.round), mode)
             .map(|_| ())
     }
 
@@ -175,11 +181,8 @@ impl<const N: usize> InterruptSource<N> {
     pub fn recover(&'static self, batch: Batch) -> Result<(), Error> {
         let id = batch.binding;
         let keys = self.state.acquire(|state| {
-            let (binding, link) = state.lookup(id)?;
-            Ok::<_, Error>(match link {
-                Link::Bound(_) => Some(binding.keys()),
-                Link::Shutting => None,
-            })
+            let binding = self.original(state, id)?;
+            Ok::<_, Error>(binding.sender.map(|_| binding.keys()))
         })??;
         let mut work = TurnWorkspace::<{ 2 * CHAIN_TURNS + 1 }>::new();
         let mut pins = [const { None }; 2 * HOLDING_PINS];
@@ -190,12 +193,12 @@ impl<const N: usize> InterruptSource<N> {
                 .map_err(super::SourceError::from)?;
         }
         plan.acquire(TurnMode::Slow, |held| {
-            let (binding, link) = held.access(&self.state).expect("IRQ record").lookup(id)?;
-            if binding.hardware.delivery.dispatch.active() != Some(batch) {
+            let binding = self.original(held.access(&self.state).expect("IRQ record"), id)?;
+            if binding.hardware.delivery.dispatch.active() != Some(batch.round) {
                 return Err(Error::Stale);
             }
             let mut outcome = Outcome::Cancelled;
-            if matches!(link, Link::Bound(_)) {
+            if binding.sender.is_some() {
                 outcome = Outcome::Retry;
                 if keys != Some(binding.keys()) {
                     return Err(Error::Stale);
@@ -208,21 +211,26 @@ impl<const N: usize> InterruptSource<N> {
                     }
                 }
             }
-            let d = &mut held
-                .access(&self.state)
-                .expect("IRQ record")
-                .original(id)?
+            let d = &mut self
+                .original(held.access(&self.state).expect("IRQ record"), id)?
                 .hardware
                 .delivery;
-            d.dispatch.finish(batch, outcome)
+            d.dispatch.finish(batch.round, outcome)
         })?
     }
 
     /// Find an abandoned ticket through its owning record. The caller
     /// coordinates worker handoff. No ticket itself is a hardware claim.
     pub fn outstanding(&self, id: BindingId) -> Result<Option<Batch>, Error> {
-        self.state
-            .acquire(|state| Ok(state.original(id)?.hardware.delivery.dispatch.active()))?
+        self.state.acquire(|state| {
+            Ok(self
+                .original(state, id)?
+                .hardware
+                .delivery
+                .dispatch
+                .active()
+                .map(|round| Batch { binding: id, round }))
+        })?
     }
 
     fn deliver(
@@ -238,10 +246,8 @@ impl<const N: usize> InterruptSource<N> {
         self.plan_live(&mut plan, keys, sender)?;
         plan.acquire(mode, |held| {
             let current = self.check_live(held, id, keys)?;
-            let hw = &held
-                .access(&self.state)
-                .expect("IRQ record")
-                .original(id)?
+            let hw = &self
+                .original(held.access(&self.state).expect("IRQ record"), id)?
                 .hardware;
             let mut next = hw.delivery;
             let mut result = None;
@@ -264,20 +270,21 @@ impl<const N: usize> InterruptSource<N> {
                     !defer
                 }
                 Effect::Take => {
-                    result = Some(next.dispatch.take(id)?);
+                    result = Some(Batch {
+                        binding: id,
+                        round: next.dispatch.take()?,
+                    });
                     false
                 }
-                Effect::Publish(batch) => {
-                    next.dispatch.finish(batch, Outcome::Published)?;
+                Effect::Publish(round) => {
+                    next.dispatch.finish(round, Outcome::Published)?;
                     true
                 }
             };
             if raise {
                 current.tick.raise_held(held, current.holding)?;
             }
-            held.access(&self.state)
-                .expect("IRQ record")
-                .original(id)
+            self.original(held.access(&self.state).expect("IRQ record"), id)
                 .expect("same binding")
                 .hardware
                 .delivery = next;

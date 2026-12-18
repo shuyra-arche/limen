@@ -1,6 +1,6 @@
 //! A single native destination, bounded original programming receipts and
 //! recovery through the retained controller route. No MMIO under a Turn.
-use super::{BindingId, Error, InterruptSource, Link, PhysicalAddress, State, delivery::Delivery};
+use super::{BindingId, Error, InterruptSource, PhysicalAddress, State, delivery::Delivery};
 use crate::{
     basis::pend::{CHAIN_TURNS, HOLDING_PINS, role::RolePermit},
     cross::holding::{CAGE_AUTHORITY_TURNS, HoldingSource, SourceError},
@@ -30,7 +30,7 @@ pub enum Progress {
 
 #[derive(Clone, Copy)]
 pub(super) struct History {
-    pub(super) binding: BindingId,
+    pub(super) generation: super::Generation,
     pub(super) rows: [Option<Progress>; ROUNDS],
 }
 
@@ -256,6 +256,17 @@ impl Hardware {
 }
 
 impl<const N: usize> InterruptSource<N> {
+    fn bound<'a>(
+        &self,
+        state: &'a mut State<N>,
+        id: BindingId,
+    ) -> Result<&'a mut super::Binding<N>, Error> {
+        if state.state.as_ref().is_none_or(|b| b.sender.is_none()) {
+            return Err(Error::Shutting);
+        }
+        self.original(state, id)
+    }
+
     /// The owner retains the same prepared route and exclusive receiver until isolation.
     pub fn attach(&self, id: BindingId, route: &impl RouteControl) -> Result<(), Error> {
         let (controller, context, source) = route.destination().ok_or(Error::WrongSource)?;
@@ -263,12 +274,7 @@ impl<const N: usize> InterruptSource<N> {
             return Err(Error::WrongSource);
         }
         self.state.acquire(|state| {
-            let State::Registered(b, Link::Bound(_)) = state else {
-                return Err(Error::Shutting);
-            };
-            if b.id() != id {
-                return Err(Error::Stale);
-            }
+            let b = self.bound(state, id)?;
             b.hardware.attach(context)
         })?
     }
@@ -294,9 +300,7 @@ impl<const N: usize> InterruptSource<N> {
                 .role_held(held, holding, Self::class())
                 .map_err(SourceError::from)?;
             self.check_live(held, id, keys)?;
-            held.access(&self.state)
-                .expect("IRQ record")
-                .original(id)?
+            self.original(held.access(&self.state).expect("IRQ record"), id)?
                 .hardware
                 .record(id, round)
         })?
@@ -309,13 +313,13 @@ impl<const N: usize> InterruptSource<N> {
         id: ProgrammingId,
     ) -> Result<Progress, Error> {
         let state = held.access(&self.state).expect("IRQ record");
-        if let Ok(b) = state.original(id.binding) {
+        if let Ok(b) = self.original(state, id.binding) {
             return b.hardware.row(id).copied();
         }
         held.access(&self.history)
             .expect("history")
             .as_ref()
-            .filter(|h| h.binding == id.binding)
+            .filter(|h| self.identity(h.generation) == id.binding)
             .and_then(|h| h.rows.get(id.round))
             .copied()
             .flatten()
@@ -333,7 +337,7 @@ impl<const N: usize> InterruptSource<N> {
                 .progress_held(held, ProgrammingId { binding, round })
                 .map(|p| p as u64);
         }
-        match held.access(&self.state).expect("IRQ record").phase(binding) {
+        match self.phase(held.access(&self.state).expect("IRQ record"), binding) {
             Ok(super::Phase::Bound) => Ok(1),
             Ok(super::Phase::Shutting) => Ok(2),
             Err(_)
@@ -341,7 +345,7 @@ impl<const N: usize> InterruptSource<N> {
                     .access(&self.history)
                     .expect("history")
                     .as_ref()
-                    .is_some_and(|h| h.binding == binding) =>
+                    .is_some_and(|h| self.identity(h.generation) == binding) =>
             {
                 Ok(3)
             }
@@ -386,7 +390,7 @@ impl<const N: usize> InterruptSource<N> {
             crate::utils::sync::treaty::TurnAcquireError::Context,
         ))?;
         let previous = self.state.attempt(|state| {
-            let hw = &mut state.original(id.binding)?.hardware;
+            let hw = &mut self.original(state, id.binding)?.hardware;
             hw.check_route(context)?;
             let row = hw.row(id)?;
             let previous = *row;
@@ -415,7 +419,7 @@ impl<const N: usize> InterruptSource<N> {
                 }
                 let status = route.state();
                 self.state.attempt(|state| {
-                    let hw = &mut state.original(id.binding)?.hardware;
+                    let hw = &mut self.original(state, id.binding)?.hardware;
                     hw.check_route(context)?;
                     hw.row(id)?.observe(status)
                 })?
@@ -441,7 +445,7 @@ impl<const N: usize> InterruptSource<N> {
         let context = self.route_context(route)?;
         let status = route.state();
         self.state.attempt(|state| {
-            let hw = &mut state.original(id.binding)?.hardware;
+            let hw = &mut self.original(state, id.binding)?.hardware;
             hw.check_route(context)?;
             hw.row(id)?.stopped(status)
         })?
@@ -460,12 +464,7 @@ impl<const N: usize> InterruptSource<N> {
             return Err(Error::Pending);
         }
         self.state.acquire(|state| {
-            let State::Registered(b, Link::Bound(_)) = state else {
-                return Err(Error::Shutting);
-            };
-            if b.id() != id.binding {
-                return Err(Error::Stale);
-            }
+            let b = self.bound(state, id.binding)?;
             let hw = &mut b.hardware;
             hw.clear(id.round, self.source(), destination)
         })?
@@ -486,13 +485,10 @@ impl<const N: usize> InterruptSource<N> {
         let destination = route.destination();
         let status = route.state();
         self.state.acquire(|state| {
-            let State::Registered(b, Link::Shutting) = state else {
+            if state.state.as_ref().is_none_or(|b| b.sender.is_some()) {
                 return Err(Error::Pending);
-            };
-            if b.id() != id {
-                return Err(Error::Stale);
             }
-            let hw = &mut b.hardware;
+            let hw = &mut self.original(state, id)?.hardware;
             hw.begin_isolation(self.source(), destination, status)
         })??;
         if status != RouteState::Retired {
@@ -502,7 +498,7 @@ impl<const N: usize> InterruptSource<N> {
             return Err(Error::Pending);
         }
         self.state.acquire(|state| {
-            let hw = &mut state.original(id)?.hardware;
+            let hw = &mut self.original(state, id)?.hardware;
             hw.finish_isolation()
         })?
     }
