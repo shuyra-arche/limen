@@ -215,7 +215,7 @@ fn prepare_for<const N: usize, const TURNS: usize>(
         Route::Local => units
             .state
             .acquire(|units| {
-                let (binding, _) = units.live(candidate.unit())?;
+                let binding = units.live_binding(candidate.unit())?;
                 match binding.entry {
                     ExecutionEntry::Kernel(_) | ExecutionEntry::User8004(_) => {
                         Ok::<_, Error>(binding.native())
@@ -275,8 +275,7 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                 .access_pair(&units.state, &room.state)
                 .expect("original Fund owners");
             room.check_candidate_ready(candidate)?;
-            let wait_reply = units.funded_wait_reply(candidate.unit())?;
-            let (binding, context) = units.live(candidate.unit())?;
+            let (binding, context, wait_reply) = units.funded_entry(candidate.unit())?;
             if binding.class != Class::Funded(fund) || !binding.affinity.fixed(processor) {
                 return Err(Error::Gone);
             }

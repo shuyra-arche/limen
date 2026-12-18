@@ -118,11 +118,18 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     assert_ne!(kernel, Context::BARE);
     assert_ne!(kernel, native);
     assert_eq!(unsafe { (address as *const u64).read_volatile() }, kernel_word);
-    let (local, prepared) = prepare_funded(units, room, dispatchers, terminal, fund, sign)
-        .unwrap()
-        .unwrap();
-    let original = prepared.occupancy;
     let clock = sign.clock;
+    let requested = clock.sample().unwrap().count();
+    let (local, prepared) = prepare_funded(units, room, dispatchers, terminal, fund, sign)
+        .unwrap_or_else(|error| {
+            panic!(
+                "root switch preparation at {requested}..{} with comparison {} failed: {error:?}",
+                clock.sample().unwrap().count(),
+                sstc_comparison(),
+            )
+        })
+        .expect("root switch requires the original funded Unit");
+    let original = prepared.occupancy;
     assert!(!supervisor_timer_pending());
     let armed_count = {
         let mut timer = local.accounting().timer().unwrap();
@@ -143,7 +150,7 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     let appeared = clock.sample().unwrap();
     assert!(
         appeared.count() < armed_count,
-        "target installed at {} with original comparison {armed_count}",
+        "target requested at {requested}, installed at {} with original comparison {armed_count}",
         appeared.count()
     );
     assert_eq!(sstc_comparison(), armed_count);

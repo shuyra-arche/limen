@@ -93,22 +93,28 @@ impl<Binding: 'static> Units<Binding> {
         Ok(())
     }
 
-    /// One preallocated reply word accompanies this Unit's exclusive stack.
-    /// Only its own funded departure writes it, before that Unit can resume.
-    pub(crate) fn funded_wait_reply(
+    /// The funded gate must use the continuation and reply word of
+    /// the same original live Unit. Both belong to its one stack lease.
+    pub(crate) fn funded_entry(
         &mut self,
         id: UnitId,
-    ) -> Result<&'static FundedWaitReply, Error> {
-        let (_, material) = self.unit(id)?.living()?;
-        Ok(material.stack.funded_wait_reply())
+    ) -> Result<(&Binding, &'static Continuation, &'static FundedWaitReply), Error> {
+        let (binding, material) = self.unit(id)?.living()?;
+        Ok((
+            binding,
+            material.stack.context(),
+            material.stack.funded_wait_reply(),
+        ))
     }
 
     /// Complete only the checked live Unit's original funded departure.
     /// The caller retains its Unit and Room Turns through the commit.
     pub(crate) fn complete_funded_wait(&mut self, id: UnitId, outcome: FundedWaitOutcome) {
-        self.funded_wait_reply(id)
-            .expect("validated live Unit")
-            .publish(outcome);
+        let (_, material) = self
+            .unit(id)
+            .and_then(|unit| unit.living())
+            .expect("validated live Unit");
+        material.stack.funded_wait_reply().publish(outcome);
     }
 
     pub(crate) fn stack_range(&mut self, id: UnitId) -> Result<core::ops::Range<usize>, Error> {
