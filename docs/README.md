@@ -9,6 +9,7 @@
 | [Server transitions](transitions.md) | Call capture, replay, IRQ close, projection edits and their owners |
 | [Kernel Unit execution](execution.md) | Independent Unit, Room and dispatcher supply, handoff and settlement |
 | [Flat and Cell maintenance](memory-maintenance.md) | Logical consent, physical access, bounded Copy and DELETE recovery |
+| [Flat and Nest relationship review](relations/README.md) | Declaration decisions, owner checks, Rust migration and measured costs |
 | [Verification](../server/tests/README.md) | Host checks, QEMU guests and their expected observations |
 | [Source history](history.md) | Upstream checkpoints and notices |
 
