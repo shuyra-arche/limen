@@ -164,7 +164,7 @@ unsafe fn native_private(
             ObjectProgress::Pending => {}
             ObjectProgress::Detached => panic!("native use detached before withdrawal"),
         }
-        if owner.nest().observe_view(mapping).unwrap().phase == ViewPhase::Removing {
+        if owner.nest().observe_view(mapping).unwrap().phase() == ViewPhase::Removing {
             removing = true;
             break;
         }
@@ -264,12 +264,7 @@ pub(super) unsafe fn check(
     );
     let slot_request = HOLD_REQUEST
         .prepare(
-            SlotOperation::HoldPrivate {
-                target: flat.id(),
-                at: start,
-                hold: hold.reference(),
-                cell: original,
-            },
+            SlotOperation::hold_private(flat.id(), start, hold.reference(), original),
             Fast,
         )
         .unwrap();

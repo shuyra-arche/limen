@@ -22,7 +22,10 @@ use crate::{
         sign::{DEADLINE_MEMBER, Sign, Tocks, WaitSetId},
         unit::Scope,
     },
-    utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPin, TurnPlan, TurnWorkspace},
+    utils::{
+        identity::treaty::Outcome,
+        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPin, TurnPlan, TurnWorkspace},
+    },
 };
 
 use crate::cross::holding::CAGE_HOLDING_TURNS;
@@ -32,7 +35,7 @@ pub use deadline::service_deadlines;
 pub use deadline::{DeadlineError, DeadlineProgress};
 pub(in crate::cross) use deadline::{program_deadlines, settle_deadlines};
 use observation::{Link, LinkLocator, Pending, Prepared};
-pub use observation::{QueueRegistrations, QueueSource, TickSource, WaitSource};
+pub use observation::{NestCondition, QueueRegistrations, QueueSource, TickSource, WaitSource};
 pub use retirement::{
     WaitProgress, service_wait_deadlines, service_waits, stop_wait, stop_wait_with_permit,
     withdraw_wait,
@@ -55,23 +58,9 @@ struct Scratch<const M: usize> {
     len: usize,
 }
 
-struct Candidate {
-    pending: Option<Pending>,
-    view: Option<ViewAdmission>,
-    prepared: Option<Prepared>,
-    grant: Option<PreparedUse>,
-}
-
-impl Candidate {
-    const fn new() -> Self {
-        Self {
-            pending: None,
-            view: None,
-            prepared: None,
-            grant: None,
-        }
-    }
-}
+/// A private preparation replaces the discovery snapshot in place. The
+/// original reservation is now ready for exactly one publication or rollback.
+type Candidate = Outcome<(Pending, Option<ViewAdmission>), (Prepared, Option<PreparedUse>)>;
 
 struct Arm<'a, const M: usize> {
     preparation: &'a Preparation<M>,
@@ -86,7 +75,7 @@ impl<const M: usize> Preparation<M> {
         Self {
             busy: AtomicBool::new(false),
             storage: UnsafeCell::new(Scratch {
-                candidates: [const { Candidate::new() }; M],
+                candidates: [const { Candidate::Vacant }; M],
                 workspace: TurnWorkspace::new(),
                 pins: [const { [const { None }; ARM_TURNS_PER_SOURCE] }; M],
                 len: 0,
@@ -113,10 +102,8 @@ impl<const M: usize> Drop for Arm<'_, M> {
     fn drop(&mut self) {
         let storage = self.storage();
         for candidate in &mut storage.candidates[..storage.len] {
-            assert!(candidate.prepared.is_none(), "settled preparation");
-            candidate.pending = None;
-            candidate.view = None;
-            candidate.grant = None;
+            assert!(candidate.ready().is_none(), "settled preparation");
+            *candidate = Candidate::Vacant;
         }
         storage.len = 0;
         self.preparation.busy.store(false, Ordering::Release);

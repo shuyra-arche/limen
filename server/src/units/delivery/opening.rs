@@ -86,7 +86,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         if !matches!(binding.entry, ExecutionEntry::User8004(_)) {
             return Err(Rejection::Denied);
         }
-        let inspect = supports_user_buffer() && binding.memory.native().is_some();
+        let inspect = supports_user_buffer() && binding.native().is_some();
         Ok((proof, inspect))
     }
     pub(super) fn open_held(

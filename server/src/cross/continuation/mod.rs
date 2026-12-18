@@ -120,7 +120,7 @@ const _: () =
 
 /// The Unit's admitted entry and placement.
 pub type KernelBinding =
-    unit::KernelBinding<ExecutionEntry, crate::cross::custody::internal::Binding>;
+    unit::KernelBinding<ExecutionEntry, crate::cross::custody::internal::Binding<()>>;
 
 /// The Unit owner for trusted cooperative entries.
 pub type UnitPool = unit::KernelPool<KernelBinding>;

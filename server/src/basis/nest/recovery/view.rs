@@ -1,7 +1,7 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
+use super::super::MemoId;
 use super::super::{Error, NestLocator, NestStorage, RecoveryAttempt, RecoveryDecision, ViewPhase};
-use super::super::{MemoId, Placement};
 use crate::basis::{
     nest::view::{VIEW_PINS, VIEW_TURNS},
     pend::{CHAIN_TURNS, HOLDING_PINS},
@@ -43,21 +43,21 @@ impl NestStorage {
         join: impl FnOnce(&mut crate::utils::sync::treaty::TurnPlan<'object, '_>),
         commit: impl FnOnce(&mut crate::utils::sync::treaty::TurnAccess<'_>) -> R,
     ) -> Result<Option<R>, Error> {
-        let r = self
+        let (terms, decision, grant) = self
             .state
             .acquire(|s| s.recovery.request_snapshot(attempt))??;
         let RecoveryDecision::Published {
             input,
             view: id,
             revision,
-        } = r.decision
+        } = decision
         else {
             return Ok(None);
         };
-        let Some(grant) = r.grant else {
+        let Some(grant) = grant else {
             return Ok(None);
         };
-        let binding = NestLocator::new(self, r.terms.deck.nest());
+        let binding = NestLocator::new(self, terms.deck.nest());
         let memo = id.memo();
         let admission = match binding.view_admission(id) {
             Ok(a) => a,
@@ -82,20 +82,20 @@ impl NestStorage {
             }
             let state = held.access(binding.state()).expect("original Nest");
             let current = state.recovery.request(attempt)?;
-            if current.decision != r.decision || current.grant_locator() != Some(grant) {
+            if current.decision() != decision || current.grant_locator() != Some(grant) {
                 return Ok(None);
             }
-            let (source, extent) = state.checked_recovery_extent(r.terms)?;
-            let m = state.address.memos.original(memo)?;
+            let (source, extent, _) = state.checked_recovery_extent(terms)?;
+            let m = state.memo(memo)?;
             if !m.admits_project()
-                || m.placement != Placement::Reserved(r.terms.span)
+                || m.placement(state, memo.nest()) != Some(terms.span)
                 || m.range != extent.range
             {
                 return Ok(None);
             }
-            let target = m.target(&state.view_index);
-            source
-                .source
+            let target = m.target(&state.views);
+            let window = source.source;
+            window
                 .check_resident(held, extent.offset, target, input.held, input.publication)
                 .map_err(Error::Flat)?;
             binding.require_deck(held, id.deck())?;
@@ -103,7 +103,7 @@ impl NestStorage {
                 admission.with_refreshed_view(binding, held, qualification, |edit, _| {
                     Ok(edit.view().revision() == revision
                         && edit.view().phase() == ViewPhase::Active
-                        && edit.view().rights().covers(r.terms.access))
+                        && edit.view().rights().covers(terms.access))
                 })?;
             Ok(ready.then(|| commit(held)))
         })?;
@@ -133,31 +133,24 @@ impl super::super::State {
         memo: MemoId,
         span: super::super::SpanId,
         target: crate::basis::cell::Slice,
-    ) -> Result<
-        (
-            limen_treaty::model::NestRange,
-            limen_treaty::model::NestRange,
-        ),
-        Error,
-    > {
-        let original = self.address.memos.original(memo)?;
+    ) -> Result<limen_treaty::model::NestRange, Error> {
+        let original = self.memo(memo)?;
         if !original.admits_project()
-            || original.placement != Placement::Reserved(span)
-            || original.target(&self.view_index) != target
+            || original.placement(self, memo.nest()) != Some(span)
+            || original.target(&self.views) != target
         {
             return Err(Error::Conflict);
         }
         let range = original.range;
-        self.address.allows_new_effect(range)?;
-        let interval = self.address.spans.observe(span)?.range;
-        Ok((range, interval))
+        self.allows_new_effect(range)?;
+        Ok(range)
     }
 
     fn view_source(
         &mut self,
         id: super::super::ViewId,
-    ) -> Result<crate::basis::flat::BoundSource, Error> {
-        let placement = self.original_view(id)?.placement;
+    ) -> Result<crate::basis::flat::RecoveryWindow, Error> {
+        let placement = self.original_view(id)?.placement();
         Ok(self
             .placement_source(placement)?
             .ok_or(Error::State)?
@@ -170,45 +163,46 @@ impl NestLocator<'static> {
         id: super::super::ViewId,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
     ) -> Result<bool, Error> {
-        let source = held
-            .access(self.state())
+        held.access(self.state())
             .expect("original Nest")
-            .view_source(id)?;
-        self.recovery_content(id.memo(), source, held)
+            .retained_view(id)?;
+        Ok(self.recovery_ceiling(id.memo(), held)?.is_some())
     }
 
-    pub(crate) fn recovery_content(
+    pub(crate) fn recovery_ceiling(
         self,
         id: MemoId,
-        source: crate::basis::flat::BoundSource,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
-    ) -> Result<bool, Error> {
+    ) -> Result<Option<crate::basis::cell::Rights>, Error> {
         let state = held.access(self.state()).expect("original Nest");
-        let map = state.address.memos.original(id)?;
-        let Placement::Reserved(span) = map.placement else {
+        let map = state.memo(id)?;
+        let Some(span) = map.placement(state, id.nest()) else {
             return Err(Error::State);
         };
-        let (range, target) = (map.range, map.target(&state.view_index));
-        let interval = state.address.spans.observe(span)?.range;
+        let bond = state.recovery_for(span)?;
+        let (source, ceiling) = (bond.source, bond.ceiling);
+        let (range, target) = (map.range, map.target(&state.views));
+        let interval = state.span_observation(span)?.range;
         use crate::basis::{flat, pend};
         let extent = source
-            .coordinates
+            .coordinates()
             .locate(interval, range.start())
             .ok_or(Error::Scope)?;
         if range != extent.range {
-            return Ok(false);
+            return Ok(None);
         }
-        let (at, publication) = state
-            .content_origin(id, &source, &extent)
-            .ok_or(Error::State)?;
-        match source.check_resident(held, extent.offset, target, at, publication) {
-            Ok(()) => Ok(true),
+        match source
+            .validate(held)
+            .and_then(|()| source.check_bound(held, self.slot, span))
+            .and_then(|()| source.observe_resident(held, extent.offset, target))
+        {
+            Ok(()) => Ok(Some(ceiling)),
             Err(
                 flat::Error::Scope
                 | flat::Error::Gone
                 | flat::Error::Shut
                 | flat::Error::Pend(pend::Error::Revoked | pend::Error::Exhausted),
-            ) => Ok(false),
+            ) => Ok(None),
             Err(e) => Err(Error::Flat(e)),
         }
     }
@@ -220,15 +214,14 @@ impl super::super::State {
         terms: super::super::RecoveryAddress,
         range: limen_treaty::model::NestRange,
     ) -> Result<(), Error> {
-        self.address.allows_new_effect(range)?;
-        if let Some(memo) = self.address.memos.at(terms.address) {
-            if memo.placement != super::super::Placement::Reserved(terms.span)
+        self.allows_new_effect(range)?;
+        if let Some((id, memo)) = self.memo_at_address(terms.deck.nest(), terms.address)
+            && (memo.placement(self, id.nest()) != Some(terms.span)
                 || memo.range != range
                 || !memo.admits_project()
-                || self.at_endpoints(memo.id, terms.deck)?.is_some()
-            {
-                return Err(Error::Shut);
-            }
+                || self.at_endpoints(id, terms.deck)?.is_some())
+        {
+            return Err(Error::Shut);
         }
         Ok(())
     }

@@ -1,30 +1,22 @@
 //! Prepaid delivery and exact route ownership for synchronous fault notices.
 
-use super::{RecoveryAddress, RecoveryAttempt};
 use crate::basis::{
     cage::{self, Directory, ObjectSlot, Published},
+    nest::SpanId,
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply},
 };
-use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
-use metal::model::InternalAddress;
-use {crate::basis::room::Occupancy, metal::processor::treaty::PageFaultCause};
+use crate::utils::{
+    identity::treaty::{LocalPosition, Outcome},
+    sync::treaty::{TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+};
+use core::num::NonZeroU64;
+use metal::processor::treaty::PageFaultCause;
 
 pub(in crate::basis) struct IssueSeal(());
 
 pub(in crate::basis::nest) mod route;
-use route::RouteUse;
 
-/// A descriptor names an original request. The Pager uses its own Nest and
-/// Flat holdings to act on it. No page-table or kernel object pointer is encoded.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FaultNotice {
-    pub attempt: RecoveryAttempt,
-    pub target: RecoveryAddress,
-    pub occupancy: Occupancy,
-    pub pc: InternalAddress,
-    pub cause: PageFaultCause,
-    pub deadline: u64,
-}
+pub use super::fault::FaultNotice;
 
 impl FaultNotice {
     /// Fixed little-endian CPU fault description. The sequence resolves to the
@@ -39,7 +31,7 @@ impl FaultNotice {
         };
         bytes[8..16].copy_from_slice(&serial.to_le_bytes());
         bytes[16..24].copy_from_slice(&self.pc.get().to_le_bytes());
-        bytes[24..32].copy_from_slice(&self.target.address.get().to_le_bytes());
+        bytes[24..32].copy_from_slice(&self.target().address.get().to_le_bytes());
         bytes[32..].copy_from_slice(&self.deadline.to_le_bytes());
         bytes
     }
@@ -47,34 +39,29 @@ impl FaultNotice {
 
 pub use super::super::DeliveryError as Error;
 
+/// A Queue never reopens. The original endpoint and its direction fix
+/// the permit. Only a live holding can use it under the joint Turn.
 #[derive(Clone, Copy)]
-pub struct Push {
-    queue: &'static Queue,
-}
-#[derive(Clone, Copy)]
-pub struct Pull {
+pub struct Permit<const PUSH: bool> {
     queue: &'static Queue,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MessageId {
-    queue: usize,
-    serial: u64,
-}
+pub type Push = Permit<true>;
+pub type Pull = Permit<false>;
+
+/// At most one head is claimed. The queue never reissues a generation,
+/// even when the same notice is released and claimed again.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Claim {
-    message: MessageId,
-    generation: u64,
-}
-#[derive(Clone, Copy)]
-struct Message {
-    serial: u64,
-    notice: FaultNotice,
+    queue: usize,
+    generation: NonZeroU64,
 }
 
 pub struct Storage<const M: usize, const R: usize> {
-    messages: [Option<Message>; M],
-    routes: [Option<RouteUse>; R],
+    messages: [Option<FaultNotice>; M],
+    // The Bond owns the PUSH edge. This queue cannot reopen after
+    // closure, so no replacement can return to a discovered position.
+    routes: [Option<SpanId>; R],
 }
 impl<const M: usize, const R: usize> Storage<M, R> {
     pub const fn new() -> Self {
@@ -90,56 +77,52 @@ impl<const M: usize, const R: usize> Default for Storage<M, R> {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum QueuePhase {
-    Private,
-    Open,
-    Shut,
-}
-
 struct State {
-    phase: QueuePhase,
-    next_message: u64,
-    next_claim: u64,
-    // Only the FIFO head can be claimed. No successor can be claimed
-    // before this position is received or released.
-    claimed: Option<usize>,
-    messages: &'static mut [Option<Message>],
-    routes: &'static mut [Option<RouteUse>],
+    // Construction prepays one publication. Ready admits new work.
+    // After closure the admission position stays vacant forever, even
+    // if old claims, routes or messages still need settlement.
+    publication: Outcome<(), ()>,
+    // Open admits an append or a receive of the head only. The retained
+    // serials are exactly (received, published]. Shut may punch holes
+    // but can never append or issue another claim.
+    published: u64,
+    received: u64,
+    claim: LocalPosition<bool, (), Option<NonZeroU64>>,
+    messages: &'static mut [Option<FaultNotice>],
+    routes: &'static mut [Option<SpanId>],
 }
 pub struct Queue(TurnLock<State>);
+/// The unique split transfers two independent obligations. Neither is
+/// a permit, and neither may be copied or recovered from a Queue address.
+pub struct Custody<const CLOSER: bool> {
+    queue: &'static Queue,
+}
+
 /// Unique original shared-publication custody.
-pub struct Owner {
-    queue: &'static Queue,
-}
+pub type Owner = Custody<false>;
+/// Prepaid closure and settlement, even after publication returns.
+pub type Close = Custody<true>;
 
-/// Prepaid closure and settlement responsibility, independent of the
-/// original shared authorization or any submitting/receiving holding.
-pub struct Close {
-    queue: &'static Queue,
-}
+// Push and Pull are founded by the same private queue issuer.
+pub type PublishedQueue = cage::Issuer<Published<Owner>, Push, &'static Queue>;
 
-pub struct PublishedQueue {
-    queue: &'static Queue,
-    object: Published<Owner>,
-}
+impl State {
+    fn index(&self, preceding: u64) -> usize {
+        (preceding % self.messages.len() as u64) as usize
+    }
 
-/// Selected under the same Turn as request publication or retry.
-pub(super) struct Vacancy {
-    queue: &'static Queue,
-    at: usize,
-}
-
-impl Vacancy {
-    pub(super) fn publish(self, held: &mut TurnAccess<'_>, notice: FaultNotice) {
-        let state = held.access(&self.queue.0).expect("original fault queue");
-        state.next_message += 1;
-        let slot = &mut state.messages[self.at];
-        assert!(slot.is_none(), "prepaid message");
-        *slot = Some(Message {
-            serial: state.next_message,
-            notice,
-        });
+    fn tail(&self) -> Result<usize, Error> {
+        if self.publication.ready().is_none() {
+            return Err(Error::Shut);
+        }
+        if self.published == u64::MAX {
+            return Err(Error::Exhausted);
+        }
+        let at = self.index(self.published);
+        self.messages[at]
+            .is_none()
+            .then_some(at)
+            .ok_or(Error::Capacity)
     }
 }
 
@@ -151,10 +134,14 @@ impl Queue {
             return Err(Error::Capacity);
         }
         Ok(Self(TurnLock::new(State {
-            phase: QueuePhase::Private,
-            next_message: 0,
-            next_claim: 0,
-            claimed: None,
+            publication: Outcome::Pending(()),
+            published: 0,
+            received: 0,
+            claim: LocalPosition {
+                generation: None,
+                audience: (),
+                state: false,
+            },
             messages: &mut storage.messages,
             routes: &mut storage.routes,
         })))
@@ -173,42 +160,18 @@ impl Queue {
     fn identity(&self) -> usize {
         core::ptr::from_ref(self).addr()
     }
-    fn preflight(&'static self, held: &mut TurnAccess<'_>) -> Result<Vacancy, Error> {
-        let state = held.access(&self.0).ok_or(Error::Scope)?;
-        if state.phase != QueuePhase::Open {
-            return Err(Error::Shut);
-        }
-        if state.next_message == u64::MAX {
-            return Err(Error::Exhausted);
-        }
-        let at = state
-            .messages
-            .iter()
-            .position(Option::is_none)
-            .ok_or(Error::Capacity)?;
-        Ok(Vacancy { queue: self, at })
-    }
-
-    fn current_claim(&self, state: &State) -> Option<(usize, Claim)> {
-        let at = state.claimed?;
-        let serial = state.messages[at].as_ref().expect("retained head").serial;
-        Some((
-            at,
-            Claim {
-                message: MessageId {
-                    queue: self.identity(),
-                    serial,
-                },
-                generation: state.next_claim,
-            },
-        ))
+    fn current_claim(&self, state: &State) -> Option<Claim> {
+        state.claim.state.then(|| Claim {
+            queue: self.identity(),
+            generation: state.claim.generation.expect("retained claim"),
+        })
     }
 
     fn claimed_position(&self, state: &State, claim: Claim) -> Result<usize, Error> {
-        self.current_claim(state)
-            .filter(|(_, original)| *original == claim)
-            .map(|(at, _)| at)
-            .ok_or(Error::Gone)
+        if self.current_claim(state) != Some(claim) {
+            return Err(Error::Gone);
+        }
+        Ok(state.index(state.received))
     }
 
     pub fn claim(
@@ -226,25 +189,18 @@ impl Queue {
                 return Err(Error::Scope);
             }
             let state = held.access(&self.0).expect("original fault queue");
-            if state.phase != QueuePhase::Open {
+            if state.publication.ready().is_none() {
                 return Err(Error::Shut);
             }
-            if state.claimed.is_some() {
+            if state.claim.state {
                 return Err(Error::Busy);
             }
-            let Some((at, head)) = state
-                .messages
-                .iter()
-                .enumerate()
-                .filter_map(|(at, slot)| slot.as_ref().map(|m| (at, m)))
-                .min_by_key(|(_, m)| m.serial)
-            else {
+            let Some(head) = state.messages[state.index(state.received)] else {
                 return Ok(None);
             };
-            state.next_claim = state.next_claim.checked_add(1).ok_or(Error::Exhausted)?;
-            state.claimed = Some(at);
-            let (_, claim) = self.current_claim(state).expect("new claim");
-            Ok(Some((claim, head.notice)))
+            let next = state.claim.next_generation().ok_or(Error::Exhausted)?;
+            state.claim.advance(next, true);
+            Ok(Some((self.current_claim(state).expect("new claim"), head)))
         })?
     }
 
@@ -252,23 +208,24 @@ impl Queue {
     pub fn descriptor(&self, claim: Claim) -> Result<[u8; 40], Error> {
         self.0.acquire(|state| {
             let at = self.claimed_position(state, claim)?;
-            let m = state.messages[at].as_ref().expect("retained head");
-            Ok(m.notice.descriptor(m.serial))
+            let notice = state.messages[at].as_ref().expect("retained head");
+            Ok(notice.descriptor(state.received + 1))
         })?
     }
 
     pub fn receive(&self, claim: Claim) -> Result<FaultNotice, Error> {
         self.0.acquire(|state| {
             let at = self.claimed_position(state, claim)?;
-            state.claimed = None;
-            Ok(state.messages[at].take().expect("retained head").notice)
+            state.claim.state = false;
+            state.received += 1;
+            Ok(state.messages[at].take().expect("retained head"))
         })?
     }
 
     pub fn release_claim(&self, claim: Claim) -> Result<(), Error> {
         self.0.acquire(|state| {
             self.claimed_position(state, claim)?;
-            state.claimed = None;
+            state.claim.state = false;
             Ok(())
         })?
     }
@@ -287,16 +244,21 @@ impl Owner {
         plan.insert(&queue.0).expect("original fault queue");
         slot.plan_publication(directory, &mut plan);
         plan.acquire(mode, |held| {
-            match held.access(&queue.0).expect("original fault queue").phase {
-                QueuePhase::Private => {}
-                QueuePhase::Open => return Err(Error::Busy),
-                QueuePhase::Shut => return Err(Error::Shut),
+            let state = held.access(&queue.0).expect("original fault queue");
+            if state.publication.is_vacant() {
+                return Err(Error::Shut);
+            }
+            if state.publication.ready().is_some() {
+                return Err(Error::Busy);
             }
             let object = slot.publish_with(directory, held, |_| {
                 Ok::<_, cage::Error>(original.take().expect("private queue owner"))
             })?;
-            held.access(&queue.0).expect("original fault queue").phase = QueuePhase::Open;
-            Ok(PublishedQueue { queue, object })
+            held.access(&queue.0)
+                .expect("original fault queue")
+                .publication
+                .resolve(());
+            Ok(object.into_issuer(queue, IssueSeal(())))
         })
         .map_err(Error::from)
         .and_then(core::convert::identity)
@@ -307,7 +269,7 @@ impl Owner {
     /// have drained the actual queue. No new authorization is necessary.
     pub fn settle(self) -> Result<(), (Self, Error)> {
         let result = self.queue.0.acquire(|state| {
-            if state.phase != QueuePhase::Shut
+            if !state.publication.is_vacant()
                 || state.messages.iter().any(Option::is_some)
                 || state.routes.iter().any(Option::is_some)
             {
@@ -324,16 +286,12 @@ impl Owner {
 }
 
 impl PublishedQueue {
-    pub fn publication(&self) -> &Published<Owner> {
-        &self.object
-    }
-
     pub fn issue_push(
         &self,
         supply: RootSupply<Push>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<Push>, BranchRevoker), Error> {
-        self.issue(supply, Push { queue: self.queue }, mode)
+        self.issue(supply, mode)
     }
 
     pub fn issue_pull(
@@ -341,26 +299,33 @@ impl PublishedQueue {
         supply: RootSupply<Pull>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<Pull>, BranchRevoker), Error> {
-        self.issue(supply, Pull { queue: self.queue }, mode)
+        self.issue(supply, mode)
     }
 
-    fn issue<P: Copy + Send + Sync + 'static>(
+    fn issue<const PUSH: bool>(
         &self,
-        supply: RootSupply<P>,
-        permit: P,
+        supply: RootSupply<Permit<PUSH>>,
         mode: TurnMode,
-    ) -> Result<(HoldingAccess<P>, BranchRevoker), Error>
+    ) -> Result<(HoldingAccess<Permit<PUSH>>, BranchRevoker), Error>
     where
-        IssueSeal: crate::basis::qualification::Issue<P>,
+        IssueSeal: crate::basis::qualification::Issue<Permit<PUSH>>,
     {
-        let origin = self.object.origin();
+        let queue = self.source(IssueSeal(()));
+        let permit = Permit { queue };
+        let origin = self.publication().origin();
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
-        plan.insert(&self.queue.0).expect("original queue");
+        plan.insert(&queue.0).expect("original queue");
         origin.plan(&mut plan);
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
-            if held.access(&self.queue.0).expect("original queue").phase != QueuePhase::Open {
+            if held
+                .access(&queue.0)
+                .expect("original queue")
+                .publication
+                .ready()
+                .is_none()
+            {
                 return Err(Error::Shut);
             }
             supply
@@ -378,24 +343,23 @@ impl Close {
             Ok(self
                 .queue
                 .current_claim(s)
-                .filter(|(index, _)| *index == at)
-                .map(|(_, claim)| claim))
+                .filter(|_| s.index(s.received) == at))
         })?
     }
     pub fn shut(&self) -> Result<(), Error> {
-        self.queue.0.acquire(|s| s.phase = QueuePhase::Shut)?;
+        self.queue.0.acquire(|s| s.publication = Outcome::Vacant)?;
         Ok(())
     }
     pub fn drain_at(&self, at: usize) -> Result<Option<FaultNotice>, Error> {
         self.queue.0.acquire(|s| {
-            if s.phase != QueuePhase::Shut {
+            if !s.publication.is_vacant() {
                 return Err(Error::Busy);
             }
-            let slot = s.messages.get_mut(at).ok_or(Error::Capacity)?;
-            if s.claimed == Some(at) {
-                s.claimed = None;
+            let notice = s.messages.get_mut(at).ok_or(Error::Capacity)?.take();
+            if s.index(s.received) == at {
+                s.claim.state = false;
             }
-            Ok(slot.take().map(|m| m.notice))
+            Ok(notice)
         })?
     }
 }
@@ -403,3 +367,8 @@ impl Close {
 #[cfg(test)]
 #[path = "../../../../../tests/basis/nest/delivery_publication.rs"]
 mod tests;
+
+native_fixture! {
+    #[path = "../../../../../tests/basis/nest/delivery.rs"]
+    pub mod verification;
+}

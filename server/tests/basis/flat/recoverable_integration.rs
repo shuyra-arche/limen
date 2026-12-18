@@ -28,16 +28,19 @@ use crate::{
     utils::{allocator::treaty::AllocationId, sync::local},
 };
 
-fn create_recoverable() -> (
+fn create_recoverable(
+    slot: &'static flat::FlatStorage,
+) -> (
     Flat,
     FlatDelete,
     [RecoveryHolding; RECOVERY_ROLE_COUNT - 1],
     CageOwner,
 ) {
-    let retirement = flat_retirement();
-    let delete = retirement.claim_recoverable().unwrap();
+    let retirement =
+        flat::FlatRetirement::with_recovery(Box::leak(Box::new(RecoveryReceiver::new()))).unwrap();
+    let retirement = Box::leak(Box::new(retirement));
+    let delete = retirement.delete_receiver().unwrap();
     let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
-    let slot = flat_slot::<2>();
     let (home, object) =
         crate::basis::flat::FlatStorage::recovery_home::<{ RECOVERY_ROLE_COUNT + 4 }>();
     let prepared = slot
@@ -97,8 +100,46 @@ fn losing_all_content_history_authority_keeps_the_original_flat_shutting() {
 }
 
 #[test]
-fn cancelled_history_can_be_acknowledged_before_candidate_withdrawal() {
+fn acknowledge_before_candidate_withdrawal_and_reissue_the_same_flat_in_both_modes() {
     withdraw_candidate_with_history::<false, true>();
+}
+
+fn ordinary_round_trip(
+    slot: &'static flat::FlatStorage,
+    allowance: &super::Allowance,
+    stale: Option<flat::HeldAt>,
+) -> flat::HeldAt {
+    let (flat, issuer, delete, funding) =
+        super::FundedFlat::publish::<4>(slot, PageCount::new(1), PageSize::new(PAGE).unwrap());
+    let page = PageOffset::new(0);
+    let range = PageRange::new(page, PageOffset::new(1)).unwrap();
+    let (hold, _) = funding.grant(&flat, &issuer, range, FlatRight::Hold);
+    let (at, cell, allocation) =
+        super::flat_instance_reuse::place_page(allowance, &flat, page, hold);
+    if let Some(stale) = stale {
+        assert_eq!(at.start, stale.start);
+        assert_eq!(flat.prepare_slot(stale).err(), Some(flat::Error::Scope));
+        assert_eq!(flat.inspect(page).unwrap().unwrap().held, at);
+    }
+    flat.begin_delete(delete, Fast).unwrap();
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::LocalReturn(cell))
+    );
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
+    let mut material = None;
+    unsafe { delete.receiver().retire(cell, &mut material, Fast) }.unwrap();
+    let refund = begin_return(material.unwrap());
+    assert_eq!(refund.finish(Fast).unwrap().allocation, allocation);
+    refund.acknowledge().unwrap();
+    delete
+        .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
+    funding.finish();
+    at
 }
 
 fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bool>() {
@@ -106,6 +147,9 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
         let (_, allowance) = source(&mut None, 8 * PAGE);
         let initial_budget = allowance.balance().unwrap();
+        let storage = flat_slot::<2>();
+        let ordinary_before = ACK_FIRST.then(|| ordinary_round_trip(storage, &allowance, None));
+        assert_eq!(allowance.balance(), Ok(initial_budget));
         let (
             flat,
             delete,
@@ -121,7 +165,10 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
                 history,
             ],
             _,
-        ) = create_recoverable();
+        ) = create_recoverable(storage);
+        if let Some(old) = ordinary_before {
+            assert_eq!(flat.prepare_slot(old).err(), Some(flat::Error::Scope));
+        }
         let (material, spending, close_spending) = one_cell_page(&allowance);
         let allocation = material.id();
         let physical = material.physical();
@@ -231,13 +278,13 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let hold = grant(FlatRight::Hold);
         let placement = Box::leak(Box::new(SlotRequest::new()))
             .prepare(
-                SlotOperation::HoldShared {
-                    target: ordinary.id(),
-                    at: page,
-                    hold: hold.reference(),
-                    publication: published.publication_id(),
-                    cell: info.cell,
-                },
+                SlotOperation::hold_shared(
+                    ordinary.id(),
+                    page,
+                    hold.reference(),
+                    published.publication_id(),
+                    info.cell,
+                ),
                 Fast,
             )
             .unwrap();
@@ -330,6 +377,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let lookup = confirmation.observe(abandoned.issue).unwrap().unwrap();
         assert_eq!(lookup, abandoned);
         confirmation.acknowledge(abandoned).unwrap();
+        assert_eq!(confirmation.acknowledge(abandoned), Err(flat::Error::Gone));
         let funding = Box::leak(Box::new(crate::utils::allocator::fund_pend_pool()));
         let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
             .claim(funding.supply)
@@ -338,7 +386,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             flat.offer_content_evidence(&history, abandoned.spec, &issuer, Fast),
             Err(flat::Error::Scope)
         ));
-        let (foreign, foreign_delete, foreign_roles, _) = create_recoverable();
+        let (foreign, foreign_delete, foreign_roles, _) = create_recoverable(flat_slot::<2>());
         let foreign_history = &foreign_roles[RECOVERY_ROLE_COUNT - 2];
         assert_eq!(
             flat.inspect_content(foreign_history, lookup.decision, Fast),
@@ -352,21 +400,24 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         foreign_delete
             .acknowledge(foreign_delete.receipt().unwrap().unwrap(), Fast)
             .unwrap();
-        let ContentHistoryDiscovery::Found {
-            decision: prepared,
-            next,
-        } = flat
-            .discover_content_history(&history, None, NonZeroUsize::MIN, Fast)
+        let mut cursor = None;
+        let ContentHistoryDiscovery::Found(prepared) = flat
+            .discover_content_history(&history, &mut cursor, NonZeroUsize::MIN, Fast)
             .unwrap()
         else {
             panic!("independent history recipient must find the lost original result")
         };
         assert_eq!(prepared.id, lookup.decision);
+        let saved = cursor.expect("found the original decision");
         assert_eq!(
-            flat.discover_content_history(foreign_history, Some(next), NonZeroUsize::MIN, Fast),
+            flat.discover_content_history(foreign_history, &mut cursor, NonZeroUsize::MIN, Fast),
             Err(flat::Error::Pend(pend::Error::Receiver))
         );
+        assert_eq!(cursor, Some(saved));
         assert_eq!(prepared.state, DecisionState::Prepared);
+        flat.begin_delete(delete, Fast).unwrap();
+        // The original DELETE holding has been released and acknowledged.
+        // Repeating the accepted close must not try to consume it again.
         flat.begin_delete(delete, Fast).unwrap();
         let cancelled = flat
             .inspect_content(&history, lookup.decision, Fast)
@@ -429,9 +480,13 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
                 flat.advance_retirement(delete, Fast),
                 Ok(flat::RetirementProgress::Retired)
             );
-            delete
-                .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
-                .unwrap();
+            let original = delete.receipt().unwrap().unwrap();
+            let ordinary_after = ordinary_round_trip(storage, &allowance, Some(held));
+            assert_ne!(ordinary_before.unwrap().flat(), ordinary_after.flat());
+            assert_eq!(flat.phase(), Err(flat::Error::Gone));
+            assert_eq!(delete.receipt(), Ok(Some(original)));
+            delete.acknowledge(original, Fast).unwrap();
+            assert_eq!(allowance.balance(), Ok(initial_budget));
             return;
         }
         assert_eq!(
@@ -445,9 +500,10 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         if LOSE_HISTORY {
             history.release().unwrap();
             assert_eq!(
-                flat.discover_content_history(&history, None, NonZeroUsize::MIN, Fast),
+                flat.discover_content_history(&history, &mut cursor, NonZeroUsize::MIN, Fast),
                 Err(flat::Error::Pend(pend::Error::Exhausted))
             );
+            assert_eq!(cursor, Some(saved));
             assert_eq!(flat.phase(), Ok(flat::Phase::Retiring));
             assert_eq!(
                 flat.advance_retirement(delete, Fast),
@@ -462,11 +518,9 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             flat.acknowledge_content(foreign_history, cancelled, Fast),
             Err(flat::Error::Pend(pend::Error::Receiver))
         );
-        let ContentHistoryDiscovery::Found {
-            decision: discovered,
-            ..
-        } = flat
-            .discover_content_history(&history, None, NonZeroUsize::MIN, Fast)
+        cursor = None;
+        let ContentHistoryDiscovery::Found(discovered) = flat
+            .discover_content_history(&history, &mut cursor, NonZeroUsize::MIN, Fast)
             .unwrap()
         else {
             panic!("terminal history survives original caller and Holding")
@@ -515,7 +569,7 @@ fn try_confirm(
         ContentConfirmationReceipt,
         Evidence,
         &'static ContentConfirmation,
-        Revoker<flat::FlatId, flat::ContentEvidencePermit>,
+        Revoker<flat::FlatId, Spec>,
     ),
     flat::Error,
 > {
@@ -527,14 +581,10 @@ fn try_confirm(
         .offer_content_evidence(authority, spec, &issue, Fast)
         .unwrap();
     let (target, permit) = offer.terms(0).unwrap();
-    assert_eq!(permit.spec(), spec);
+    assert_eq!(permit, spec);
     let receiver = Box::leak(Box::new(ContentEvidenceReceiver::new()))
         .claim()
         .unwrap();
-    let consent = receiver.consent(offer, 0, target, permit, Fast).unwrap();
-    let request = Box::leak(Box::new(ContentConfirmation::new()));
-    let receipt = flat.confirm_content(authority, spec, &issue, offer, consent, request, Fast)?;
-    assert_eq!(request.observe(receipt.issue), Ok(Some(receipt)));
     let changed = Spec {
         action: match spec.action {
             Action::Restore(v) => Action::Resume(v),
@@ -543,10 +593,26 @@ fn try_confirm(
         },
         ..spec
     };
+    assert!(matches!(
+        receiver.consent(offer, 0, target, changed, Fast),
+        Err(pend::Error::Receiver)
+    ));
+    let consent = receiver.consent(offer, 0, target, permit, Fast).unwrap();
+    let request = Box::leak(Box::new(ContentConfirmation::new()));
+    let receipt = flat.confirm_content(authority, spec, &issue, offer, consent, request, Fast)?;
+    assert_eq!(request.observe(receipt.issue), Ok(Some(receipt)));
     assert_eq!(
         flat.confirm_content(authority, changed, &issue, offer, consent, request, Fast),
         Err(flat::Error::Conflict)
     );
+    assert_eq!(
+        request.acknowledge(ContentConfirmationReceipt {
+            spec: changed,
+            ..receipt
+        }),
+        Err(flat::Error::Gone)
+    );
+    assert_eq!(request.observe(receipt.issue), Ok(Some(receipt)));
     // An acknowledged issuer may reuse its position. Replay still requires
     // that original issuer, without depending on its current generation.
     issue.acknowledge(offer, [receipt.evidence]).unwrap();
@@ -554,6 +620,15 @@ fn try_confirm(
         .offer_content_evidence(authority, spec, &issue, Fast)
         .unwrap();
     assert_ne!(later.id(), offer.id());
+    assert_eq!(request.observe(later.id()), Ok(None));
+    assert_eq!(
+        request.acknowledge(ContentConfirmationReceipt {
+            issue: later.id(),
+            ..receipt
+        }),
+        Err(flat::Error::Gone)
+    );
+    assert_eq!(request.observe(receipt.issue), Ok(Some(receipt)));
     let other = Box::leak(Box::new(ContentEvidenceIssue::new()))
         .claim(funding.supply)
         .unwrap();
@@ -585,7 +660,7 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     let (_, allowance) = source(&mut None, 8 * PAGE);
     let before = allowance.balance().unwrap();
     let (flat, delete, [content, _, current, _, _, settlement, _, hold, _], _) =
-        create_recoverable();
+        create_recoverable(flat_slot::<2>());
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let object: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
@@ -696,13 +771,20 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
     current.release().unwrap();
-    flat.begin_delete(delete, Fast).unwrap();
     if DELETE {
+        flat.begin_delete(delete, Fast).unwrap();
         assert_eq!(
             flat.advance_retirement(delete, Fast),
             Ok(flat::RetirementProgress::OriginalReturn(original.cell))
         );
     } else {
+        // The appointed receiver may still withdraw a closed Candidate
+        // before DELETE. It cannot advance retirement until acceptance.
+        assert_eq!(flat.phase(), Ok(flat::Phase::Living));
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Err(flat::Error::Scope)
+        );
         flat.withdraw_candidate(
             Boundary {
                 held,
@@ -714,6 +796,8 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
             Fast,
         )
         .unwrap();
+        assert_eq!(flat.phase(), Ok(flat::Phase::Living));
+        flat.begin_delete(delete, Fast).unwrap();
     }
     assert_eq!(flat.inspect(page), Ok(None));
     assert_eq!(delete.receiver().observe(), Ok(None));
@@ -768,7 +852,7 @@ fn closing_distribution_blocks_fresh_evidence_but_keeps_the_resident() {
 }
 
 #[test]
-fn revoking_preserve_evidence_does_not_consume_the_delete_cursor() {
+fn revoking_preserve_evidence_does_not_consume_the_delete_head() {
     std::thread::spawn(|| restore_and_preserve(Preserve::RevokeEvidence))
         .join()
         .unwrap();
@@ -809,7 +893,7 @@ fn restore_and_preserve(path: Preserve) {
             _,
         ],
         flat_home,
-    ) = create_recoverable();
+    ) = create_recoverable(flat_slot::<2>());
     let (material, spending, spending_close) = one_cell_page(&allowance);
     let allocation = material.id();
     let physical = material.physical();

@@ -1,73 +1,32 @@
-//! Prepaid effect positions and exact linear handoff for one native owner.
+//! Original native positions and the single edit retained across polls.
 use crate::{
     basis::{
-        nest::{Error, ViewId},
-        pend::UseTarget,
+        cell::UseId,
+        nest::{Error, ViewId, view::EffectPosition},
     },
-    utils::identity::treaty::Slot,
+    utils::identity::treaty::{Outcome, Slot},
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct EffectTicket {
-    pub(crate) slot: Slot,
-    pub(crate) view: ViewId,
-}
-
-pub(crate) enum EffectSlot<T> {
-    Vacant,
-    Prepared { request: UseTarget },
-    Accepted { view: ViewId, native: T },
-    Leased { ticket: EffectTicket },
-}
-
-/// A reservation refers to the caller's existing preparation identity. It does
-/// not authorize publication without the original Cell and Nest joint commit.
-pub(crate) struct PreparedEffect {
-    slot: Slot,
-    request: UseTarget,
-}
-
-impl PreparedEffect {
-    pub(crate) fn slot(&self) -> Slot {
-        self.slot
-    }
-}
-
-/// The unique payload removed from its original slot for one native step.
-#[must_use]
-pub(crate) struct EffectLease<T> {
-    ticket: EffectTicket,
-    native: T,
-}
-
-impl<T> EffectLease<T> {
-    pub(crate) fn ticket(&self) -> EffectTicket {
-        self.ticket
-    }
-    pub(crate) fn native(&self) -> &T {
-        &self.native
-    }
-    pub(crate) fn native_mut(&mut self) -> &mut T {
-        &mut self.native
-    }
-}
+// A prepared request is private. Once accepted, the same position
+// holds the exact View and its native material until settlement.
+type EffectSlot<T> = Outcome<(UseId, T), (ViewId, T)>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Edit {
-    Advancing(EffectTicket),
-    Removing(EffectTicket),
+    Advancing(Slot),
+    Removing(Slot),
 }
 
 impl Edit {
-    fn ticket(self) -> EffectTicket {
+    fn slot(self) -> Slot {
         match self {
-            Self::Advancing(ticket) | Self::Removing(ticket) => ticket,
+            Self::Advancing(slot) | Self::Removing(slot) => slot,
         }
     }
 }
 
 /// Each actual Custody supplies its own slots and ongoing editing position.
-/// Returning a leased Pending value never releases that editing position.
+/// Ending a temporary mutable borrow never releases that editing position.
 pub struct EffectStorage<T, const N: usize> {
     slots: [EffectSlot<T>; N],
     editing: Option<Edit>,
@@ -85,6 +44,17 @@ impl<T, const N: usize> EffectStorage<T, N> {
         Effects {
             slots: &mut self.slots,
             editing: &mut self.editing,
+            prepared: (),
+        }
+    }
+
+    /// A private preparation survives the call that staged it. Keep its
+    /// position with the permanent owner, never in a temporary borrow.
+    pub(crate) fn bind(&'static mut self) -> Effects<'static, T, Option<Slot>> {
+        Effects {
+            slots: &mut self.slots,
+            editing: &mut self.editing,
+            prepared: None,
         }
     }
 
@@ -100,40 +70,39 @@ impl<T, const N: usize> Default for EffectStorage<T, N> {
     }
 }
 
-pub(crate) struct Effects<'a, T> {
+pub(crate) struct Effects<'a, T, Private = ()> {
     slots: &'a mut [EffectSlot<T>],
     editing: &'a mut Option<Edit>,
+    prepared: Private,
 }
 
 impl<T> EffectSlot<T> {
     pub(crate) fn original(&self) -> Option<ViewId> {
-        match self {
-            Self::Accepted { view, .. } => Some(*view),
-            Self::Leased { ticket } => Some(ticket.view),
-            _ => None,
-        }
+        self.ready().map(|(view, _)| *view)
     }
 
     pub(crate) fn retained(&self, id: ViewId) -> Result<&T, Error> {
-        match self {
-            Self::Accepted { view, native } if *view == id => Ok(native),
+        match self.ready() {
+            Some((view, native)) if *view == id => Ok(native),
             _ => Err(Error::State),
         }
     }
 }
 
-impl<T> Effects<'_, T> {
-    pub(crate) fn editing(&self) -> Option<EffectTicket> {
-        self.editing.map(Edit::ticket)
+impl<T, Private> Effects<'_, T, Private> {
+    pub(crate) fn editing(&self) -> Option<EffectPosition> {
+        let slot = self.editing.map(Edit::slot)?;
+        let view = self.slots[slot.index()].original().expect("retained edit");
+        Some((view, slot))
     }
 
-    pub(crate) fn require_removal(&mut self, ticket: EffectTicket) {
+    pub(crate) fn require_removal(&mut self, ticket @ (_, slot): EffectPosition) {
         assert_eq!(self.editing(), Some(ticket));
-        *self.editing = Some(Edit::Removing(ticket));
+        *self.editing = Some(Edit::Removing(slot));
     }
 
     pub(crate) fn removing(&self, id: ViewId) -> bool {
-        matches!(*self.editing, Some(Edit::Removing(ticket)) if ticket.view == id)
+        matches!(*self.editing, Some(Edit::Removing(slot)) if self.slots[slot.index()].original() == Some(id))
     }
 
     pub(crate) fn vacant(&self) -> Result<Slot, Error> {
@@ -144,77 +113,133 @@ impl<T> Effects<'_, T> {
             .ok_or(Error::Capacity)
     }
 
-    pub(crate) fn prepare(&mut self, request: UseTarget) -> Result<PreparedEffect, Error> {
-        let slot = self.vacant()?;
-        self.slots[slot.index()] = EffectSlot::Prepared { request };
-        Ok(PreparedEffect { slot, request })
+    pub(crate) fn is_editing(&self) -> bool {
+        self.editing.is_some()
     }
 
-    pub(crate) fn cancel(&mut self, prepared: PreparedEffect) {
-        let original = &mut self.slots[prepared.slot.index()];
+    pub(crate) fn editing_view(&self) -> Option<ViewId> {
+        self.editing().map(|(view, _)| view)
+    }
+}
+
+// A failed private cancellation can coexist with withdrawal of a different,
+// published View. They share the positions, never the selected slot.
+impl<T> Effects<'static, T, Option<Slot>> {
+    pub(crate) fn has_preparation(&self) -> bool {
+        self.prepared.is_some()
+    }
+
+    pub(crate) fn free_effect(&self) -> Result<Slot, Error> {
+        if self.has_preparation() || self.is_editing() {
+            return Err(Error::Busy);
+        }
+        self.vacant()
+    }
+
+    /// The owner checks capacity before native preparation and keeps its
+    /// exclusive borrow. A failed preparation never occupies this position.
+    pub(crate) fn stage(&mut self, slot: Slot, request: UseId, native: T) {
+        let position = &mut self.slots[slot.index()];
+        assert!(self.prepared.is_none());
+        assert!(matches!(position, EffectSlot::Vacant));
+        *position = EffectSlot::Pending((request, native));
+        self.prepared = Some(slot);
+    }
+
+    pub(crate) fn staged(&self, request: UseId) -> Result<&T, Error> {
+        let slot = self.prepared.ok_or(Error::Scope)?;
+        match self.slots[slot.index()].pending() {
+            Some((original, native)) if *original == request => Ok(native),
+            _ => Err(Error::Scope),
+        }
+    }
+
+    /// Cleanup owns the private position until it succeeds. A rejected
+    /// step retains the exact request and any native progress already made.
+    pub(crate) fn cancel(
+        &mut self,
+        cleanup: impl FnOnce(&mut T) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let slot = self.prepared.ok_or(Error::State)?;
+        let position = &mut self.slots[slot.index()];
+        let EffectSlot::Pending((_, native)) = position else {
+            return Err(Error::State);
+        };
+        cleanup(native)?;
+        *position = EffectSlot::Vacant;
+        self.prepared = None;
+        Ok(())
+    }
+
+    pub(crate) fn accept(&mut self, request: UseId, view: ViewId) -> Slot {
+        let slot = self.prepared.expect("private native preparation");
+        let position = &mut self.slots[slot.index()];
         assert!(
-            matches!(original, EffectSlot::Prepared { request } if *request == prepared.request)
+            position
+                .pending()
+                .is_some_and(|(original, _)| *original == request)
         );
-        *original = EffectSlot::Vacant;
+        let EffectSlot::Pending((_, native)) = core::mem::replace(position, EffectSlot::Vacant)
+        else {
+            unreachable!("checked private preparation");
+        };
+        *position = EffectSlot::Ready((view, native));
+        self.prepared = None;
+        slot
+    }
+}
+
+impl<T, Private> Effects<'_, T, Private> {
+    /// An idle device publishes its first native material directly in the
+    /// same joint operation that accepts the physical and logical inputs.
+    pub(crate) fn publish(&mut self, slot: Slot, view: ViewId, native: T) -> Slot {
+        let position = &mut self.slots[slot.index()];
+        assert!(matches!(position, EffectSlot::Vacant));
+        *position = EffectSlot::Ready((view, native));
+        slot
     }
 
-    pub(crate) fn publish(&mut self, prepared: PreparedEffect, view: ViewId, native: T) {
-        let original = &mut self.slots[prepared.slot.index()];
-        assert!(
-            matches!(original, EffectSlot::Prepared { request } if *request == prepared.request)
-        );
-        *original = EffectSlot::Accepted { view, native };
-    }
-
-    pub(crate) fn retained(&self, ticket: EffectTicket) -> Result<&T, Error> {
+    pub(crate) fn retained(&self, (view, slot): EffectPosition) -> Result<&T, Error> {
         self.slots
-            .get(ticket.slot.index())
+            .get(slot.index())
             .ok_or(Error::Scope)?
-            .retained(ticket.view)
+            .retained(view)
     }
 
-    pub(crate) fn lease(&mut self, ticket: EffectTicket) -> Result<EffectLease<T>, Error> {
+    /// Start or revisit the same edit under its logical owner. A failed
+    /// native step retains both its material and its edit in this storage.
+    pub(crate) fn begin_edit(&mut self, ticket @ (_, slot): EffectPosition) -> Result<(), Error> {
         if self.editing().is_some_and(|original| original != ticket) {
             return Err(Error::Busy);
         }
         self.retained(ticket)?;
-        let original = core::mem::replace(
-            &mut self.slots[ticket.slot.index()],
-            EffectSlot::Leased { ticket },
-        );
-        let EffectSlot::Accepted { native, .. } = original else {
-            unreachable!("validated effect")
-        };
-        self.editing.get_or_insert(Edit::Advancing(ticket));
-        Ok(EffectLease { ticket, native })
+        self.editing.get_or_insert(Edit::Advancing(slot));
+        Ok(())
     }
 
-    pub(crate) fn return_lease(&mut self, lease: EffectLease<T>) {
-        let original = &mut self.slots[lease.ticket.slot.index()];
-        assert!(matches!(original, EffectSlot::Leased { ticket } if *ticket == lease.ticket));
-        assert_eq!(self.editing.map(Edit::ticket), Some(lease.ticket));
-        *original = EffectSlot::Accepted {
-            view: lease.ticket.view,
-            native: lease.native,
+    /// The provider has exclusive custody. No native reference can outlive
+    /// this borrow, and no error path has to return a moved payload.
+    pub(crate) fn editing_mut(&mut self, ticket @ (_, slot): EffectPosition) -> &mut T {
+        assert_eq!(self.editing(), Some(ticket));
+        let EffectSlot::Ready((_, native)) = &mut self.slots[slot.index()] else {
+            unreachable!("original native edit");
         };
+        native
     }
 
     /// Called only after the actual owner's native edit has finished and the
     /// corresponding logical revision has been jointly acknowledged.
-    pub(crate) fn complete_edit(&mut self, ticket: EffectTicket) {
-        self.retained(ticket)
-            .expect("returned completed native effect");
-        assert_eq!(*self.editing, Some(Edit::Advancing(ticket)));
+    pub(crate) fn complete_edit(&mut self, ticket @ (_, slot): EffectPosition) {
+        assert_eq!(self.editing(), Some(ticket));
+        assert_eq!(*self.editing, Some(Edit::Advancing(slot)));
         *self.editing = None;
     }
 
     /// Logical settlement has already consumed the original physical accesses
-    /// and registrations. The sole leased payload can now leave this slot.
-    pub(crate) fn settle(&mut self, lease: EffectLease<T>) {
-        let original = &mut self.slots[lease.ticket.slot.index()];
-        assert!(matches!(original, EffectSlot::Leased { ticket } if *ticket == lease.ticket));
-        assert_eq!(self.editing.map(Edit::ticket), Some(lease.ticket));
-        *original = EffectSlot::Vacant;
+    /// and registrations. The original material can now leave this slot.
+    pub(crate) fn settle(&mut self, ticket @ (_, slot): EffectPosition) {
+        assert_eq!(self.editing(), Some(ticket));
+        self.slots[slot.index()] = EffectSlot::Vacant;
         *self.editing = None;
     }
 }

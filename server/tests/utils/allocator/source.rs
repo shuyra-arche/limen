@@ -98,13 +98,13 @@ fn place_shared_cell(
     hold: HoldingAccess<FlatPermit>,
 ) -> Result<HeldAt, flat::Error> {
     let ticket = slot_request().prepare(
-        SlotOperation::HoldShared {
-            target: flat.id(),
+        SlotOperation::hold_shared(
+            flat.id(),
             at,
-            hold: hold.reference(),
-            publication: object.publication_id(),
+            hold.reference(),
+            object.publication_id(),
             cell,
-        },
+        ),
         Fast,
     )?;
     let result = flat.hold_shared(at, object, cell, hold, ticket, Fast);
@@ -747,6 +747,7 @@ fn initial_pend_limits_and_revalidates_the_original_spender() {
         );
         handle.release().unwrap();
         assert_eq!(handle.release(), Err(PendError::Exhausted));
+        assert_eq!(handle.check_origin(&allowance), Err(PendError::Exhausted));
         assert_eq!(revoker.revoked(), Ok(true));
         assert_eq!(revoker.revoke(), Ok(()));
         assert_eq!(
@@ -770,9 +771,17 @@ fn initial_pend_limits_and_revalidates_the_original_spender() {
             .unwrap();
         assert_eq!(different.issue(issued, Fast), Ok(id));
         different.release().unwrap();
+        assert_eq!(
+            different.check_origin(&allowance),
+            Err(PendError::Exhausted)
+        );
         assert_eq!(other_revoker.revoked(), Ok(false));
         other_revoker.revoke().unwrap();
         assert_eq!(other_revoker.revoked(), Ok(true));
+        assert_eq!(
+            different.check_origin(&allowance),
+            Err(PendError::Exhausted)
+        );
         (allowance, before, id)
     };
 
@@ -1283,13 +1292,13 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                                 hold: HoldingAccess<FlatPermit>| {
             requests
                 .prepare(
-                    SlotOperation::Transfer {
+                    SlotOperation::transfer(
                         source,
-                        transfer: transfer.reference(),
-                        target: target.id(),
+                        transfer.reference(),
+                        target.id(),
                         at,
-                        hold: hold.reference(),
-                    },
+                        hold.reference(),
+                    ),
                     Fast,
                 )
                 .unwrap()
@@ -1297,11 +1306,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         let prepare_release = |source, release: HoldingAccess<FlatPermit>| {
             requests
                 .prepare(
-                    SlotOperation::Release {
-                        source,
-                        release: release.reference(),
-                        receiver: returning,
-                    },
+                    SlotOperation::release(source, release.reference(), returning),
                     Fast,
                 )
                 .unwrap()
@@ -1744,6 +1749,12 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 .unwrap();
             assert_ne!(cleared, canceled);
             assert_eq!(
+                right
+                    .maintenance_receiver(next, round, canceled, Fast)
+                    .err(),
+                Some(flat::Error::Cell(CellError::Scope))
+            );
+            assert_eq!(
                 right.accept_zero(next, round, canceled, successor, work, Fast),
                 Err(flat::Error::Scope)
             );
@@ -1889,6 +1900,16 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let revoked = right
                 .prepare_zero(zero(revoked_round, None, half, revoked_grant), work, Fast)
                 .unwrap();
+            assert_ne!(revoked, cleared);
+            for (old_round, access) in [(round, revoked), (revoked_round, cleared)] {
+                assert_eq!(
+                    right
+                        .maintenance_receiver(next, old_round, access, Fast)
+                        .err(),
+                    Some(flat::Error::Cell(CellError::Scope))
+                );
+            }
+            assert_eq!(work.observe(), Ok(Some(revoked)));
             revoke_zero.revoke().unwrap();
             assert_eq!(
                 right.accept_zero(next, revoked_round, revoked, successor, work, Fast),
@@ -1904,6 +1925,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 right.takeover_maintenance(next, revoked_round, revoked_ticket, reserve, Fast),
                 Err(flat::Error::Cell(CellError::Access))
             );
+            assert_eq!(revoked_ticket.takeover_recorded(), Ok(false));
             right.begin_delete(delete, Fast).unwrap();
             assert_eq!(
                 right.advance_retirement(delete, Fast),
@@ -1931,6 +1953,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             right
                 .takeover_maintenance(next, revoked_round, revoked_ticket, reserve, Fast)
                 .unwrap();
+            assert_eq!(revoked_ticket.takeover_recorded(), Ok(true));
+            assert_eq!(
+                right.takeover_maintenance(next, revoked_round, revoked_ticket, reserve, Fast),
+                Err(flat::Error::Scope)
+            );
             assert_eq!(
                 unsafe { right.advance_maintenance(next, revoked_round, Fast) },
                 Ok(CarePhase::Quiescent {
@@ -3741,6 +3768,13 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         let ids = source_flat
             .prepare_copy(read, &target_flat, write, copy, Fast)
             .unwrap();
+        let other: &'static CareCopy = Box::leak(Box::new(CareCopy::new()));
+        let check = || {
+            source_flat.check_copy_participant(from, read_round, ids[0], copy, other);
+            target_flat.check_copy_participant(to, write_round, ids[1], copy, other);
+            assert_eq!(other.observe(), Ok(None));
+        };
+        check();
         assert_eq!(
             target_flat.cancel_copy(&source_flat, ids, copy, Fast),
             Err(flat::Error::Scope)
@@ -3799,6 +3833,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
                 Fast,
             )
             .unwrap();
+        check();
         if SHARED {
             assert_eq!(pool.capacity().unwrap().free, 0);
             for position in reserved {
@@ -3890,6 +3925,34 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
                 unsafe { flat.advance_maintenance(slice.held, slice.round, Fast) },
                 Ok(CarePhase::Quiescent { after: slice.after })
             );
+        }
+
+        // Both previous boundaries have been consumed. A missing source
+        // or the source's id at the destination must not issue either side.
+        for (source_after, target_after) in [(None, write.after), (read.after, read.after)] {
+            assert_eq!(
+                source_flat.prepare_copy(
+                    CareSlice {
+                        after: source_after,
+                        ..read
+                    },
+                    &target_flat,
+                    CareSlice {
+                        after: target_after,
+                        ..write
+                    },
+                    copy,
+                    Fast
+                ),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            assert_eq!(copy.observe(), Ok(None));
+            for (flat, slice) in [(&source_flat, read), (&target_flat, write)] {
+                assert_eq!(
+                    flat.maintenance_phase(slice.held, slice.round, Fast),
+                    Ok(CarePhase::Quiescent { after: slice.after })
+                );
+            }
         }
 
         // Revocation of the second grant after Prepare must leave both

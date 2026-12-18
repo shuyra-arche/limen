@@ -4,14 +4,11 @@ use limen_treaty::model::{PageOffset, PageRange};
 
 use crate::utils::{
     identity::treaty::{Generation, Key, ReserveError},
-    index::{
-        Insertion,
-        space::{Ranged, RegionStorage, Space},
-    },
+    index::space::{Insertion, Ranged, RegionStorage, Space},
 };
 
-use super::super::{Error, FlatId, TurnScope, care::PreparedExit, data::SettledContent};
-use super::{Cell, Disposition, HeldAt, SlotId, SlotObservation, SlotRecord};
+use super::super::{Error, FlatId, State, TurnScope, care::PreparedExit, data::SettledContent};
+use super::{CareBinding, Cell, Data, HeldAt, SlotObservation, SlotRecord};
 
 impl Ranged for SlotRecord {
     type Coordinate = PageOffset;
@@ -21,67 +18,36 @@ impl Ranged for SlotRecord {
     }
 }
 
-pub struct SlotStorage<const CAPACITY: usize>(RegionStorage<SlotRecord, CAPACITY>);
+pub type SlotStorage<const N: usize> = RegionStorage<SlotRecord, N>;
 
-impl<const CAPACITY: usize> SlotStorage<CAPACITY> {
-    pub const fn new() -> Self {
-        Self(RegionStorage::new())
+// The tree is unchanged between preflight and publication. Transfer removes
+// from a distinct Flat. Replacement preflights each output after the removals.
+pub(in crate::basis::flat) type SlotInsertion<'held> =
+    (Insertion<PageOffset>, Key<Option<FlatId>>, TurnScope<'held>);
+
+impl HeldAt {
+    fn in_space(self) -> Key<Option<FlatId>> {
+        self.key.local().in_scope(Some(self.flat()))
+    }
+
+    pub(in crate::basis::flat) fn lookup_mut(
+        self,
+        slots: &mut Space<Option<FlatId>, SlotRecord>,
+    ) -> Result<&mut SlotRecord, Error> {
+        slots
+            .get_mut(self.in_space())
+            .filter(|slot| slot.range.start() == self.start)
+            .ok_or(Error::Gone)
     }
 }
 
-impl<const CAPACITY: usize> Default for SlotStorage<CAPACITY> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// An exact insertion preflight for this uninterrupted Flat Turn. Rotations
-/// or removals invalidate the tree position.
-pub(in crate::basis::flat) struct SlotInsertion<'held> {
-    at: HeldAt,
-    pub(super) range: PageRange,
-    _turn: TurnScope<'held>,
-}
-
-impl SlotInsertion<'_> {
-    pub(in crate::basis::flat) fn at(&self) -> HeldAt {
-        self.at
-    }
-}
-
-pub(in crate::basis::flat) struct SlotIndex {
-    space: Space<FlatId, SlotRecord>,
-    last: Option<Generation>,
-}
-
-impl SlotIndex {
-    pub(in crate::basis::flat) fn new<const CAPACITY: usize>(
-        id: FlatId,
-        storage: &'static mut SlotStorage<CAPACITY>,
-    ) -> Result<Self, Error> {
-        Ok(Self {
-            space: Space::new(id, &mut storage.0).map_err(|_| Error::Capacity)?,
-            last: None,
-        })
-    }
-
-    pub(in crate::basis::flat) fn is_empty(&self) -> bool {
-        self.space.is_empty()
-    }
-
-    pub(in crate::basis::flat) fn recycle(&mut self, id: FlatId) {
-        assert!(self.is_empty());
-        self.space
-            .advance_empty_scope(id)
-            .expect("fully retired SlotRecord storage");
-        self.last = None;
-    }
-
+impl State {
     pub(in crate::basis::flat) fn original(&self, at: HeldAt) -> Result<&SlotRecord, Error> {
-        self.space
+        self.check_slot_scope(at)?;
+        self.slots
             .records()
-            .get(at.slot.0)
-            .filter(|slot| Self::matches(at, slot))
+            .get(at.in_space())
+            .filter(|slot| slot.range.start() == at.start)
             .ok_or(Error::Gone)
     }
 
@@ -89,84 +55,77 @@ impl SlotIndex {
         &mut self,
         at: HeldAt,
     ) -> Result<&mut SlotRecord, Error> {
-        self.space
-            .get_mut(at.slot.0)
-            .filter(|slot| Self::matches(at, slot))
-            .ok_or(Error::Gone)
+        self.check_slot_scope(at)?;
+        at.lookup_mut(&mut self.slots)
     }
 
-    fn matches(at: HeldAt, slot: &SlotRecord) -> bool {
-        at.in_scope(at.flat) && at.start == slot.range.start() && at.slot.1 == slot.serial
+    fn held_at(key: Key<Option<FlatId>>, slot: &SlotRecord) -> HeldAt {
+        HeldAt::at(
+            key.scope().expect("published Flat"),
+            (slot.range.start(), key.local()),
+        )
     }
 
-    fn held_at(key: Key<FlatId>, slot: &SlotRecord) -> HeldAt {
-        HeldAt {
-            flat: key.scope(),
-            start: slot.range.start(),
-            slot: SlotId(key, slot.serial),
-        }
+    pub(in crate::basis::flat) fn covering(
+        &self,
+        offset: PageOffset,
+    ) -> Option<(HeldAt, &SlotRecord)> {
+        let (key, slot) = self.slots.containing(offset)?;
+        Some((Self::held_at(key, slot), slot))
     }
 
     pub(in crate::basis::flat) fn containing(&self, offset: PageOffset) -> Option<SlotObservation> {
-        let (key, slot) = self.space.containing(offset)?;
+        let (held, slot) = self.covering(offset)?;
         Some(SlotObservation {
-            held: Self::held_at(key, slot),
+            held,
             range: slot.range,
             cell: slot.cell.id(),
             physical: slot.cell.physical(),
         })
     }
 
-    pub(in crate::basis::flat) fn lower_bound(
-        &self,
-        offset: PageOffset,
-    ) -> Option<(HeldAt, &SlotRecord)> {
-        let (key, slot) = self.space.lower_bound(offset)?;
+    pub(in crate::basis::flat) fn first_slot(&self) -> Option<(HeldAt, &SlotRecord)> {
+        let (key, slot) = self.slots.first()?;
         Some((Self::held_at(key, slot), slot))
     }
 
-    fn position(&self, range: PageRange) -> Result<Insertion, Error> {
-        self.space.position(range).map_err(|_| Error::Conflict)
-    }
-
-    pub(in crate::basis::flat) fn prepare<'held>(
+    pub(in crate::basis::flat) fn prepare_slot<'held>(
         &self,
         turn: TurnScope<'held>,
         range: PageRange,
     ) -> Result<SlotInsertion<'held>, Error> {
-        let serial = Generation::next(self.last).ok_or(Error::Exhausted)?;
-        self.position(range)?;
-        let key = self.space.records().next_key().map_err(reserve_error)?;
-        let at = HeldAt {
-            flat: key.scope(),
-            start: range.start(),
-            slot: SlotId(key, serial),
-        };
-        Ok(SlotInsertion {
-            at,
-            range,
-            _turn: turn,
-        })
+        Generation::next(self.issued()?).ok_or(Error::Exhausted)?;
+        let position = self.slots.position(range).map_err(|_| Error::Conflict)?;
+        let key = self.slots.records().next_key().map_err(reserve_error)?;
+        Ok((position, key, turn))
     }
 
-    pub(in crate::basis::flat) fn publish<'held>(
+    pub(in crate::basis::flat) fn publish_slot<'held>(
         &mut self,
         _turn: TurnScope<'held>,
-        insertion: SlotInsertion<'held>,
-        slot: SlotRecord,
+        (position, key, _): SlotInsertion<'held>,
+        cell: Cell,
+        request: Option<super::super::CareRequestId>,
     ) -> HeldAt {
-        let at = insertion.at;
-        let SlotId(key, serial) = at.slot;
-        assert_eq!(slot.range, insertion.range);
-        assert_eq!(slot.serial, serial);
-        assert_eq!(self.space.records().next_key(), Ok(key));
-        assert_eq!(Generation::next(self.last), Some(serial));
-        // A prior deletion can rotate the tree without advancing its issue serial.
-        let position = self
-            .position(slot.range)
-            .expect("preflighted SlotRecord interval");
-        self.space.publish(key, position, slot);
-        self.last = Some(serial);
+        // Every Recoverable placement begins under its original Care.
+        assert_eq!(self.recoverable(), Ok(request.is_some()));
+        let last = self
+            .instance
+            .as_mut()
+            .expect("preflighted Flat")
+            .issuance
+            .ready_mut()
+            .expect("open issuance");
+        let issued = Generation::next(*last).expect("preflighted Flat issuance");
+        let slot = SlotRecord {
+            range: position.range(),
+            cell,
+            care: request.map(CareBinding::new),
+            data: Data::empty(),
+        };
+        let at = Self::held_at(key, &slot);
+        self.slots.publish(key, position, slot);
+        *last = Some(issued);
         at
     }
 
@@ -188,7 +147,7 @@ impl SlotIndex {
             input_end = range.end();
         }
         let mut output_end = start;
-        let mut last = self.last;
+        let mut last = self.issued()?;
         for range in outputs {
             if output_end != range.start() || range.start() >= range.end() {
                 return Err(Error::Scope);
@@ -203,7 +162,7 @@ impl SlotIndex {
         // issuance count never exceeds the instance-wide count. Since at
         // least one more instance issuance is possible, deletion can reuse
         // every input slot. Recompute insertions after the actual removals.
-        self.space
+        self.slots
             .records()
             .check_reserve(O.saturating_sub(I))
             .map_err(reserve_error)
@@ -211,7 +170,8 @@ impl SlotIndex {
 
     pub(in crate::basis::flat) fn remove(&mut self, expected: HeldAt) -> Cell {
         let original = self.original(expected).expect("original SlotRecord");
-        assert!(matches!(original.disposition, Disposition::Plain(None)));
+        self.check_ordinary().expect("ordinary Slot");
+        assert!(original.care.is_none() && !original.data.has_pending());
         self.detach(expected)
     }
 
@@ -224,21 +184,18 @@ impl SlotIndex {
     ) -> Cell {
         let (expected, ticket) = exit.removal(content.as_ref());
         let original = self.original(expected).expect("original maintained Slot");
-        let care = match (&original.disposition, content) {
-            (Disposition::Plain(Some(care)), None) => care,
-            (Disposition::MaintainedData { care, data }, Some(_)) => {
-                assert!(!data.has_pending());
-                care
-            }
-            _ => unreachable!("preflighted disposition and its matching exit"),
-        };
+        // The exact result of a content transition is indispensable
+        // for every Recoverable exit, even after the publication closed.
+        assert_eq!(self.recoverable(), Ok(content.is_some()));
+        assert!(!original.data.has_pending());
+        let care = original.care.expect("preflighted original Care");
         assert_eq!(care.request(), ticket);
         assert!(care.receiver().is_none());
         self.detach(expected)
     }
 
     fn detach(&mut self, expected: HeldAt) -> Cell {
-        self.space.remove(expected.slot.0).cell
+        self.slots.remove(expected.in_space()).cell
     }
 }
 

@@ -18,10 +18,10 @@ use {
             flat::{
                 self, CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId,
                 CareRequestState, CareResult, CareSlice, ContentConfirmation, ContentEvidenceIssue,
-                ContentEvidencePermit, ContentEvidenceReceiver, ContentStorage, Flat, FlatId,
-                FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase, Publication,
-                RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver,
-                SlotOperation, SlotRequest, SlotResult, SlotStorage,
+                ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement,
+                FlatRight, FlatStorage, HeldAt, Phase, Publication, RECOVERY_ROLE_COUNT,
+                RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotOperation, SlotRequest,
+                SlotResult, SlotStorage,
                 data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec},
             },
             nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
@@ -81,7 +81,8 @@ fn tail_word(after_eviction: bool) -> u64 {
 
 static RECOVERY_ISSUE: RecoveryIssue = RecoveryIssue::new();
 static RECOVERY_ROLES: [RecoveryReceiver; ROLES] = [const { RecoveryReceiver::new() }; ROLES];
-static RECOVERY_RETURN: FlatRetirement = FlatRetirement::new();
+static DELETE_TARGET: RecoveryReceiver = RecoveryReceiver::new();
+static mut RECOVERY_RETURN: MaybeUninit<FlatRetirement> = MaybeUninit::uninit();
 static STAGE_RETURN: FlatRetirement = FlatRetirement::new();
 static mut SLOTS: [SlotStorage<1>; 2] = [const { SlotStorage::new() }; 2];
 static mut FLATS: [MaybeUninit<FlatStorage>; 2] = [const { MaybeUninit::uninit() }; 2];
@@ -144,7 +145,7 @@ impl NativeGrants {
 struct Confirmation {
     decision: DecisionId,
     evidence: Evidence,
-    recipient: Receiver<FlatId, ContentEvidencePermit>,
+    recipient: Receiver<FlatId, Spec>,
     receive: ReceiveId,
 }
 
@@ -160,7 +161,7 @@ fn confirm(
     authority: &RecoveryHolding,
     spec: Spec,
     index: usize,
-    supply: &'static PendPool<ContentEvidencePermit>,
+    supply: &'static PendPool<Spec>,
 ) -> Confirmation {
     let issuer = EVIDENCE[index].claim(supply).unwrap();
     let recipient = PROOFS[index].claim().unwrap();
@@ -247,10 +248,10 @@ unsafe fn drain(
     };
     assert_eq!(
         next(&mut cursor),
-        Ok(UseDiscovery::Accepted {
-            consumer: view.mapped_view.consumer(),
-            access: view.access
-        })
+        Ok(UseDiscovery::Found((
+            view.mapped_view.consumer(),
+            view.access
+        )))
     );
     owner
         .nest()
@@ -535,13 +536,13 @@ unsafe fn prepare_stage(
         .0;
     let stage_slot_request = STAGE_HOLD_REQUEST
         .prepare(
-            SlotOperation::HoldShared {
-                target: stage.id(),
-                at: page,
-                hold: stage_hold.reference(),
-                publication: stage_object.publication_id(),
-                cell: stage_cell,
-            },
+            SlotOperation::hold_shared(
+                stage.id(),
+                page,
+                stage_hold.reference(),
+                stage_object.publication_id(),
+                stage_cell,
+            ),
             Fast,
         )
         .unwrap();
@@ -678,7 +679,10 @@ fn publish_recovery(
         .unwrap_or_else(|(error, _)| panic!("Recoverable metadata: {error:?}"));
     let issuer = RECOVERY_ISSUE.claim(supply).unwrap();
     let recipients = RECOVERY_ROLES.each_ref().map(|slot| slot.claim().unwrap());
-    let delete_receiver = RECOVERY_RETURN.claim_recoverable().unwrap();
+    let retirement = FlatRetirement::with_recovery(&DELETE_TARGET).unwrap();
+    // The single successful claim owns this fixture's one initialization.
+    let retirement = unsafe { &mut *(&raw mut RECOVERY_RETURN) }.write(retirement);
+    let delete_receiver = retirement.delete_receiver().unwrap();
     let offer = pending.offer(&issuer).unwrap();
     let consents = core::array::from_fn(|position| {
         let (id, permit) = offer.terms(position).unwrap();
@@ -691,9 +695,9 @@ fn publish_recovery(
         }
     });
     let receipts = pending
-        .publish(&issuer, offer, consents, &RECOVERY_RETURN, Fast)
+        .publish(&issuer, offer, consents, retirement, Fast)
         .unwrap();
-    let (flat, delete) = RECOVERY_RETURN.resume().unwrap().unwrap();
+    let (flat, delete) = retirement.resume().unwrap().unwrap();
     let roles: [RecoveryHolding; ROLES] = core::array::from_fn(|position| {
         recipients[position]
             .read(receipts[position])
@@ -702,7 +706,7 @@ fn publish_recovery(
             .0
     });
     assert_eq!(
-        pending.publish(&issuer, offer, consents, &RECOVERY_RETURN, Fast),
+        pending.publish(&issuer, offer, consents, retirement, Fast),
         Ok(receipts)
     );
     issuer.acknowledge(offer, receipts).unwrap();

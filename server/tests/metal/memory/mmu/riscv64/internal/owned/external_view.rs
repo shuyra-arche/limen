@@ -19,7 +19,7 @@ use {
             self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest,
             UseStorage, derive_access,
         },
-        nest::{MemoRetirement, Placement, ViewProgress},
+        nest::{MemoRetirement, ViewProgress},
     },
     metal::memory::mmu::table::{TableBranch, TableStore},
     metal_riscv64::mmu::iommu::{table::Root, translation::Sv39},
@@ -305,7 +305,7 @@ pub(super) fn check(
     let device_access = |id| UseRequest::for_pier(deck, id, Rights::READ);
     let wrong_cpu = prepare(bytes, device_access(source.id()));
     assert_eq!(
-        unsafe { owner.map(Placement::Standalone, va, &DEVICE, wrong_cpu, Fast) },
+        unsafe { owner.map(None, va, &DEVICE, wrong_cpu, Fast) },
         Err(nest::Error::Cell(cell::Error::Scope))
     );
     DEVICE.cancel(wrong_cpu, Fast).unwrap();
@@ -318,7 +318,7 @@ pub(super) fn check(
             .unwrap();
         let wide = unsafe {
             owner.map(
-                Placement::Standalone,
+                None,
                 InternalAddress::new(ADDRESS - PAGE),
                 &PRIMARY,
                 primary,
@@ -351,8 +351,7 @@ pub(super) fn check(
     let primary = PRIMARY
         .prepare(cpu_physical, bytes, cpu_request, Fast)
         .unwrap();
-    let mapped_view =
-        unsafe { owner.map(Placement::Standalone, va, &PRIMARY, primary, Fast) }.unwrap();
+    let mapped_view = unsafe { owner.map(None, va, &PRIMARY, primary, Fast) }.unwrap();
     let inline = mapped_view;
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
@@ -415,7 +414,7 @@ pub(super) fn check(
     let original = nest.observe_view(first).unwrap();
     owner
         .nest()
-        .observe_view_retirement(first, original.revision, &FIRST_REMOVAL, Fast)
+        .observe_view_retirement(first, original.revision(), &FIRST_REMOVAL, Fast)
         .unwrap();
     // Reusing the issuer's receiver cannot change an already accepted grant.
     let prior_request = device_access(prior);
@@ -555,23 +554,33 @@ pub(super) fn check(
     assert_eq!(unsafe { pte.read_volatile() }, entry);
     assert_eq!(group::recover(nest, &mut native, deck, source), old_peer);
     smp::with_view_retirement_held(&FIRST_REMOVAL, first, || {
-        assert_eq!(
-            native.advance_view(first, Fast),
-            Err(nest::Error::Acquire(TurnAcquireError::Busy))
-        );
-        assert_eq!(unsafe { pte.read_volatile() }, 0);
-        let pending = nest.observe_view(first).unwrap();
-        assert_eq!(pending.phase, nest::ViewPhase::Removing);
-        assert_eq!(pending.access, original.access);
-        assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((2, 3)));
+        // The first call removes the real descriptor. A second Busy must
+        // use the same logical access, without another native unmap.
+        for _ in 0..2 {
+            assert_eq!(
+                native.advance_view(first, Fast),
+                Err(nest::Error::Acquire(TurnAcquireError::Busy))
+            );
+            assert_eq!(unsafe { pte.read_volatile() }, 0);
+            let pending = nest.observe_view(first).unwrap();
+            assert_eq!(pending.phase(), nest::ViewPhase::Removing);
+            assert_eq!(pending.access(), original.access());
+            assert_eq!(pending.range, original.range);
+            assert_eq!(pending.rights, original.rights);
+            assert_eq!(pending.revision(), original.revision());
+            assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((2, 3)));
+        }
     });
     assert_eq!(FIRST_REMOVAL.observe(first), Ok(None));
     assert_eq!(native.advance_view(first, Fast), Ok(ViewProgress::Removed));
     assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((2, 2)));
     let receipt = FIRST_REMOVAL.observe(first).unwrap().unwrap();
     assert_eq!(receipt.view, first);
-    assert_eq!(receipt.observed_revision, original.revision);
-    assert_eq!(receipt.access, original.access);
+    assert_eq!(receipt.observed_revision, original.revision());
+    assert_eq!(receipt.revision(), original.revision());
+    assert_eq!(receipt.access(), original.access());
+    assert_eq!(receipt.target_revision(), None);
+    assert_eq!(receipt.target_access(), None);
     assert_eq!(native.advance_view(first, Fast), Err(nest::Error::Gone));
     assert_eq!(FIRST_REMOVAL.observe(first), Ok(Some(receipt)));
     FIRST_REMOVAL.acknowledge(receipt).unwrap();
@@ -995,7 +1004,7 @@ pub(super) fn check(
     // Table supply / new effects must still honor that exact exclusion.
     let reused = owner.reserve_span(duty.range).unwrap();
     assert_eq!(
-        owner.missing_table(Placement::Reserved(reused), va, Fast),
+        owner.missing_table(Some(reused), va, Fast),
         Err(nest::Error::Conflict)
     );
     // Reallocate the returned bytes under a fresh Cell identity. The old
@@ -1040,34 +1049,13 @@ pub(super) fn check(
         .prepare(physical, bytes, cpu_request, Fast)
         .unwrap();
     assert_eq!(
-        unsafe {
-            owner.map(
-                Placement::Reserved(reused),
-                va,
-                &REOPEN_ACCESS,
-                access,
-                Fast,
-            )
-        },
+        unsafe { owner.map(Some(reused), va, &REOPEN_ACCESS, access, Fast,) },
         Err(nest::Error::Conflict)
     );
     assert_eq!(REOPEN_ACCESS.observe(), Ok(Some(access)));
     nest.settle_requester_exclusion(duty, source).unwrap();
-    assert!(
-        owner
-            .missing_table(Placement::Reserved(reused), va, Fast)
-            .is_ok()
-    );
-    let next = unsafe {
-        owner.map(
-            Placement::Reserved(reused),
-            va,
-            &REOPEN_ACCESS,
-            access,
-            Fast,
-        )
-    }
-    .unwrap();
+    assert!(owner.missing_table(Some(reused), va, Fast).is_ok());
+    let next = unsafe { owner.map(Some(reused), va, &REOPEN_ACCESS, access, Fast) }.unwrap();
     assert_eq!(
         unsafe { owner.advance_view(next, Fast) },
         Ok(ViewProgress::Active)
@@ -1104,7 +1092,7 @@ pub(super) fn check(
     owner.finish_release_span(reused).unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));
     metal::boot::treaty::write(
-        "PASS nest-device-projection same-mapping=1 closed-source=1 distinct-rights=1 retained-address=1 revoked=1 last-refund=1\n",
+        "PASS nest-device-projection same-mapping=1 closed-source=1 distinct-rights=1 retained-address=1 revoked=1 last-refund=1 unmap-once=1 busy-retries=2\n",
     );
     metal::boot::treaty::write(
         "PASS nest-projected-dma cpu-va-equals-iova=1 edu-read=1 read-only-denied=1 edu-write=1 revoke-before-observe=1 drain-held=1 partial-submit=1 original-refund=1\n",

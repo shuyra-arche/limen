@@ -175,13 +175,13 @@ fn prepare_closing_flat(
         .unwrap();
     let ticket = HOLD_REQUEST
         .prepare(
-            SlotOperation::HoldShared {
-                target: flat.id(),
+            SlotOperation::hold_shared(
+                flat.id(),
                 at,
-                hold: hold.reference(),
-                publication: object.publication_id(),
+                hold.reference(),
+                object.publication_id(),
                 cell,
-            },
+            ),
             Fast,
         )
         .unwrap();
@@ -209,11 +209,7 @@ impl ClosingFlat {
     fn arm(&self, cell: CellId) {
         let ticket = CLOSE_REQUEST
             .prepare(
-                SlotOperation::Release {
-                    source: self.held,
-                    release: self.release.reference(),
-                    receiver: &CELL_RETURN,
-                },
+                SlotOperation::release(self.held, self.release.reference(), &CELL_RETURN),
                 Fast,
             )
             .unwrap();
@@ -658,7 +654,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     let mut cursor = CELL_RETURN.closed_accesses(cell).unwrap();
     let accepted = (0..2).find_map(|_| match cursor.advance(Fast).unwrap() {
         UseDiscovery::More => None,
-        UseDiscovery::Accepted { consumer, access } => Some((consumer, access)),
+        UseDiscovery::Found(original) => Some(original),
         _ => panic!("original DMA registration"),
     });
     let (consumer, access) = accepted.unwrap();

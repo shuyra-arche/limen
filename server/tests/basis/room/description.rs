@@ -1,5 +1,5 @@
 //! The delivery fixture uses a logical Unit without a KernelBinding.
-use crate::basis::{room::{AdmissionId, Class, Error, Processors, RoomState},unit::UnitId};
+use crate::basis::{room::{AdmissionId, Error, Processors, RoomState},unit::UnitId};
 
 impl RoomState {
     pub(crate) fn submit_description(
@@ -7,6 +7,6 @@ impl RoomState {
         unit: UnitId,
         processors: Processors,
     ) -> Result<AdmissionId, Error> {
-        self.submit(unit, processors, Class::Ordinary)
+        self.submit(unit, processors, None)
     }
 }

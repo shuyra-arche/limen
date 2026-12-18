@@ -13,83 +13,20 @@ use crate::utils::{
 
 use super::Error;
 
-#[derive(Clone, Copy)]
-enum Admission {
-    Open,
-    Shut,
+// A published position is never vacant again. Releasing its only holding
+// cannot discard the revoker's independent observation.
+struct Spend {
+    permit: Option<AllocationPermit>,
+    revoked: bool,
 }
 
-enum State {
-    Vacant,
-    Held {
-        permit: AllocationPermit,
-        admission: Admission,
-    },
-    Exhausted {
-        admission: Admission,
-    },
-}
-
-impl State {
-    fn publish(&mut self, permit: AllocationPermit) -> Result<(), Error> {
-        match self {
-            Self::Vacant => {
-                *self = Self::Held {
-                    permit,
-                    admission: Admission::Open,
-                };
-                Ok(())
-            }
-            Self::Held { .. } => Err(Error::Installed),
-            Self::Exhausted { .. } => Err(Error::Exhausted),
-        }
-    }
-
+impl Spend {
     fn resolve(&self) -> Result<AllocationPermit, Error> {
-        match self {
-            Self::Vacant => Err(Error::Receiver),
-            Self::Held {
-                permit,
-                admission: Admission::Open,
-            } => Ok(*permit),
-            Self::Held {
-                admission: Admission::Shut,
-                ..
-            } => Err(Error::Revoked),
-            Self::Exhausted { .. } => Err(Error::Exhausted),
+        let permit = self.permit.ok_or(Error::Exhausted)?;
+        if self.revoked {
+            return Err(Error::Revoked);
         }
-    }
-
-    fn revoke(&mut self) -> Result<(), Error> {
-        match self {
-            Self::Vacant => Err(Error::Receiver),
-            Self::Held { admission, .. } | Self::Exhausted { admission } => {
-                *admission = Admission::Shut;
-                Ok(())
-            }
-        }
-    }
-
-    fn revoked(&self) -> Result<bool, Error> {
-        match self {
-            Self::Vacant => Err(Error::Receiver),
-            Self::Held { admission, .. } | Self::Exhausted { admission } => {
-                Ok(matches!(admission, Admission::Shut))
-            }
-        }
-    }
-
-    fn release(&mut self) -> Result<(), Error> {
-        match self {
-            Self::Vacant => Err(Error::Receiver),
-            Self::Held { admission, .. } => {
-                *self = Self::Exhausted {
-                    admission: *admission,
-                };
-                Ok(())
-            }
-            Self::Exhausted { .. } => Err(Error::Exhausted),
-        }
+        Ok(permit)
     }
 }
 
@@ -98,7 +35,7 @@ impl State {
 /// descendants or persistent uses. Admission and holding share this Turn.
 pub struct InitialSpend {
     permit_slot: AllocationPermitSlot,
-    record: TurnLock<State>,
+    record: TurnLock<Option<Spend>>,
 }
 
 /// Preallocated receiving fields of the actual spending and close owners.
@@ -141,7 +78,7 @@ impl InitialSpend {
     const fn with_permit(permit_slot: AllocationPermitSlot) -> Self {
         Self {
             permit_slot,
-            record: TurnLock::new(State::Vacant),
+            record: TurnLock::new(None),
         }
     }
 
@@ -172,7 +109,17 @@ impl InitialSpend {
         plan.acquire(mode, |held| {
             let permit = allowance.issue_initial_permit(held, &self.permit_slot, limit)?;
             let receiver = held.access(&self.record).expect("initial InitialSpend");
-            receiver.publish(permit)?;
+            if let Some(original) = receiver {
+                return Err(if original.permit.is_some() {
+                    Error::Installed
+                } else {
+                    Error::Exhausted
+                });
+            }
+            *receiver = Some(Spend {
+                permit: Some(permit),
+                revoked: false,
+            });
             *roles.spending = Some(Handle { position: self });
             *roles.closing = Some(Revoker { position: self });
             Ok(())
@@ -193,11 +140,16 @@ pub struct Revoker {
 
 impl Revoker {
     pub fn revoke(&self) -> Result<(), Error> {
-        self.position.record.acquire(|state| state.revoke())?
+        self.position.record.acquire(|state| {
+            state.as_mut().ok_or(Error::Receiver)?.revoked = true;
+            Ok(())
+        })?
     }
 
     pub fn revoked(&self) -> Result<bool, Error> {
-        self.position.record.acquire(|state| state.revoked())?
+        self.position
+            .record
+            .acquire(|state| Ok(state.as_ref().ok_or(Error::Receiver)?.revoked))?
     }
 }
 
@@ -210,12 +162,16 @@ pub struct Handle {
 
 impl Handle {
     fn discover(self) -> Result<AllocationPermit, Error> {
-        self.position.record.acquire(|state| state.resolve())?
+        self.position
+            .record
+            .acquire(|state| state.as_ref().ok_or(Error::Receiver)?.resolve())?
     }
 
     fn resolve(self, held: &mut TurnAccess<'_>) -> Result<AllocationPermit, Error> {
         held.access(&self.position.record)
             .ok_or(Error::Protection)?
+            .as_ref()
+            .ok_or(Error::Receiver)?
             .resolve()
     }
 
@@ -350,6 +306,10 @@ impl Handle {
     /// End the one external holding. Existing Allocator obligations remain
     /// in their original construction and source records.
     pub fn release(self) -> Result<(), Error> {
-        self.position.record.acquire(|state| state.release())?
+        self.position.record.acquire(|state| {
+            let original = state.as_mut().ok_or(Error::Receiver)?;
+            original.permit.take().ok_or(Error::Exhausted)?;
+            Ok(())
+        })?
     }
 }

@@ -3,7 +3,7 @@ use core::{ptr, time::Duration};
 use {
     crate::{
         basis::{
-            room::{FundId, Occupancy, PeriodKey, PeriodRecord, PeriodSettlement, Room, Schedule},
+            room::{FundId, Occupancy, PeriodKey, PeriodSettlement, Room, Schedule},
             sign::{Sign, SignId},
         },
         cross::{
@@ -34,7 +34,7 @@ pub struct FundConfig<'clock> {
 /// Rejection leaves the original comparator and its effects with the caller.
 pub struct FundEstablishFailure<'clock> {
     pub timer: &'clock mut dyn StopTimer<Failure = StopFailure>,
-    pub periods: &'static mut [PeriodRecord],
+    pub periods: &'static mut [Option<PeriodSettlement>],
     pub reason: FundError,
 }
 
@@ -49,7 +49,7 @@ pub struct PreparedFund<'clock> {
     timing: LocalTiming<'clock>,
     schedule: Schedule<'clock>,
     stop: StopBounds,
-    periods: &'static mut [PeriodRecord],
+    periods: &'static mut [Option<PeriodSettlement>],
     comparator: &'clock mut dyn StopTimer<Failure = StopFailure>,
     sign: SignId,
 }
@@ -77,7 +77,7 @@ impl<'clock> PreparedFund<'clock> {
         timing: LocalTiming<'clock>,
         config: FundConfig<'clock>,
         sign: &'clock Sign<'clock, N, Occupancy>,
-        periods: &'static mut [PeriodRecord],
+        periods: &'static mut [Option<PeriodSettlement>],
     ) -> Result<Self, FundEstablishFailure<'clock>> {
         let schedule = Schedule::new(
             &timing,
@@ -121,7 +121,7 @@ impl<'clock> PreparedFund<'clock> {
         self,
     ) -> (
         &'clock mut dyn StopTimer<Failure = StopFailure>,
-        &'static mut [PeriodRecord],
+        &'static mut [Option<PeriodSettlement>],
     ) {
         (self.comparator, self.periods)
     }
@@ -237,28 +237,16 @@ fn attach(
             return Err(Error::Protection);
         }
         let state = held.access(&room.state).expect("original Room");
-        let position = state.attachment_position(processor).map_err(Error::from)?;
-        let id = room.fund_identity(position);
+        let id = state.fund_position(processor).map_err(Error::from)?;
         let prepared = original.take().expect("original unaccepted Fund");
-        let link = binding.map(|binding| binding.original.id);
-        if link.is_some() {
-            state.attach_fund_in(
-                processor,
-                id,
-                prepared.schedule,
-                prepared.sign,
-                prepared.periods,
-                link,
-            );
-        } else {
-            state.attach_fund(
-                processor,
-                id,
-                prepared.schedule,
-                prepared.sign,
-                prepared.periods,
-            );
-        }
+        state.attach_fund(
+            processor,
+            id,
+            prepared.schedule,
+            prepared.sign,
+            prepared.periods,
+            binding.map(|binding| binding.link()),
+        );
         local
             .accounting()
             .attach(prepared.comparator, prepared.timing, prepared.stop, native);
@@ -291,7 +279,7 @@ pub fn begin_fund_detach(room: &Room, fund: FundId) -> Result<(), FundError> {
 /// period record retains its immutable account until its owner reuses it.
 pub struct DetachedFund {
     pub comparator: &'static mut dyn StopTimer<Failure = StopFailure>,
-    pub periods: &'static mut [PeriodRecord],
+    pub periods: &'static mut [Option<PeriodSettlement>],
 }
 
 /// Retire a fully settled finite schedule on its original dispatcher.

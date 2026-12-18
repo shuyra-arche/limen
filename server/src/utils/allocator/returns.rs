@@ -107,12 +107,7 @@ pub struct Returned {
     pub physical: PhysicalRange,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Pending {
-    Found(ReturnId),
-    More,
-    End,
-}
+pub type Pending = crate::utils::index::Discovery<ReturnId>;
 
 impl Allocator {
     pub(super) fn return_state(&self, id: ReturnId) -> Result<&TurnLock<State>, Error> {

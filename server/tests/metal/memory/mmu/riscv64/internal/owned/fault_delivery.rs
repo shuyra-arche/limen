@@ -390,7 +390,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             // The issuing hart keeps this borrowed window alive until the
             // synchronous fault_work hands back the owned Span.
             let window = unsafe {
-                &*core::ptr::with_exposed_provenance::<limen_server::basis::flat::RecoveryWindow<'_>>(
+                &*core::ptr::with_exposed_provenance::<limen_server::basis::flat::RecoveryWindow>(
                     borrowed,
                 )
             };
@@ -508,10 +508,16 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
         }
         Step::Deliver => {
             let leave = LEAVE.acquire(|s| s.unwrap()).unwrap();
-            let r = Stopped::discover(&exec.units, &exec.room, &exec.dispatchers, leave)
-                .unwrap()
-                .deliver_peer(slot, smp::fault_sign(), Fast);
+            let stopped =
+                Stopped::discover(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
+            let r = stopped.deliver_peer(slot, smp::fault_sign(), Fast);
             if let Ok(attempt) = r {
+                // Replaying this leave must reuse its notice and cannot
+                // reserve another request, holding use or queue cell.
+                assert_eq!(
+                    stopped.deliver_peer(slot, smp::fault_sign(), Fast),
+                    Ok(attempt)
+                );
                 let previous = LAST_DELIVERED
                     .acquire(|old| old.replace(leave.unit()))
                     .unwrap();
@@ -526,7 +532,9 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
             let stopped =
                 Stopped::discover(&exec.units, &exec.room, &exec.dispatchers, original).unwrap();
+            let attempt = ORIGINAL.request_for(original.unit()).unwrap().unwrap();
             stopped.arm(smp::fault_sign()).unwrap();
+            assert_eq!(ORIGINAL.request_for(original.unit()), Ok(Some(attempt)));
         }
         Step::Redeliver => {
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
@@ -540,6 +548,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                     Err(fault_protocol::Error::Gone)
                 );
                 assert_eq!(ORIGINAL.request(), Ok(Some(successor)));
+                assert_eq!(ORIGINAL.request_for(original.unit()), Ok(Some(successor)));
             }
             RESULT
                 .acquire(|s| assert!(s.replace(next).is_none()))
@@ -600,7 +609,9 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 assert_eq!(exec.dispatchers.pending_leave(), Ok(None));
                 assert_eq!(ORIGINAL.request(), Ok(Some(attempt)));
             }
+            let attempt = ORIGINAL.request_for(original.unit()).unwrap().unwrap();
             let next = parked.resume(&exec.dispatchers, smp::fault_sign()).unwrap();
+            assert_eq!(ORIGINAL.request_for(original.unit()), Ok(Some(attempt)));
             assert_eq!(ORIGINAL.restoring(), Ok(None));
             if let Some(value) = expected {
                 let next = next.expect("original frame re-entered");
@@ -617,6 +628,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, next).unwrap();
                 ending::finish_end(&exec.units, &exec.room, next.unit()).unwrap();
                 assert_eq!(exec.units.reap(next.unit()), Ok(End::Returned { value }));
+                assert_eq!(ORIGINAL.request_for(next.unit()), Ok(None));
                 LEAVE.acquire(|s| s.take().unwrap()).unwrap();
                 if let Some(cage) = USER_OWNER.acquire(Option::take).unwrap() {
                     cage.begin_close().unwrap();
@@ -736,7 +748,7 @@ pub(super) fn check_user(
     peer: (nest::DeckId, Permit),
     range: limen_treaty::model::NestRange,
     reserve: pend::HoldingAccess<NestReserve>,
-    source: &limen_server::basis::flat::RecoveryWindow<'_>,
+    source: &limen_server::basis::flat::RecoveryWindow,
     supply: (
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
@@ -797,15 +809,15 @@ pub(super) fn check_user(
         assert_ne!(Some(attempt), previous);
         let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
         assert_eq!(queue.receive(claim), Ok(notice));
-        assert_eq!(notice.attempt, attempt);
-        assert_eq!(notice.target.span, span);
-        assert_eq!(notice.target.deck, peer.0);
+        assert_eq!(notice.attempt(), attempt);
+        assert_eq!(notice.target().span, span);
+        assert_eq!(notice.target().deck, peer.0);
         let (_, pc, address) = access.fault();
         assert_eq!(
             (
                 notice.pc.get(),
-                notice.target.address.get(),
-                notice.target.access
+                notice.target().address.get(),
+                notice.target().access
             ),
             (pc, address, rights)
         );
@@ -914,10 +926,10 @@ pub(super) fn check(
     smp::fault_work(Step::RejectDelivery(FaultReason::DeliveryUnavailable));
     smp::fault_work(start);
     let (claim, old) = queue.claim(pull, Fast).unwrap().unwrap();
-    assert_eq!(old.attempt, first);
-    assert_eq!(old.target.deck, peer.0);
+    assert_eq!(old.attempt(), first);
+    assert_eq!(old.target().deck, peer.0);
     assert_eq!(old.pc.get(), (&raw const n14_delivery_load).addr() as u64);
-    assert_eq!(old.target.address.get(), page + 8);
+    assert_eq!(old.target().address.get(), page + 8);
     assert_eq!(old.deadline, first_deadline);
     let bytes = queue.descriptor(claim).unwrap();
     assert_eq!(&bytes[..8], &[1, 13, 0, 0, 0, 0, 0, 0]);
@@ -940,7 +952,7 @@ pub(super) fn check(
     assert_ne!(other, first);
     smp::fault_work(Step::End(None));
     let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
-    assert_eq!(notice.attempt, other);
+    assert_eq!(notice.attempt(), other);
     queue.receive(claim).unwrap();
     for r in [first, other] {
         nest.acknowledge_recovery(r, nest::RecoveryDecision::Cancelled)
@@ -984,7 +996,7 @@ pub(super) fn check(
         let request = deliver().unwrap();
         let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
         assert_eq!(queue.receive(claim), Ok(notice));
-        assert_eq!(notice.attempt, request);
+        assert_eq!(notice.attempt(), request);
         smp::fault_work(Step::Park);
         smp::fault_work(Step::Wake(false));
         assert_eq!(nest.retry_recovery(request, Fast), Err(nest::Error::Scope));
@@ -994,13 +1006,12 @@ pub(super) fn check(
         assert_ne!(successor, request);
         assert_eq!(nest.recovery_decision(request), Err(nest::Error::Gone));
         let (claim, updated) = queue.claim(pull, Fast).unwrap().unwrap();
-        assert_eq!(
-            updated,
-            nest::FaultNotice {
-                attempt: successor,
-                ..notice
-            }
-        );
+        assert_eq!(updated.attempt(), successor);
+        assert_eq!(updated.target(), notice.target());
+        assert_eq!(updated.occupancy, notice.occupancy);
+        assert_eq!(updated.cause, notice.cause);
+        assert_eq!(updated.pc, notice.pc);
+        assert_eq!(updated.deadline, notice.deadline);
         assert_eq!(queue.receive(claim), Ok(updated));
         publication(Some(successor), &mut |active| {
             if active {
@@ -1015,7 +1026,7 @@ pub(super) fn check(
         });
     }
     metal::boot::treaty::write(
-        "PASS fault-continuation original-leave=1 wait=1 early-expiry-denied=1 cancellation=1 stale-wake-denied=1 original-instruction=1 deadline=1 retry=1 full-preserves-attempt=1 publish-before-arm=1 foreign-sign-denied=1\n",
+        "PASS fault-continuation original-leave=1 wait=1 early-expiry-denied=1 cancellation=1 stale-wake-denied=1 original-instruction=1 deadline=1 retry=1 full-preserves-attempt=1 publish-before-arm=1 foreign-sign-denied=1 replay=1 notice-terms=1\n",
     );
     smp::fault_work(Step::Start(nest, peer.0, peer.1, previous, page + 8));
     assert_eq!(deliver(), Err(fault_protocol::Error::Gone));

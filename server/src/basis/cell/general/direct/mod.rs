@@ -6,7 +6,7 @@ use crate::basis::cell::{
 };
 use crate::basis::pend::{
     CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PreparedUse, RegisteredUse,
-    Registration, UseTarget,
+    Registration,
 };
 use metal::model::ByteLength;
 
@@ -131,8 +131,8 @@ impl ByteRequest {
             {
                 return Err(Error::Scope);
             }
-            let target = Self::target(id);
-            let use_edge = authority.prepare_use(held, target.0)?;
+            let target = id.consumer::<Self>();
+            let use_edge = authority.prepare_use(held, target)?;
             let access = input.accept_direct(held, target, self, &use_edge)?;
             let registration = use_edge.publish(held);
             *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
@@ -211,7 +211,7 @@ impl ByteRequest {
                 let mut locked = cell.slot().locked(held);
                 let slot = cell.state(&mut locked)?.general_mut()?;
                 let record = slot.record()?;
-                if record.admission != Admission::Open {
+                if record.admission.state != Admission::Open {
                     return Err(Error::Shut);
                 }
                 let GeneralMaterial::Retained(storage) = &record.storage else {
@@ -225,9 +225,9 @@ impl ByteRequest {
                 }
                 slot.uses.direct_position(cell.id())?
             };
-            let target = Self::target(id);
-            let control_use = authority.prepare_use(held, target.0)?;
-            let physical_use = physical.prepare_use(held, target.0)?;
+            let target = id.consumer::<Self>();
+            let control_use = authority.prepare_use(held, target)?;
+            let physical_use = physical.prepare_use(held, target)?;
             PreparedUse::check_group(held, [&control_use, &physical_use].into_iter())?;
 
             let access = {
@@ -241,7 +241,7 @@ impl ByteRequest {
             };
             let registration = control_use.publish(held);
             let physical = physical_use.publish(held);
-            let access = AdoptedUse::direct(cell.slot(), access, audience, physical);
+            let access = AdoptedUse::direct(cell, access, audience, physical);
             *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
                 access,
                 registration,
@@ -252,17 +252,6 @@ impl ByteRequest {
             });
             Ok(id)
         })?
-    }
-
-    fn target(id: UseId) -> UseConsumer {
-        let key = id.0;
-        let cell = key.scope();
-        UseConsumer(UseTarget::new::<Self>(
-            cell.slot,
-            cell.generation,
-            key.slot(),
-            key.generation(),
-        ))
     }
 
     pub fn shut(&self) -> Result<(), Error> {
@@ -336,7 +325,7 @@ impl ByteRequest {
             // This registration reserves the complete original Cell against
             // other hardware/software uses. The constructor initialized RAM.
             p.access
-                .finish_locked(&mut cell, Self::target(id), p.extent, p.rights, None)?;
+                .finish_locked(&mut cell, id.consumer::<Self>(), p.extent, p.rights, None)?;
             let result = match p.operation.filter(|_| run) {
                 Some(Operation::Read) => Outcome::Read(unsafe { bytes.read_byte() }),
                 Some(Operation::Write(byte)) => {
@@ -397,7 +386,7 @@ impl ByteRequest {
         id: UseId,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        if consumer != Self::target(id) {
+        if consumer != id.consumer::<Self>() {
             return Err(Error::Scope);
         }
         let slot = cursor.slot();

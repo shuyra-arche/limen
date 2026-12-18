@@ -9,7 +9,10 @@ use core::{
 use crate::utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnPin, TurnPlan};
 
 use super::super::{Directory, Error, GroupRecord, Pool, SourceError};
-use super::{Claim, DestructionReceipt, Occupied, Publication, Slot, SlotPosition, State};
+use super::{
+    Claim, DestructionReceipt, Discovery, Occupied, Publication, Slot, SlotCursor, SlotPosition,
+    State,
+};
 
 /// Fixed admission cap on simultaneous owners of a stable object, including
 /// its base owner. It is independent of the Pool's supplied directory and slots.
@@ -32,22 +35,6 @@ pub(crate) enum StablePhase {
     Published,
     Detached,
 }
-
-/// Position of a bounded discovery pass over actual mapped groups. It
-/// does not retain a group, publication, or obligation.
-#[derive(Default)]
-pub(crate) struct ManagedCursor {
-    group: usize,
-    slot: usize,
-}
-
-pub(crate) enum ManagedDiscovery<'pool> {
-    Found(StableKey<'pool>),
-    More,
-    End,
-}
-
-const MANAGED_SCAN_LIMIT: usize = 64;
 
 fn managed_phase(account: usize) -> Option<StablePhase> {
     if account & POOL_OWNED == 0 {
@@ -535,47 +522,27 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
     /// examined slot consumes one unit of the bounded budget.
     pub(crate) fn discover_managed<'pool>(
         &'pool self,
-        cursor: &mut ManagedCursor,
+        cursor: &mut SlotCursor,
         budget: usize,
         mut select: impl FnMut(&T, StablePhase) -> bool,
-    ) -> Result<ManagedDiscovery<'pool>, Error> {
+    ) -> Result<Discovery<StableKey<'pool>>, Error> {
         self.state
             .attempt(|directory| {
-                for _ in 0..budget.min(MANAGED_SCAN_LIMIT) {
-                    if cursor.group >= directory.extent {
-                        *cursor = ManagedCursor::default();
-                        return ManagedDiscovery::End;
-                    }
-                    let group = cursor.group;
-                    if let Some(GroupRecord::Open(record)) = &directory.groups[group].record
-                        && cursor.slot < record.geometry.slots
-                    {
-                        let index = cursor.slot;
-                        cursor.slot += 1;
-                        // The original directory keeps the group mapped.
-                        let slot = unsafe { record.slot(index).as_ref() };
-                        if let State::Published(publication) = slot.state.get() {
-                            // Reclaim and reuse both require this directory Turn.
-                            let stable = unsafe { &*slot.value.get().cast::<Stable<T>>() };
-                            if let Some(phase) =
-                                managed_phase(stable.references.load(Ordering::Acquire))
-                                && select(&stable.value, phase)
-                            {
-                                return ManagedDiscovery::Found(
-                                    StableLocator {
-                                        pool: self,
-                                        position: PublishedSlot::new(group, index, publication),
-                                    }
-                                    .key(),
-                                );
-                            }
+                cursor.find(directory, budget, |group, index, slot| {
+                    let State::Published(publication) = slot.state.get() else {
+                        return None;
+                    };
+                    // Reclaim and reuse both require this directory Turn.
+                    let stable = unsafe { &*slot.value.get().cast::<Stable<T>>() };
+                    let phase = managed_phase(stable.references.load(Ordering::Acquire))?;
+                    select(&stable.value, phase).then(|| {
+                        StableLocator {
+                            pool: self,
+                            position: PublishedSlot::new(group, index, publication),
                         }
-                    } else {
-                        cursor.group += 1;
-                        cursor.slot = 0;
-                    }
-                }
-                ManagedDiscovery::More
+                        .key()
+                    })
+                })
             })
             .map_err(|error| match error {
                 TurnAcquireError::Busy => Error::Busy,

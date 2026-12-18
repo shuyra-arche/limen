@@ -1,79 +1,28 @@
 //! Generational Deck slots and original index placement.
-use super::{Deck, DeckGate, DeckId, Error, NestId};
-use crate::utils::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot};
+use super::{Deck, DeckId, Decks, Error, NestId, Phase};
+use crate::utils::identity::treaty::{Key, Slot, TableStorage};
 
-pub struct DeckStorage<const N: usize> {
-    pub(super) records: [Entry<Deck>; N],
-}
-impl<const N: usize> DeckStorage<N> {
-    pub const fn new() -> Self {
-        Self {
-            records: [const { Entry::EMPTY }; N],
-        }
-    }
-}
-impl<const N: usize> Default for DeckStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type DeckStorage<const N: usize> = TableStorage<Deck, N>;
 
-pub(super) struct DeckIndex {
-    pub(super) records: GenerationTable<'static, usize, Deck>,
-    pub(super) live: usize,
-    pub(super) cursor: usize,
-}
-impl DeckIndex {
-    pub(super) fn new<const N: usize>(storage: &'static mut DeckStorage<N>) -> Result<Self, Error> {
-        let scope = core::ptr::from_ref(storage).addr();
-        Ok(Self {
-            records: GenerationTable::new(scope, &mut storage.records)
-                .map_err(|_| Error::Capacity)?,
-            live: 0,
-            cursor: 0,
-        })
-    }
+impl Decks {
     pub(super) fn next_id(&self, nest: NestId) -> Result<DeckId, Error> {
-        let key = self.records.next_key().map_err(|error| match error {
-            ReserveError::IdentityExhausted => Error::Exhausted,
-            _ => Error::Capacity,
-        })?;
-        Ok(DeckId::at(nest, Key::new((), key.slot(), key.generation())))
+        DeckId::next(nest, &self.records)
     }
     pub(super) fn publish(&mut self, id: DeckId, custody: Option<Slot>) {
-        let key = self.key(id);
-        let reservation = self.records.reserve().expect("preflighted Deck");
-        assert_eq!(reservation.key(), key);
-        assert!(
-            self.records
-                .publish(
-                    reservation,
-                    Deck {
-                        custody,
-                        gate: DeckGate::new(),
-                        links: 0,
-                        link_head: None,
-                        views: crate::basis::nest::view::Members::new(),
-                    }
-                )
-                .is_ok()
+        let key = id.local();
+        self.records.publish_next(
+            key,
+            Deck {
+                custody,
+                phase: Phase::Living,
+                prepared: 0,
+                published: 0,
+                links: super::Members::new(),
+                views: super::Members::new(),
+            },
         );
-        self.live += 1;
     }
-    pub(super) fn publish_empty(&mut self, id: DeckId) {
-        self.publish(id, None);
-    }
-    pub(super) fn settle(&mut self, key: Key<usize>) {
-        self.records.detach(key).expect("original withdrawn Deck");
-        let (done, _) = self.records.reclaim(key).expect("detached Deck");
-        self.records.release(done).expect("original Deck slot");
-        self.live -= 1;
-    }
-    pub(super) fn is_empty(&self) -> bool {
-        self.live == 0
-    }
-    pub(super) fn key(&self, id: DeckId) -> Key<usize> {
-        let key = id.directory_position();
-        Key::new(self.records.scope(), key.slot(), key.generation())
+    pub(super) fn release(&mut self, key: Key<()>) {
+        self.records.remove_settled(key).expect("settled Deck");
     }
 }

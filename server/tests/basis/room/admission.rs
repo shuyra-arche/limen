@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::basis::{
-    room::{Class, LeaveDestination, Participants, Processors},
+    room::{LeaveDestination, Participants, Processors},
     unit::room_units,
 };
 use metal::processor::treaty::ProcessorId;
@@ -24,30 +24,25 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
     let (_foreign_pool, [foreign]) = room_units::<1>();
     assert_ne!(foreign.scope(), u0.scope());
     assert_eq!(
-        state.submit(foreign, Processors::Any, Class::Ordinary),
+        state.submit(foreign, Processors::Any, None),
         Err(Error::Gone)
     );
-    assert!(state.admissions.tree.is_empty());
+    assert!(state.admissions.entries.tree().is_empty());
     let initial = [u3, u1, u5, u0, u6, u2, u4];
     for unit in initial {
-        state
-            .submit(unit, Processors::Any, Class::Ordinary)
-            .unwrap();
+        state.submit(unit, Processors::Any, None).unwrap();
     }
-    assert_eq!(state.admissions.tree.len(), 7);
+    assert_eq!(state.admissions.entries.records().len(), 7);
     assert_eq!(
-        state.submit(overflow, Processors::Any, Class::Ordinary),
+        state.submit(overflow, Processors::Any, None),
         Err(Error::Capacity)
     );
-    assert_eq!(
-        state.submit(u3, Processors::Any, Class::Ordinary),
-        Err(Error::Busy)
-    );
+    assert_eq!(state.submit(u3, Processors::Any, None), Err(Error::Busy));
 
     // The insertion order produces a root with two children. Removing it
     // exercises successor transplant through the same production index.
-    let root = state.admissions.tree.root().unwrap();
-    let link = state.admissions.tree.link(root);
+    let root = state.admissions.entries.tree().root().unwrap();
+    let link = state.admissions.entries.tree().link(root);
     assert!(link.left.is_some() && link.right.is_some());
     let root_unit = state.admissions.get(root).unit;
     assert_eq!(root_unit, u3);
@@ -59,13 +54,11 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
         state.withdraw_unstarted(unit, original).unwrap();
         assert!(!state.admitted(unit));
     }
-    assert_eq!(state.admissions.tree.len(), 3);
+    assert_eq!(state.admissions.entries.records().len(), 3);
     assert_eq!(state.check_candidate_ready(stale), Err(Error::Busy));
 
     for (unit, original) in removed {
-        let replacement = state
-            .submit(unit, Processors::Any, Class::Ordinary)
-            .unwrap();
+        let replacement = state.submit(unit, Processors::Any, None).unwrap();
         assert_ne!(replacement, original);
     }
 
@@ -73,7 +66,7 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
     let mut maximum = 0;
     for unit in [u6, u2, u4, u3, u0, u5, u1] {
         let mut checks = 0;
-        let found = state.admissions.tree.find(|slot| {
+        let found = state.admissions.entries.tree().find(|slot| {
             checks += 1;
             unit.index_key()
                 .cmp(&state.admissions.get(slot).unit.index_key())
@@ -95,16 +88,14 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
             .unwrap();
         state.commit_leave(occupied).unwrap();
     }
-    assert_eq!(state.admissions.tree.len(), 0);
-    assert!(state.admissions.tree.is_empty());
+    assert_eq!(state.admissions.entries.records().len(), 0);
+    assert!(state.admissions.entries.tree().is_empty());
     assert_eq!(state.candidate(processor), Ok(None));
 
-    let final_admission = state
-        .submit(overflow, Processors::Any, Class::Ordinary)
-        .unwrap();
+    let final_admission = state.submit(overflow, Processors::Any, None).unwrap();
     assert!(state.admitted(overflow));
     state.withdraw_unstarted(overflow, final_admission).unwrap();
-    assert!(state.admissions.tree.is_empty());
+    assert!(state.admissions.entries.tree().is_empty());
 }
 
 #[test]
@@ -118,21 +109,16 @@ fn final_admission_ordinal_does_not_block_original_settlement() {
     );
     state.attach(processor).unwrap();
     state.admissions.next = Some(AdmissionId(NonZeroU64::MAX));
-    let admission = state
-        .submit(unit, Processors::Any, Class::Ordinary)
-        .unwrap();
+    let admission = state.submit(unit, Processors::Any, None).unwrap();
     assert_eq!(admission, AdmissionId(NonZeroU64::MAX));
-    let free = state.admissions.free;
+    let free = state.admissions.entries.records().vacant();
+    assert_eq!(state.submit(unit, Processors::Any, None), Err(Error::Busy));
     assert_eq!(
-        state.submit(unit, Processors::Any, Class::Ordinary),
-        Err(Error::Busy)
-    );
-    assert_eq!(
-        state.submit(other, Processors::Any, Class::Ordinary),
+        state.submit(other, Processors::Any, None),
         Err(Error::IdentityExhausted)
     );
-    assert_eq!(state.admissions.free, free);
-    assert_eq!(state.admissions.tree.len(), 1);
+    assert_eq!(state.admissions.entries.records().vacant(), free);
+    assert_eq!(state.admissions.entries.records().len(), 1);
 
     let candidate = state.nominate(processor).unwrap().unwrap();
     let original = state.occupy_candidate(candidate, false).unwrap();
@@ -140,10 +126,10 @@ fn final_admission_ordinal_does_not_block_original_settlement() {
         .request_leave(original, LeaveDestination::RELEASE)
         .unwrap();
     state.commit_leave(original).unwrap();
-    assert!(state.admissions.tree.is_empty());
+    assert!(state.admissions.entries.tree().is_empty());
     assert_eq!(state.commit_leave(original), Err(Error::Gone));
     assert_eq!(
-        state.submit(unit, Processors::Any, Class::Ordinary),
+        state.submit(unit, Processors::Any, None),
         Err(Error::IdentityExhausted)
     );
     assert_eq!(state.candidate(processor), Ok(None));
@@ -158,34 +144,29 @@ fn duplicate_then_fund_then_supply_errors_leave_the_original_ready() {
         Box::leak(Box::new(Admissions::<1>::new())),
         Box::leak(Box::new(Participants::<1>::new())),
     );
-    let absent = crate::basis::room::FundId {
-        room: unit.scope(),
-        participant: state.attachment_position(processor).unwrap(),
-    };
+    let absent = state.fund_position(processor).unwrap();
     state.attach(processor).unwrap();
     state.admissions.next = Some(AdmissionId(NonZeroU64::MAX));
-    let original = state
-        .submit(unit, Processors::Any, Class::Ordinary)
-        .unwrap();
+    let original = state.submit(unit, Processors::Any, None).unwrap();
 
     // The ordinary participant has no Fund. Both slot and ordinal are exhausted.
     assert_eq!(
-        state.submit(unit, Processors::Any, Class::Funded(absent)),
+        state.submit(unit, Processors::Any, Some(absent)),
         Err(Error::Busy)
     );
     assert_eq!(
-        state.submit(other, Processors::Any, Class::Funded(absent)),
+        state.submit(other, Processors::Any, Some(absent)),
         Err(Error::Gone)
     );
     assert_eq!(
-        state.submit(other, Processors::Any, Class::Ordinary),
+        state.submit(other, Processors::Any, None),
         Err(Error::Capacity)
     );
     assert_eq!(state.nominate(processor).unwrap().unwrap().unit(), unit);
     state.withdraw_unstarted(unit, original).unwrap();
     assert_eq!(
-        state.submit(other, Processors::Any, Class::Ordinary),
+        state.submit(other, Processors::Any, None),
         Err(Error::IdentityExhausted)
     );
-    assert!(state.admissions.tree.is_empty());
+    assert!(state.admissions.entries.tree().is_empty());
 }

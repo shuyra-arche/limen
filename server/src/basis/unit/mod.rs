@@ -17,15 +17,13 @@ mod supervision;
 
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{PermitError, PublishedUnit, UnitPermit, UnitRights};
+pub(crate) use binding::Affinity;
 pub use binding::KernelBinding;
-pub(crate) use binding::{Affinity, ExecutionMemory};
 pub(in crate::basis) use continuation::LeaveSeal;
 #[cfg(test)]
 pub(in crate::basis) use continuation::TEST_SEAL;
 pub(crate) use continuation::{CallResult, RETURN_WORDS};
-pub(crate) use continuation::{
-    FundedWaitOutcome, FundedWaitReply, UnitReservation, Units, WaitDestination,
-};
+pub(crate) use continuation::{FundedWaitOutcome, FundedWaitReply, UnitReservation, Units};
 pub use continuation::{KernelPool, Stacks, UnitRecord, fault};
 pub use inspection::{InspectionStorage, ObserverStorage};
 pub(crate) use inspection::{Observation, ObservationLocator};
@@ -36,7 +34,10 @@ pub(crate) use pool::PoolState;
 pub(crate) use pool::room_units;
 pub use supervision::{MemberPage, MemberStorage, Origin};
 
-use crate::utils::{identity::treaty::Slot, sync::treaty::TurnAcquireError};
+use crate::utils::{
+    identity::treaty::{Entry, Key, Use},
+    sync::treaty::TurnAcquireError,
+};
 use core::num::NonZeroU64;
 use inspection::Inspection;
 use metal::model::InternalAddress;
@@ -79,11 +80,7 @@ impl From<TurnAcquireError> for Error {
 pub(crate) struct Scope(usize);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct UnitId {
-    scope: Scope,
-    slot: Slot,
-    generation: NonZeroU64,
-}
+pub struct UnitId(Key<Scope, NonZeroU64>);
 
 /// Unit bindings do not change within one live Unit generation. This is
 /// not an authority and does not keep the binding or the Unit alive.
@@ -96,53 +93,43 @@ impl UnitId {
     }
 
     pub(crate) fn scope(self) -> Scope {
-        self.scope
+        self.0.scope()
     }
 
     fn slot(self) -> usize {
-        self.slot.index()
+        self.0.slot()
     }
 
     /// Stable ordering key inside the Unit's already-validated scope.
     pub(crate) fn index_key(self) -> (usize, NonZeroU64) {
-        (self.slot.index(), self.generation)
+        (self.slot(), self.0.generation())
     }
 }
 
 /// A slot keeps its generation and prepaid member and inspection storage
 /// across reuse. Only a published generation has a Unit.
 pub struct Record<Binding, Material> {
-    generation: Option<NonZeroU64>,
-    state: RecordState<Unit<Binding, Material>>,
+    entry: Entry<Unit<Binding, Material>, NonZeroU64>,
+    prepaid: PrepaidStorage,
+}
+
+pub(crate) struct PrepaidStorage {
     members: Members,
     inspection: Inspection,
 }
 
-enum RecordState<U> {
-    Vacant(Option<Slot>),
-    Reserved,
-    Present(U),
-    Retired,
-}
-
 impl<Binding, Material> Record<Binding, Material> {
     pub const EMPTY: Self = Self {
-        generation: None,
-        state: RecordState::Vacant(None),
-        members: Members::Inline(None),
-        inspection: Inspection::EMPTY,
+        entry: Entry::EMPTY,
+        prepaid: PrepaidStorage {
+            members: Members::Inline(None),
+            inspection: Inspection::EMPTY,
+        },
     };
-
-    fn unit(&mut self) -> Result<&mut Unit<Binding, Material>, Error> {
-        match &mut self.state {
-            RecordState::Present(unit) => Ok(unit),
-            _ => Err(Error::Gone),
-        }
-    }
 }
 
 /// Identity is resolved once from the protected pool, slot and generation.
-struct Unit<Binding, Material> {
+pub(crate) struct Unit<Binding, Material> {
     origin: Origin,
     custody: Custody,
     execution: Execution<Binding, Material>,
@@ -154,19 +141,9 @@ enum Custody {
     Delegated,
 }
 
-enum Execution<Binding, Material> {
-    Held {
-        binding: Binding,
-        material: Material,
-        phase: Phase,
-    },
-    Released(End),
-}
-
-enum Phase {
-    Living,
-    Ending(End),
-}
+// A held binding and its material stay in place while the first cause is
+// selected. Only FinishEnd can exchange that pair for a retained result.
+type Execution<Binding, Material> = Use<(Binding, Material, Option<End>), End>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum End {
@@ -226,36 +203,22 @@ pub enum Lifecycle {
 impl<Binding, Material> Unit<Binding, Material> {
     fn lifecycle(&self) -> Lifecycle {
         match self.execution {
-            Execution::Held {
-                phase: Phase::Living,
-                ..
-            } => Lifecycle::Living,
-            Execution::Held {
-                phase: Phase::Ending(_),
-                ..
-            } => Lifecycle::Ending,
-            Execution::Released(end) => Lifecycle::Ended(end),
+            Execution::Pending((_, _, None)) => Lifecycle::Living,
+            Execution::Pending((_, _, Some(_))) => Lifecycle::Ending,
+            Execution::Ready(end) => Lifecycle::Ended(end),
         }
     }
 
     fn living(&mut self) -> Result<(&mut Binding, &mut Material), Error> {
         match &mut self.execution {
-            Execution::Held {
-                binding,
-                material,
-                phase: Phase::Living,
-            } => Ok((binding, material)),
+            Execution::Pending((binding, material, None)) => Ok((binding, material)),
             _ => Err(Error::NotLive),
         }
     }
 
     fn ending_binding(&mut self) -> Result<&mut Binding, Error> {
         match &mut self.execution {
-            Execution::Held {
-                binding,
-                phase: Phase::Ending(_),
-                ..
-            } => Ok(binding),
+            Execution::Pending((binding, _, Some(_))) => Ok(binding),
             _ => Err(Error::NotEnding),
         }
     }
@@ -272,16 +235,8 @@ impl<Binding, Material> Unit<Binding, Material> {
     /// Fix the first cause in place. The binding and material stay held.
     fn begin_end(&mut self, end: End) -> Result<(), Error> {
         match &mut self.execution {
-            Execution::Held {
-                phase: phase @ Phase::Living,
-                ..
-            } => *phase = Phase::Ending(end),
-            Execution::Held {
-                phase: Phase::Ending(first),
-                ..
-            }
-            | Execution::Released(first)
-                if *first == end => {}
+            Execution::Pending((_, _, cause @ None)) => *cause = Some(end),
+            Execution::Pending((_, _, Some(first))) | Execution::Ready(first) if *first == end => {}
             _ => return Err(Error::NotLive),
         }
         Ok(())
@@ -291,16 +246,12 @@ impl<Binding, Material> Unit<Binding, Material> {
     /// the same Turn before another observer can see the retained End.
     fn finish_end(&mut self) -> Result<Option<(Binding, Material)>, Error> {
         let end = match self.execution {
-            Execution::Held {
-                phase: Phase::Ending(end),
-                ..
-            } => end,
-            Execution::Released(_) => return Ok(None),
+            Execution::Pending((_, _, Some(end))) => end,
+            Execution::Ready(_) => return Ok(None),
             _ => return Err(Error::NotEnding),
         };
-        let Execution::Held {
-            binding, material, ..
-        } = core::mem::replace(&mut self.execution, Execution::Released(end))
+        let Execution::Pending((binding, material, _)) =
+            core::mem::replace(&mut self.execution, Execution::Ready(end))
         else {
             unreachable!("validated ending Unit")
         };
@@ -316,24 +267,23 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
         binding: Binding,
         origin: Origin,
     ) -> UnitId {
-        let Reservation { id, material } = reservation;
-        assert_eq!(id.scope, self.scope);
-        let record = &self.records[id.slot()];
-        assert!(matches!(record.state, RecordState::Reserved));
-        assert_eq!(record.generation, Some(id.generation));
-        if let Some(supervisor) = origin.supervisor {
-            self.records[supervisor.slot()].members.insert(id);
-        }
-        let record = &mut self.records[id.slot()];
-        record.state = RecordState::Present(Unit {
+        debug_assert_eq!(self.check_origin(origin), Ok(()));
+        let id = reservation.id();
+        let Reservation { position, material } = reservation;
+        let unit = Unit {
             origin,
             custody: Custody::Pool,
-            execution: Execution::Held {
-                binding,
-                material,
-                phase: Phase::Living,
-            },
-        });
+            execution: Execution::Pending((binding, material, None)),
+        };
+        // Validate the exact linear reservation before mutating the
+        // supervisor. Its prepaid edge remains free in this same Turn.
+        assert!(self.records.publish(position, unit).is_ok());
+        if let Some(supervisor) = origin.supervisor {
+            self.prepaid(supervisor)
+                .expect("original supervisor")
+                .members
+                .insert(id);
+        }
         id
     }
 
@@ -343,8 +293,8 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
 
     pub(crate) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
         Ok(match &self.unit(id)?.execution {
-            Execution::Held { binding, .. } => Some(binding),
-            Execution::Released(_) => None,
+            Execution::Pending((binding, _, _)) => Some(binding),
+            Execution::Ready(_) => None,
         })
     }
 
@@ -381,7 +331,7 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
         restore(&mut self.supply, material);
         if let Some(supervisor) = supervisor {
             let parent = self
-                .record(supervisor)
+                .prepaid(supervisor)
                 .expect("original supervisor retained by edge");
             parent.members.remove(id);
         }

@@ -1,11 +1,11 @@
 //! One preclaimed, independently recoverable DMA operation per binding.
-use super::link::Activity;
 use super::{Custody, RequesterAssociation, RequesterSlot};
 use crate::basis::cell::Rights;
 use crate::basis::{
     nest::{Error, Phase},
     pend,
 };
+use crate::utils::identity::treaty::Outcome;
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 use metal::model::ByteLength;
 
@@ -34,7 +34,7 @@ impl RequesterSlot {
         let Some(source) = slot.as_mut() else {
             return Err((driver, Error::Gone));
         };
-        if source.position.association().is_some() || source.command.is_some() {
+        if source.position.state.ready().is_some() || source.command.is_some() {
             return Err((driver, Error::Busy));
         }
         source.command = Some(driver);
@@ -44,7 +44,7 @@ impl RequesterSlot {
     pub fn detach_command(&self) -> Result<&'static mut dyn CommandControl, Error> {
         let mut slot = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let source = slot.as_mut().ok_or(Error::Gone)?;
-        if source.position.association().is_some() {
+        if source.position.state.ready().is_some() {
             return Err(Error::Busy);
         }
         source.command.take().ok_or(Error::Gone)
@@ -104,22 +104,18 @@ impl Custody {
         }
         let mut slot = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let resident = slot.as_mut().ok_or(Error::Gone)?;
-        let run = resident
-            .position
-            .association_mut()
-            .filter(|a| a.original == original)
-            .ok_or(Error::Gone)?;
-        let view = run.view.ok_or(Error::Scope)?;
-        if run.activity != Activity::Open {
+        let run = source.retained(&mut resident.position, original)?;
+        let view = run.view().ok_or(Error::Scope)?;
+        if !run.accepting() {
             return Err(Error::Shut);
         }
         let driver = resident.command.as_mut().ok_or(Error::Scope)?;
         let binding = self.locator();
         let admission = binding.view_admission(view)?;
-        let grant = binding.state().acquire(|state| {
-            let grant = state.link(original.id())?.1.grant.ok_or(Error::Scope)?;
+        let (grant, rights) = binding.state().acquire(|state| {
+            let grant = state.link(original.id())?.1.grant().ok_or(Error::Scope)?;
             self.check(state)?;
-            Ok::<_, Error>(grant)
+            Ok::<_, Error>((grant, state.initial_view_rights(view)?))
         })??;
         // The exclusive worker and source keep this native material, range,
         // drivers and function selection stable across the joint claim.
@@ -127,7 +123,7 @@ impl Custody {
             return Err(Error::Scope);
         }
         let material = &self.payload;
-        let work = material.effects.only().retained(view)?;
+        let leaf = material.effects.only().retained(view)?;
         if !material
             .native
             .binding_active(original.binding)
@@ -135,10 +131,11 @@ impl Custody {
         {
             return Err(Error::Busy);
         }
-        let start = work.range.start();
-        if bytes.get() > work.range.length().get()
+        let range = leaf.as_ref().ok_or(Error::State)?.range();
+        let start = range.start();
+        if bytes.get() > range.length().get()
             || !matches!(
-                (direction, work.rights),
+                (direction, rights),
                 (_, Rights::READ_WRITE)
                     | (Direction::ReadMemory, Rights::READ)
                     | (Direction::WriteMemory, Rights::WRITE)
@@ -189,10 +186,8 @@ impl Custody {
                 return Err(Error::Shut);
             }
             let state = held.access(binding.state()).expect("original Nest");
-            let (_, member) = state.link(original.id())?;
-            if member.grant != Some(grant)
-                || member.stage == crate::basis::nest::deck::link::Stage::Closing
-            {
+            let (_, member, closing) = state.link(original.id())?;
+            if member.grant() != Some(grant) || closing {
                 return Err(Error::Shut);
             }
             self.check(state)?;
@@ -201,9 +196,9 @@ impl Custody {
             }
             // One association can claim exactly once. Each selected original
             // source has a prepaid drain position before the first PCI write.
-            run.activity = match members {
-                RequesterMembers::Primary | RequesterMembers::Both => Activity::DrainingPrimary,
-                RequesterMembers::Peer => Activity::Closing,
+            run.primary = match members {
+                RequesterMembers::Primary | RequesterMembers::Both => Outcome::Pending(()),
+                RequesterMembers::Peer => Outcome::Ready(()),
             };
             if members != RequesterMembers::Primary {
                 resident.peer.as_mut().expect("validated pair").claim();

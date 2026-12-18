@@ -2,6 +2,7 @@
 //! Each prepaid holding position has at most one exported word for its
 //! current native generation; the sidecar holds no additional authority.
 
+use crate::utils::identity::treaty::{Key, Slot};
 use limen_treaty::model::Handle;
 
 use super::{
@@ -30,10 +31,10 @@ impl CageOwner {
     /// the same exact holding returns its existing word, not a new holding.
     pub fn expose_handle(&self, local: LocalHandle) -> Result<Handle, Error> {
         let cage = self.reference();
-        if local.cage != cage.id() {
+        if local.locator() != cage {
             return Err(Error::StaleHandle);
         }
-        cage.storage.state.acquire(|state| {
+        cage.position.storage.state.acquire(|state| {
             cage.check(state)?;
             state.check_open()?;
             state.expose(local)
@@ -58,11 +59,14 @@ impl CageLocator {
                     .map(|record| (slot, record))
             })
             .ok_or(Error::StaleHandle)?;
-        let original = LocalHandle {
-            cage: self.id(),
-            slot,
-            generation: record.generation,
-        };
+        let original = LocalHandle::at(
+            self.id(),
+            Key::new(
+                (),
+                Slot::new(slot).expect("bounded Cage slot"),
+                record.generation,
+            ),
+        );
         // The original holding may already have settled or been replaced.
         // An old sidecar word never stands in for this live check.
         state.holding(original)?;
@@ -75,10 +79,10 @@ impl State {
         self.holding(local)?;
         let previous = self
             .wire_positions()
-            .nth(local.slot)
+            .nth(local.0.slot().index())
             .ok_or(Error::StaleHandle)?;
         if let Some(previous) = *previous
-            && previous.generation == local.generation
+            && previous.generation == local.0.generation()
         {
             return Ok(previous.handle);
         }
@@ -90,11 +94,11 @@ impl State {
         // The holding and sidecar have equal prepaid position ranges.
         let slot = self
             .wire_positions()
-            .nth(local.slot)
+            .nth(local.0.slot().index())
             .expect("checked sidecar slot");
         *slot = Some(WirePosition {
             handle,
-            generation: local.generation,
+            generation: local.0.generation(),
         });
         self.wire_last = next;
         Ok(handle)
@@ -110,7 +114,7 @@ impl CageLocator {
         Ok(())
     }
     pub(crate) fn export_installed(self, held: &mut TurnAccess<'_>, handle: LocalHandle) -> Handle {
-        assert_eq!(handle.cage, self.id());
+        assert_eq!(handle.0.scope(), self.id());
         self.locked(held)
             .expect("original Cage")
             .expose(handle)

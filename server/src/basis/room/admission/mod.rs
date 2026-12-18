@@ -8,9 +8,7 @@ pub(super) use index::AdmissionStore;
 pub use index::Admissions;
 use ready::Ready;
 
-use super::{
-    AdmissionId, Class, Error, FundId, FundedStack, Gate, Occupancy, OccupancyId, Room, RoomState,
-};
+use super::{AdmissionId, Error, FundId, FundedStack, Occupancy, OccupancyId, Room, RoomState};
 use crate::basis::{
     sign::{DeadlineId, TockId},
     unit::Submission,
@@ -36,33 +34,15 @@ impl Processors {
     }
 }
 
-/// Actual membership of a Unit in its selected dispatch class. Only a funded
-/// admission can retain the history of a charged departure.
-#[derive(Clone, Copy)]
-enum AdmissionClass {
-    Ordinary,
-    Funded { id: FundId, stack: FundedStack },
-}
-
-impl AdmissionClass {
-    fn new(class: Class) -> Self {
-        match class {
-            Class::Ordinary => Self::Ordinary,
-            Class::Funded(id) => Self::Funded {
-                id,
-                stack: FundedStack::Unentered,
-            },
-        }
-    }
-}
-
 pub(super) struct Admission {
     pub(super) unit: UnitId,
     pub(super) admission: AdmissionId,
     pub(super) processors: Processors,
-    class: AdmissionClass,
+    // Only a funded admission retains the history of a charged departure.
+    funding: Option<(FundId, FundedStack)>,
     pub(super) placement: Placement,
-    pub(super) gate: Gate,
+    // Closing this admission does not settle its outstanding placement.
+    pub(super) closed: bool,
     pub(super) started: bool,
 }
 
@@ -117,26 +97,20 @@ impl Placement {
 }
 
 impl Admission {
-    pub(super) fn class(&self) -> Class {
-        match self.class {
-            AdmissionClass::Ordinary => Class::Ordinary,
-            AdmissionClass::Funded { id, .. } => Class::Funded(id),
-        }
+    pub(super) fn fund_id(&self) -> Option<FundId> {
+        self.funding.map(|(id, _)| id)
     }
 
     pub(super) fn funded_stack(&self, fund: FundId) -> Result<FundedStack, Error> {
-        match self.class {
-            AdmissionClass::Funded { id, stack } if id == fund => Ok(stack),
+        match self.funding {
+            Some((id, stack)) if id == fund => Ok(stack),
             _ => Err(Error::Gone),
         }
     }
 
     pub(super) fn set_funded_stack(&mut self, fund: FundId, stack: FundedStack) {
-        match &mut self.class {
-            AdmissionClass::Funded {
-                id,
-                stack: original,
-            } if *id == fund => *original = stack,
+        match &mut self.funding {
+            Some((id, original)) if *id == fund => *original = stack,
             _ => unreachable!("original funded admission"),
         }
     }
@@ -144,8 +118,8 @@ impl Admission {
 
 impl RoomState {
     pub(crate) fn admit(&mut self, input: Submission<'_>) -> Result<AdmissionId, Error> {
-        let (unit, processors, class) = input.placement();
-        let admission = self.submit(unit, processors, class)?;
+        let (unit, processors, fund) = input.placement();
+        let admission = self.submit(unit, processors, fund)?;
         input.commit(admission);
         Ok(admission)
     }
@@ -154,7 +128,7 @@ impl RoomState {
         &mut self,
         unit: UnitId,
         processors: Processors,
-        class: Class,
+        fund: Option<FundId>,
     ) -> Result<AdmissionId, Error> {
         if unit.scope() != self.scope {
             return Err(Error::Gone);
@@ -162,7 +136,7 @@ impl RoomState {
         // Duplicate admission precedes Fund and supply errors. Consume the
         // same tree position under this Turn, without a second search.
         let position = self.admissions.prepare(unit)?;
-        if let Class::Funded(id) = class {
+        if let Some(id) = fund {
             if id.room != self.scope {
                 return Err(Error::Gone);
             }
@@ -179,14 +153,17 @@ impl RoomState {
                 unit,
                 admission,
                 processors,
-                class: AdmissionClass::new(class),
+                funding: fund.map(|id| (id, FundedStack::Unentered)),
                 placement: Placement::Ready(Ready::new(OccupancyId(NonZeroU64::MIN))),
-                gate: Gate::Opened,
+                closed: false,
                 started: false,
             },
         );
-        if let Class::Funded(id) = class {
-            self.fund_for_mut(id).expect("original Fund").admit();
+        if let Some(id) = fund {
+            self.participants
+                .fund_for_mut(id)
+                .expect("original Fund")
+                .admit();
         }
         self.enqueue(slot);
         Ok(admission)
@@ -207,10 +184,11 @@ impl RoomState {
     /// Remove an already settled admission and its exact Fund membership.
     /// The caller has removed any Ready link and settled the original use.
     pub(super) fn release_admission(&mut self, slot: Slot) {
-        let class = self.admissions.get(slot).class();
+        let fund = self.admissions.get(slot).fund_id();
         self.admissions.remove(slot);
-        if let Class::Funded(id) = class {
-            self.fund_for_mut(id)
+        if let Some(id) = fund {
+            self.participants
+                .fund_for_mut(id)
                 .expect("original Fund")
                 .release_admission();
         }
@@ -302,7 +280,7 @@ impl RoomState {
                 Ok(())
             }
             Placement::Occupied { leave: None, .. } if stoppable => {
-                self.admissions.get_mut(slot).gate = Gate::Closed;
+                self.admissions.get_mut(slot).closed = true;
                 Ok(())
             }
             Placement::Occupied {
@@ -311,7 +289,7 @@ impl RoomState {
             } if stoppable => {
                 // Stop can select the Unit's cause, but not dispose of its
                 // ExitIntent or the original native departure.
-                self.admissions.get_mut(slot).gate = Gate::Closed;
+                self.admissions.get_mut(slot).closed = true;
                 Ok(())
             }
             Placement::Occupied {
@@ -327,7 +305,7 @@ impl RoomState {
                     unreachable!("original Ready leave");
                 };
                 *request = LeaveRequest::Release;
-                admission.gate = Gate::Closed;
+                admission.closed = true;
                 Ok(())
             }
             _ => Err(Error::Busy),

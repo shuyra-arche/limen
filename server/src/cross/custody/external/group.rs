@@ -1,8 +1,8 @@
 //! A fixed pair of independently stopped RIDs in one translated source group.
 //! Both bindings use the original Context root and tag. The second directory
 //! use must return before its primary owner can withdraw and return the tree.
-use super::link::*;
 use super::{Error, RequesterAssociation, RequesterControl, RequesterSlot};
+use crate::utils::identity::treaty::Outcome;
 use metal::description::treaty::devicetree::{DeviceTree, NodeId};
 use metal::memory::mmu::external::usage::controller::peer::Binding;
 use metal::memory::mmu::treaty::external::peer::Peer;
@@ -34,7 +34,7 @@ impl RequesterSlot {
     ) -> Result<Self, (Self, RequesterPeer, Error)> {
         let result = (|| {
             let local = self.0.get_mut().as_mut().ok_or(Error::Gone)?;
-            if local.phase == SourcePhase::Closing || local.peer.is_some() {
+            if local.closing || local.peer.is_some() {
                 return Err(Error::State);
             }
             if local
@@ -75,7 +75,7 @@ impl RequesterSlot {
     ) -> Result<(), Error> {
         let mut slot = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = slot.as_mut().ok_or(Error::Gone)?;
-        if local.phase == SourcePhase::Closing {
+        if local.closing {
             return Err(Error::Shut);
         }
         let Some(peer) = local.peer.as_ref() else {
@@ -104,11 +104,10 @@ impl RequesterSlot {
     ) -> Result<RequesterPairObservation, Error> {
         let slot = self.0.try_borrow().map_err(|_| Error::Busy)?;
         let local = slot.as_ref().ok_or(Error::Gone)?;
-        let current = local
-            .position
-            .association()
-            .filter(|a| a.original == original)
-            .ok_or(Error::Gone)?;
+        if self.current(&local.position) != Some(original) {
+            return Err(Error::Gone);
+        }
+        let current = local.position.state.ready().expect("checked association");
         let peer = local.peer.as_ref().ok_or(Error::Scope)?;
         let binding = peer.binding();
         Ok(RequesterPairObservation {
@@ -126,9 +125,8 @@ impl RequesterSlot {
         let local = slot.as_ref().ok_or(Error::Gone)?;
         let peer = local.peer.as_ref().ok_or(Error::Scope)?;
         if local.guarded_nest.is_some()
-            || local.position.association().is_some()
+            || !matches!(local.position.state, Outcome::Vacant)
             || local.command.is_some()
-            || local.position.reservation().is_some()
             || peer.pending()
             || peer.retained()
         {

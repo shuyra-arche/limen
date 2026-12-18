@@ -11,7 +11,7 @@ use {
                 CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
                 UseStorage,
             },
-            nest::{Placement, ViewId, ViewPhase, ViewProgress},
+            nest::{ViewId, ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
         cross::custody::internal::Custody,
@@ -176,13 +176,13 @@ pub(super) fn check(
         .unwrap();
     assert_eq!(memo.id, view.memo());
     assert_eq!(memo.range, stack);
-    assert_eq!(memo.placement, Placement::Reserved(reserved));
+    assert_eq!(memo.placement, Some(reserved));
     assert_eq!(memo.target.cell, cell);
     assert_eq!(memo.target.bytes, bytes);
     let use_state = custody.nest().observe_view(view).unwrap();
-    assert_eq!(use_state.phase, ViewPhase::Active);
+    assert_eq!(use_state.phase(), ViewPhase::Active);
     assert_eq!(use_state.rights, Rights::READ_WRITE);
-    assert_eq!(use_state.access, access);
+    assert_eq!(use_state.access(), access);
     assert_eq!(
         funding.allowance.balance().unwrap().occupied().get(),
         before + BYTES
@@ -238,7 +238,7 @@ pub(super) fn check(
 impl Mapping {
     fn check_retained(&self, nest: &limen_server::basis::nest::NestStorage) {
         assert_eq!(
-            nest.observe_view(self.view).unwrap().phase,
+            nest.observe_view(self.view).unwrap().phase(),
             ViewPhase::Active
         );
         assert_eq!(

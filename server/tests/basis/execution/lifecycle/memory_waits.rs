@@ -409,13 +409,13 @@ fn check_slot(
     cell: CellId,
     hold: HoldingAccess<FlatPermit>,
 ) -> HeldAt {
-    let operation = SlotOperation::HoldShared {
-        target: flat.id(),
+    let operation = SlotOperation::hold_shared(
+        flat.id(),
         at,
-        hold: hold.reference(),
-        publication: object.publication_id(),
+        hold.reference(),
+        object.publication_id(),
         cell,
-    };
+    );
     let ticket = SLOT.prepare(operation, Fast).unwrap();
     let original = enter(runtime, Interest::Slot(ticket), result(WaitOutcome::Event));
     quiet(runtime);
@@ -576,11 +576,7 @@ fn release_slot(
 ) {
     let ticket = SLOT
         .prepare(
-            SlotOperation::Release {
-                source: held,
-                release: release.reference(),
-                receiver: returning,
-            },
+            SlotOperation::release(held, release.reference(), returning),
             Fast,
         )
         .unwrap();

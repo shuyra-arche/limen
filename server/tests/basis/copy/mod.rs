@@ -121,6 +121,12 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     );
     assert_eq!(queue.reserve(id, push, 1, Slow), Err(Error::Capacity));
     let original = queue.publish(first, push, b"ABCD", Slow).unwrap();
+    assert_eq!(original.0, first.0);
+    assert_eq!(queue.cancel(first, push), Err(Error::Conflict));
+    assert_eq!(
+        queue.publish(first, push, b"ABCD", Slow),
+        Err(Error::Conflict)
+    );
     let key = queue.claim(id, pull, &a, target, request, Slow).unwrap();
     assert!(request.current().unwrap() == Some(key));
     assert!(queue.claim(id, pull, &a, target, request, Slow).unwrap() == key);
@@ -163,12 +169,55 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     key.forget().unwrap();
 
     let b = resident(CageStorage::new()).create().unwrap();
-    let foreign = b.reserve_bytes(other.id(), 4).unwrap();
+    // The destination is fixed when issued. Check the queue before capacity
+    // and both before reading a possibly recycled Cage receipt.
+    let foreign = b.reserve_bytes(other.id(), 1).unwrap();
+    let short = b.reserve_bytes(id, 3).unwrap();
+    let previous = b.reserve_bytes(id, 4).unwrap();
+    let payload = b.reserve_payload(id, 4).unwrap();
+    let refuse = |receive, expected| {
+        assert!(matches!(
+            queue.claim(id, pull, &b, receive, request, Slow),
+            Err(DeliveryError::Cage(error)) if error == expected
+        ));
+        assert!(request.current().unwrap().is_none());
+        assert_eq!(
+            queue.peek(id, pull, Slow),
+            Ok(QueueObservation::Ready {
+                message: original,
+                length: 4
+            })
+        );
+    };
+    refuse(foreign, cage::Error::TypeMismatch);
+    refuse(short, cage::Error::Capacity);
+    refuse(payload, cage::Error::TypeMismatch);
     assert!(matches!(
-        queue.claim(id, pull, &b, foreign, request, Slow),
-        Err(DeliveryError::Cage(cage::Error::TypeMismatch))
+        b.receipts().payload_result(previous),
+        Err(cage::Error::TypeMismatch)
     ));
-    let target = b.reserve_bytes(id, 4).unwrap();
+    assert_eq!(
+        b.receipts().bytes_result(payload),
+        Err(cage::Error::TypeMismatch)
+    );
+    for (receive, expected) in [
+        (foreign, cage::Error::TypeMismatch),
+        (short, cage::Error::Capacity),
+        (previous, cage::Error::Cancelled),
+        (payload, cage::Error::TypeMismatch),
+    ] {
+        assert_eq!(b.receipts().cancel(receive), Ok(cage::Cancel::Cancelled));
+        refuse(receive, expected);
+        b.receipts().forget(receive).unwrap();
+    }
+    let target = b.reserve_bytes(id, 5).unwrap();
+    let slot = |r| cage::LocalReceive::from(r).slot();
+    assert_eq!(slot(foreign), slot(target));
+    refuse(foreign, cage::Error::TypeMismatch);
+    refuse(short, cage::Error::Capacity);
+    refuse(previous, cage::Error::StaleReceive);
+    refuse(payload, cage::Error::TypeMismatch);
+    assert_eq!(b.receipts().bytes_result(target), Ok(None));
     let restored = queue.claim(id, pull, &b, target, request, Slow).unwrap();
     assert!(
         restored != key,
@@ -177,10 +226,16 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     // A late cancellation names the previous Pull, even at the same FIFO head.
     assert_eq!(queue.recover(key, Slow), Err(Error::Gone));
     assert_eq!(queue.peek(id, pull, Slow), Ok(QueueObservation::Claimed));
+    assert_eq!(key.forget(), Err(Error::Gone));
+    assert!(request.current().unwrap() == Some(restored));
     assert_eq!(restored.recall(), Ok(None));
     let result = queue.receive(restored, Slow).unwrap();
     assert_eq!(result, PullOutcome::Delivered);
     let refunded = queue.reserve(id, push, 4, Slow).unwrap();
+    assert_eq!(refunded.0.slot(), first.0.slot());
+    assert_ne!(refunded.0.generation(), first.0.generation());
+    assert_eq!(queue.cancel(first, push), Err(Error::Gone));
+    assert_eq!(queue.publish(first, push, b"ABCD", Slow), Err(Error::Gone));
     assert_eq!(queue.reserve(id, push, 1, Slow), Err(Error::Capacity));
     queue.cancel(refunded, push).unwrap();
     assert!(queue.claim(id, pull, &b, target, request, Slow).unwrap() == restored);
@@ -465,6 +520,9 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
     target.receipts().forget(receive).unwrap();
     let receive = target.reserve_bytes(id, 2).unwrap();
     let next_key = queue.claim(id, next, &target, receive, b, Slow).unwrap();
+    assert!(next_key != key, "first generations at different Pull slots");
+    assert_eq!(key.recall(), Ok(Some(PullOutcome::Cancelled)));
+    assert_eq!(next_key.recall(), Ok(None));
     assert_eq!(queue.receive(next_key, Slow), Ok(PullOutcome::Delivered));
     let result = target.receipts().bytes_result(receive).unwrap().unwrap();
     assert_eq!(result.message, message);
@@ -560,7 +618,7 @@ fn a_closed_queue_cannot_retire_before_its_last_observation() {
         .acquire(Slow, |held| {
             queue.check_observation(held, id, waits.owner()).unwrap();
             let link = waits.reserve(held, id, member).unwrap();
-            waits.local(held).publish(link, member, None);
+            link.publish(held, member, None, |held| waits.local(held));
             queue.retain_observation(held, id, waits.owner());
             link
         })

@@ -1,6 +1,6 @@
 //! A concrete installed Usage with its own local effects and associations.
 use super::{
-    link::{Binding, Source, SourceUse},
+    link::{Binding, Source, SourcePosition},
     view::{Effects, Work},
 };
 use {
@@ -9,8 +9,8 @@ use {
             cage::Published,
             cell::table::CellPage,
             nest::{
-                DeckId, DeckPermit, DeckPublication, Error, NestDestination, NestLocator,
-                NestManagement, NestOwner, NestStorage, Phase, Qualification,
+                DeckId, DeckPermit, DeckPublication, Error, NestDestination, NestId, NestOwner,
+                NestStorage, Phase, Qualification,
             },
             pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
@@ -25,7 +25,7 @@ use {
 pub struct Material<'control, 'scope> {
     pub(crate) root: Usage<'control, 'scope, CellPage>,
     pub(crate) work: Work,
-    pub(super) source: SourceUse,
+    pub(super) source: SourcePosition,
     pub(super) retired: bool,
 }
 
@@ -126,7 +126,7 @@ impl<'c, 's> Custody<'c, 's> {
         peer: &'static metal::memory::mmu::internal::Peer,
     ) -> Result<metal::memory::mmu::internal::SharedInstallation<'static, 'local, 's>, Error> {
         let original = self.execution_binding();
-        if original.original.id != home.original.id || home.deck() == target.deck() {
+        if original.link() != home.link() || home.deck() == target.deck() {
             return Err(Error::Scope);
         }
         let (_, installed) = self.payload.root.installed().ok_or(Error::Scope)?;
@@ -207,22 +207,22 @@ impl<'c, 's> Custody<'c, 's> {
     }
 
     pub fn qualification(&self) -> &'static Qualification {
-        self.payload.source.source.qualification()
+        self.execution_binding().qualification()
     }
     pub fn execution_binding(&self) -> Binding {
-        Binding::new(self.binding(), self.payload.source)
+        Binding::new(self.deck(), self.payload.source)
     }
     pub(crate) fn with_fault_usage<R>(
         &self,
-        query: impl FnOnce(crate::basis::nest::DeckLocator, &Usage<'_, '_, CellPage>) -> R,
+        query: impl FnOnce(crate::basis::nest::DeckId, &Usage<'_, '_, CellPage>) -> R,
     ) -> R {
-        query(self.binding(), &self.payload.root)
+        query(self.deck(), &self.payload.root)
     }
     pub fn observe_deck(&self, id: DeckId) -> Result<super::super::RootObservation, Error> {
         if id != self.deck() {
             return Err(Error::Scope);
         }
-        self.binding().state().acquire(|state| {
+        self.deck().state().acquire(|state| {
             state.deck(id)?.check_custody(self.position())?;
             Ok(super::super::RootObservation {
                 phase: state.deck(id)?.phase(),
@@ -234,12 +234,12 @@ impl<'c, 's> Custody<'c, 's> {
 #[derive(Clone, Copy)]
 enum Destination<'a> {
     New(NestDestination<'a>),
-    Existing(HoldingAccess<NestManagement>),
+    Existing(HoldingAccess<NestId>),
 }
 struct AdmittedUsage {
     deck: DeckId,
     position: Slot,
-    source: SourceUse,
+    source: SourcePosition,
     permit: HoldingAccess<DeckPermit>,
     revoker: BranchRevoker,
     object: Option<Published<NestOwner>>,
@@ -248,17 +248,15 @@ struct AdmittedUsage {
 impl AdmittedUsage {
     fn custody<'c, 's, const E: usize>(
         &self,
-        nest: &'static NestStorage,
         root: Usage<'c, 's, CellPage>,
         effects: &'static mut Effects<E>,
     ) -> Custody<'c, 's> {
         Custody::new(
-            NestLocator::new(nest, self.deck.nest()),
             self.deck,
             self.position,
             Material {
                 root,
-                work: Work::with_effects(effects),
+                work: effects.bind(),
                 source: self.source,
                 retired: false,
             },
@@ -287,7 +285,7 @@ impl NestStorage {
     > {
         match self.admit_usage(&root, source, initial, Destination::New(destination), mode) {
             Ok(admitted) => Ok((
-                admitted.custody(self, root, effects),
+                admitted.custody(root, effects),
                 admitted.permit,
                 admitted.revoker,
                 admitted.object.expect("new Nest publication"),
@@ -297,7 +295,7 @@ impl NestStorage {
     }
     pub fn attach_local_root<'c, 's, const E: usize>(
         &'static self,
-        management: HoldingAccess<NestManagement>,
+        management: HoldingAccess<NestId>,
         root: Usage<'c, 's, CellPage>,
         effects: &'static mut Effects<E>,
         source: &'static Source,
@@ -315,7 +313,7 @@ impl NestStorage {
             mode,
         ) {
             Ok(admitted) => Ok((
-                admitted.custody(self, root, effects),
+                admitted.custody(root, effects),
                 admitted.permit,
                 admitted.revoker,
             )),
@@ -354,7 +352,7 @@ impl NestStorage {
             let nest = match destination {
                 Destination::New(_) => held.access(&self.state).expect("Nest").next_nest(self)?,
                 Destination::Existing(grant) => {
-                    let nest = grant.resolve_distribution(held).map_err(Error::Pend)?.id();
+                    let nest = grant.resolve_distribution(held).map_err(Error::Pend)?;
                     let state = held.access(&self.state).expect("Nest");
                     let record = state.nest(nest)?;
                     if record.phase != Phase::Living {
@@ -382,16 +380,15 @@ impl NestStorage {
                     (grant, revoker, None)
                 }
             };
-            original.publish(held);
             original.install(held, native);
             let state = held.access(&self.state).expect("Nest");
             let position = Slot::new(0).expect("local custody");
             state.publish_deck(deck, position);
-            state.attach_link(association, original.id, None);
+            state.attach_link(association, original.link(), None);
             Ok(AdmittedUsage {
                 deck,
                 position,
-                source: original,
+                source: original.position(),
                 permit,
                 revoker,
                 object,
@@ -401,7 +398,7 @@ impl NestStorage {
 }
 
 use crate::basis::cell::table::TableError;
-use crate::basis::nest::{Placement, SpanId};
+use crate::basis::nest::SpanId;
 use metal::memory::mmu::internal::{OwnedTable, PAGE_BYTES};
 use metal::memory::mmu::table::TableId;
 use {
@@ -434,7 +431,7 @@ impl Custody<'_, '_> {
             let candidate = self
                 .locator()
                 .state()
-                .acquire(|state| state.address().stack_candidate(remaining, bytes))??;
+                .acquire(|state| state.stack_candidate(remaining, bytes))??;
             let Some(end) = self.payload.root.private_conflict(super::range(candidate)) else {
                 break candidate;
             };
@@ -462,10 +459,7 @@ impl Custody<'_, '_> {
             original.check_open(held)?;
             self.payload.root.installed().ok_or(Error::Scope)?;
             let state = held.access(self.locator().state()).expect("original Nest");
-            match payload {
-                Some(start) => state.reserve_stack_span(self.id(), range, start),
-                None => state.reserve_plain_span(self.id(), range),
-            }
+            state.reserve_span(self.id(), range, payload)
         })?
     }
 
@@ -493,7 +487,7 @@ impl Custody<'_, '_> {
 
     fn check_layout(
         &self,
-        placement: Placement,
+        placement: Option<SpanId>,
         range: NestRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -501,7 +495,7 @@ impl Custody<'_, '_> {
         if self.payload.root.has_pending_edit() {
             return Err(Error::Table(TableError::State));
         }
-        if placement == Placement::Standalone
+        if placement.is_none()
             && !self
                 .payload
                 .root
@@ -515,7 +509,7 @@ impl Custody<'_, '_> {
 
     fn check_supply(
         &self,
-        placement: Placement,
+        placement: Option<SpanId>,
         range: NestRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -527,9 +521,9 @@ impl Custody<'_, '_> {
             if state.nest(self.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
             }
-            placement.check(state, self.id(), range)?;
-            state.address().allows_new_effect(range)?;
-            if placement == Placement::Standalone {
+            state.check_placement(self.id(), placement, range)?;
+            state.allows_new_effect(range)?;
+            if placement.is_none() {
                 state.check_reservation(range)?;
             }
             Ok::<(), Error>(())
@@ -567,7 +561,7 @@ impl Custody<'_, '_> {
     /// Locate the next real missing table for this admissible address range.
     pub fn missing_table(
         &self,
-        placement: impl Into<Placement>,
+        placement: impl Into<Option<SpanId>>,
         address: InternalAddress,
         mode: TurnMode,
     ) -> Result<Option<usize>, Error> {
@@ -595,7 +589,7 @@ impl Custody<'_, '_> {
     /// retirement under the admitted local control.
     pub unsafe fn supply_paths(
         &mut self,
-        placement: impl Into<Placement>,
+        placement: impl Into<Option<SpanId>>,
         range: NestRange,
         roots: &[(&'static OwnedTable<CellPage>, TableId)],
         mode: TurnMode,
@@ -810,7 +804,6 @@ impl Custody<'_, '_> {
                     .expect("Nest")
                     .publish_deck(id, position);
                 let custody = super::super::Custody::new(
-                    locator,
                     id,
                     position,
                     OriginalRoot::frozen(original.take().expect("original root"), qualification),

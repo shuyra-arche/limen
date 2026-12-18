@@ -1,37 +1,35 @@
 //! The independently retained DELETE admission and terminal result.
 
 use super::super::{
-    Error, Flat, FlatId, RecoveryConsent, RecoveryHolding, RecoveryOffer, RecoveryPermit,
-    RecoveryReceiver, RecoveryRole, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
-    data::DELETE_POSITION,
+    Error, Flat, FlatId, HeldAt, RecoveryConsent, RecoveryHolding, RecoveryOffer, RecoveryPermit,
+    RecoveryReceiver, RecoveryRole, SlotRecord, State, TurnAccess, TurnLock, TurnMode, TurnPlan,
+    TurnWorkspace, data::DELETE_POSITION,
 };
 use super::FlatReturn;
-use crate::basis::{cage::consent, cell::CellReturn};
+use crate::{
+    basis::{cage::consent, cell::CellReturn},
+    utils::identity::treaty::Outcome,
+};
 
-pub(super) enum Record {
-    Vacant,
-    Held {
-        binding: Flat,
-        grant: Option<RecoveryHolding>,
-    },
-    Shutting(Flat),
-    Retired(DeleteReceipt),
-}
+// A pending binding survives loss of every caller. The original Flat alone
+// decides whether DELETE has been accepted. Only the receipt can outlive it.
+pub(super) type Record = Outcome<Flat, DeleteReceipt>;
 
 impl Record {
     pub(super) fn belongs_to(&self, flat: FlatId) -> bool {
         match self {
-            Self::Vacant => false,
-            Self::Held { binding, .. } | Self::Shutting(binding) => binding.id == flat,
-            Self::Retired(receipt) => receipt.flat == flat,
+            Self::Pending(binding) => binding.id == flat,
+            Self::Ready(receipt) => receipt.flat == flat,
+            _ => false,
         }
     }
 }
 
 /// A prepaid independent DELETE position for a trusted Flat constructor.
 /// Its dedicated Cell receiver supplies one outstanding handoff at a time.
+#[must_use = "retain the original DELETE owner and its appointed recipient"]
 pub struct FlatRetirement {
-    recoverable: RecoveryReceiver,
+    recoverable: Option<RecoveryDeleteReceiver>,
     pub(super) record: TurnLock<Record>,
     pub(super) returning: CellReturn,
 }
@@ -39,7 +37,7 @@ pub struct FlatRetirement {
 impl FlatRetirement {
     pub const fn new() -> Self {
         Self {
-            recoverable: RecoveryReceiver::new(),
+            recoverable: None,
             record: TurnLock::new(Record::Vacant),
             returning: CellReturn::new(),
         }
@@ -68,33 +66,44 @@ impl FlatRetirement {
         &'static self,
         held: &mut TurnAccess<'_>,
         flat: &Flat,
-        delete: Option<RecoveryConsent>,
     ) -> FlatDelete {
-        let grant = delete.map(|consent| {
-            self.recoverable
-                .installed(held, consent)
-                .expect("jointly published DELETE")
-        });
         *held
             .access(&self.record)
-            .expect("original Flat retirement position") = Record::Held {
-            binding: flat.rebind(),
-            grant,
-        };
+            .expect("original Flat retirement position") = Record::Pending(flat.rebind());
         FlatDelete {
             owner: self,
             flat: flat.id,
         }
     }
 
-    /// Claim the resident original DELETE receiver through its real owner.
-    /// The role cannot be released by a caller before DELETE acceptance.
-    pub fn claim_recoverable(&'static self) -> Result<RecoveryDeleteReceiver, Error> {
-        Ok(RecoveryDeleteReceiver(self.recoverable.claim()?))
+    /// Only a Recoverable publication needs a separate consent position.
+    /// The unique recipient stays here. Cooperating constructors can borrow
+    /// its consent side but cannot release or forget an installed holding.
+    /// Claiming the target appoints this owner once. Keep it in resident
+    /// storage across failed publication attempts and subsequent reuse.
+    pub fn with_recovery(target: &'static RecoveryReceiver) -> Result<Self, Error> {
+        Ok(Self {
+            recoverable: Some(RecoveryDeleteReceiver(target.claim()?)),
+            ..Self::new()
+        })
+    }
+
+    pub fn delete_receiver(&self) -> Option<&RecoveryDeleteReceiver> {
+        self.recoverable.as_ref()
     }
 
     pub(in crate::basis::flat) fn receives_delete(&self, delete: &RecoveryConsent) -> bool {
-        self.recoverable.matches_consent(delete)
+        self.delete_receiver()
+            .is_some_and(|receiver| receiver.0.matches_consent(delete))
+    }
+
+    pub(super) fn plan_delete(
+        &self,
+        flat: FlatId,
+        plan: &mut TurnPlan<'_, '_>,
+    ) -> Result<Option<RecoveryHolding>, Error> {
+        let receiver = self.delete_receiver().ok_or(Error::Scope)?;
+        Ok(receiver.0.plan_retirement(flat, DELETE_POSITION, plan)?)
     }
 
     pub(in crate::basis::flat) fn preflight_recovery(
@@ -116,21 +125,21 @@ impl FlatRetirement {
     /// binding. This position is held by the trusted, independent owner.
     pub fn resume(&'static self) -> Result<Option<(Flat, FlatDelete)>, Error> {
         self.record
-            .acquire(|record| match record {
-                Record::Held { binding, .. } | Record::Shutting(binding) => Some((
+            .acquire(|record| {
+                let binding = record.pending()?;
+                Some((
                     binding.rebind(),
                     FlatDelete {
                         owner: self,
                         flat: binding.id,
                     },
-                )),
-                _ => None,
+                ))
             })
             .map_err(Error::from)
     }
 }
 
-/// The real resident DELETE recipient's consent-only side. The publication
+/// The resident DELETE recipient's consent-only side. The publication
 /// installs its operative holding into the retirement owner itself.
 pub struct RecoveryDeleteReceiver(consent::Receiver<FlatId, RecoveryPermit>);
 
@@ -179,6 +188,14 @@ impl DeleteReceipt {
 }
 
 impl FlatDelete {
+    pub(in crate::basis::flat) fn flat(self) -> FlatId {
+        self.flat
+    }
+
+    pub(in crate::basis::flat) fn names(self, owner: &FlatRetirement) -> bool {
+        core::ptr::eq(self.owner, owner)
+    }
+
     pub(in crate::basis::flat) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         plan.insert(&self.owner.record)
             .expect("original Flat retirement record");
@@ -194,30 +211,43 @@ impl FlatDelete {
         Ok(record)
     }
 
-    pub(in crate::basis::flat) fn check_accepted(
-        self,
-        held: &mut TurnAccess<'_>,
-        flat: FlatId,
-    ) -> Result<(), Error> {
-        if self.flat != flat || !matches!(*self.record(held)?, Record::Shutting(_)) {
+    fn pending<'a>(self, held: &'a mut TurnAccess<'_>, flat: &Flat) -> Result<&'a State, Error> {
+        if self.flat != flat.id {
             return Err(Error::Scope);
         }
-        Ok(())
+        self.record(held)?.pending().ok_or(Error::Scope)?;
+        let state = flat.locked(held)?;
+        if !core::ptr::eq(state.instance()?.retirement, self.owner) {
+            return Err(Error::Scope);
+        }
+        Ok(state)
     }
 
-    pub(in crate::basis::flat) fn check_recovery_withdrawal(
+    pub(in crate::basis::flat) fn head<'a>(
+        self,
+        held: &'a mut TurnAccess<'_>,
+        flat: &Flat,
+        expected: HeldAt,
+    ) -> Result<&'a SlotRecord, Error> {
+        self.pending(held, flat)?.check_retirement_head(expected)
+    }
+
+    /// A Candidate can also be withdrawn before DELETE by the appointed
+    /// recipient. A Resident or an ordinary Slot needs the accepted head.
+    pub(in crate::basis::flat) fn check_withdrawal(
         self,
         held: &mut TurnAccess<'_>,
-        flat: FlatId,
-        owner: &FlatRetirement,
+        flat: &Flat,
+        at: HeldAt,
     ) -> Result<(), Error> {
-        if self.flat != flat || !core::ptr::eq(self.owner, owner) {
-            return Err(Error::Scope);
+        let state = self.pending(held, flat)?;
+        let slot = state.original(at)?;
+        // A Candidate's appointed recipient may withdraw on either side
+        // of close. All other placements require the original DELETE head.
+        if !state.recoverable()? || slot.publication(at.flat()).is_some() {
+            state.check_retirement_head(at)?;
         }
-        match *self.record(held)? {
-            Record::Held { grant: Some(_), .. } | Record::Shutting(_) => Ok(()),
-            _ => Err(Error::Scope),
-        }
+        Ok(())
     }
 
     /// A bound view of the dedicated return position. It exposes no ability
@@ -234,7 +264,7 @@ impl FlatDelete {
                 return Err(Error::Gone);
             }
             Ok(match *record {
-                Record::Retired(receipt) => Some(receipt),
+                Record::Ready(receipt) => Some(receipt),
                 _ => None,
             })
         })?
@@ -263,15 +293,17 @@ impl FlatDelete {
         held: &mut TurnAccess<'_>,
         receipt: DeleteReceipt,
     ) -> Result<(), Error> {
-        if !matches!(*self.record(held)?, Record::Retired(original) if original == receipt) {
+        if !matches!(*self.record(held)?, Record::Ready(original) if original == receipt) {
             return Err(Error::Scope);
         }
         Ok(self.owner.returning.check_empty(held)?)
     }
 
     pub(in crate::basis) fn finish_acknowledgement(self, held: &mut TurnAccess<'_>) {
-        *self
-            .record(held)
-            .expect("preflighted original delete receipt") = Record::Vacant;
+        assert!(
+            self.record(held)
+                .expect("preflighted original delete receipt")
+                .forget(|_| None)
+        );
     }
 }

@@ -114,7 +114,8 @@ impl Routes {
             .access_pair(&self.units.state, &room.state)
             .expect("original owners");
         room.call_departed(call)?;
-        units.call_recipient(call)?.publish(result);
+        let publish = units.call_recipient(call)?;
+        publish(result);
         room.settle_call(call).expect("actual departed Call");
         route
             .work(held, &self.supply)
@@ -146,9 +147,9 @@ impl Routes {
             let (units, room) = held
                 .access_pair(&self.units.state, &room.state)
                 .expect("original owners");
-            let recipient = units.call_recipient(call)?;
+            let publish = units.call_recipient(call)?;
             room.withdraw_call(call)?;
-            recipient.publish(CallResult::Register([
+            publish(CallResult::Register([
                 Tag::new(Transport::Interrupted, Phase::Unobserved).encode(),
                 0,
                 0,

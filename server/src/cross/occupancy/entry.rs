@@ -85,7 +85,7 @@ pub(crate) fn enter_local<'a>(
             // Only a PeerDispatch retains K until the original Leave settles.
             return Err(Error::Unsupported);
         }
-        Ok(Some((candidate, binding.memory.native())))
+        Ok(Some((candidate, binding.native())))
     })?;
     let Some((candidate, memory)) = prepared else {
         return Ok(None);
@@ -98,8 +98,7 @@ pub(crate) fn enter_local<'a>(
     if let Some(owner) = target.as_deref_mut() {
         let origin = memory.ok_or(Error::State)?;
         if !local.on_dispatcher_stack()
-            || owner.deck() != origin.deck()
-            || owner.execution_binding().original.id != origin.original.id
+            || owner.execution_binding() != origin
             || origin.native()?.processor() != id.get()
         {
             return Err(Error::Protection);
@@ -124,10 +123,7 @@ pub(crate) fn enter_local<'a>(
                 .expect("original owners");
             room.check_candidate_ready(candidate)?;
             let (binding, context) = units.live(unit)?;
-            if binding.memory.deck() != memory.map(Binding::deck)
-                || binding.memory.native().map(|origin| origin.original.id)
-                    != memory.map(|origin| origin.original.id)
-            {
+            if binding.native() != memory {
                 return Err(Error::State);
             }
             let span = binding.span.map(|(start, end)| start..end);
@@ -208,7 +204,7 @@ fn occupy_fixed<R>(
     unit: UnitId,
     occupy: impl FnOnce(&mut TurnAccess<'_>) -> Result<R, Error>,
 ) -> Result<R, Error> {
-    let views = binding.logical.unit_views(binding.qualification())?;
+    let views = binding.deck().unit_views(binding.qualification())?;
     let mut workspace = TurnWorkspace::<{ 4 + crate::cross::founding::UNIT_VIEW_TURNS }>::new();
     let mut pins = [const { None }; crate::cross::founding::UNIT_VIEW_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
@@ -217,7 +213,7 @@ fn occupy_fixed<R>(
     binding.plan(&mut plan)?;
     views.plan(&mut plan)?;
     plan.acquire(TurnMode::Slow, |held| {
-        views.refresh_for_unit(binding.logical, held, unit)?;
+        views.refresh_for_unit(binding.deck(), held, unit)?;
         occupy(held)
     })?
 }

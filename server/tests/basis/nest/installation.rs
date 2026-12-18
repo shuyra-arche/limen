@@ -12,18 +12,30 @@ use crate::{
 pub fn check_replaced_binding(old: Binding, current: Binding) {
     assert_eq!(old.deck(), current.deck());
     assert_eq!(
-        old.original.source as *const _,
-        current.original.source as *const _
+        old.source.storage as *const _,
+        current.source.storage as *const _
     );
-    assert_ne!(old.original.id, current.original.id);
+    assert!(old != current);
+    assert_ne!(old.link(), current.link());
     assert_eq!(old.native(), Err(Error::Gone));
-    assert!(current.native().unwrap().is_current());
+    let native = current.native().unwrap();
+    assert!(native.is_current());
+    let mut work = super::TurnWorkspace::<3>::new();
+    let mut plan = work.plan();
+    current.plan(&mut plan).unwrap();
+    plan.acquire(Fast, |held| {
+        assert_eq!(old.check_admission(held), Err(Error::Gone));
+        assert_eq!(old.check_execution(held), Err(Error::Gone));
+        assert_eq!(current.check_admission(held), Ok(native));
+        assert_eq!(current.check_execution(held), Ok(native));
+    }).unwrap();
 }
 
 pub fn check_unchanged_binding(old: Binding, current: Binding) {
     assert_eq!(old.deck(), current.deck());
-    assert!(core::ptr::eq(old.original.source, current.original.source));
-    assert_eq!(old.original.id, current.original.id);
+    assert!(core::ptr::eq(old.source.storage, current.source.storage));
+    assert!(old == current);
+    assert_eq!(old.link(), current.link());
     let installed = old.native().unwrap();
     assert_eq!(current.native(), Ok(installed));
     assert!(installed.is_current());
@@ -49,11 +61,13 @@ pub unsafe fn close_installation(
         let Resident { owner, control, .. } = &mut *local;
         let owner = owner.as_ref().unwrap();
         assert!(control.installed().is_none());
+        let processor = control.processor().expect("original processor");
+        assert_eq!(owner.observe(), Ok(super::Use::Starting(processor)));
         let root = control.root_id().unwrap();
         if claim_first {
             assert!(matches!(owner.gate(control, None), Ok(Gate::Open)));
         }
-        (owner.binding.original, root)
+        (*owner, root)
     };
     // A still-unconfirmed installation cannot enter the quiescent path,
     // including when its native step has already been claimed.
@@ -73,12 +87,18 @@ pub unsafe fn close_installation(
         let (installed, current) = root.installed().expect("native switch readback");
         assert_eq!(installed, root_id);
         assert!(current.is_current());
+        assert_eq!(local.control.processor(), Some(current.processor()));
+        assert_eq!(
+            original.observe(),
+            Ok(super::Use::Withdrawing(current.processor()))
+        );
         original
             .source
+            .storage
             .state
             .acquire(|state| {
-                assert_eq!(state.original, Some(original.id));
-                assert!(matches!(state.residence, Some(Residence::Withdrawing(_))));
+                let state = original.current(state).unwrap();
+                assert!(matches!(state.residence, Residence::Withdrawing(_)));
             })
             .unwrap();
     } else {
@@ -96,10 +116,11 @@ pub unsafe fn close_installation(
     }
     original
         .source
+        .storage
         .state
         .acquire(|state| {
-            assert_eq!(state.original, Some(original.id));
-            let Some(Residence::Returned(tree)) = &state.residence else {
+            let state = original.current(state).unwrap();
+            let Residence::Returned(tree) = &state.residence else {
                 panic!("original source retains the returned tree")
             };
             assert_eq!(tree.id(), root_id);
@@ -128,13 +149,14 @@ pub fn check_closed_qualification(nest: &'static NestStorage, slot: &'static Dec
     assert!(matches!(owner.gate(control, None), Ok(Gate::Closed)));
     assert!(control.installed().is_none());
     assert_eq!(control.root_id(), Some(root));
-    let original = owner.binding.original;
+    let original = *owner;
     original
         .source
+        .storage
         .state
         .acquire(|state| {
-            assert_eq!(state.original, Some(original.id));
-            assert!(matches!(state.residence, Some(Residence::Withdrawing(_))));
+            let state = original.current(state).unwrap();
+            assert!(matches!(state.residence, Residence::Withdrawing(_)));
         })
         .unwrap();
 }

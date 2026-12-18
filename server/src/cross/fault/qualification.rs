@@ -3,20 +3,23 @@
 use {
     crate::{
         basis::{
-            cell::{Rights, table::CellPage},
-            nest::{DeckLocator, Error, Qualification, recovery::fault::FaultTarget},
+            cell::table::CellPage,
+            nest::{
+                DeckId, Error, Qualification,
+                recovery::fault::{FaultTarget, access},
+            },
         },
         cross::custody::internal::range,
         utils::sync::treaty::TurnMode,
     },
     metal::{
         memory::mmu::{internal::Usage, treaty::Privilege},
-        processor::treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport},
+        processor::treaty::{PageFaultOrigin, PageFaultReport},
     },
 };
 
 pub(super) fn target(
-    binding: DeckLocator,
+    binding: DeckId,
     qualification: &'static Qualification,
     root: &Usage<'_, '_, CellPage>,
     report: PageFaultReport,
@@ -26,27 +29,21 @@ pub(super) fn target(
     if !report.matches_context(native) {
         return Err(Error::Scope);
     }
-    let candidate = binding.locate_fault(
-        limen_treaty::model::NestAddress::new(report.address.get()),
-        access(report.cause),
-    )?;
-    if !root
-        .admits_span(range(candidate.range()), mode)
-        .map_err(Error::Table)?
-    {
-        return Err(Error::Scope);
-    }
     let privilege = match report.origin {
         PageFaultOrigin::Supervisor => Privilege::Kernel,
         PageFaultOrigin::User => Privilege::User,
     };
-    candidate.resolve_route(qualification, privilege)
-}
-
-pub(super) fn access(cause: PageFaultCause) -> Rights {
-    match cause {
-        PageFaultCause::Load => Rights::READ,
-        PageFaultCause::Store => Rights::WRITE,
-        PageFaultCause::Instruction => Rights::EXECUTE,
-    }
+    binding.fault_target(
+        limen_treaty::model::NestAddress::new(report.address.get()),
+        access(report.cause),
+        qualification,
+        privilege,
+        |page| {
+            if root.admits_span(range(page), mode).map_err(Error::Table)? {
+                Ok(())
+            } else {
+                Err(Error::Scope)
+            }
+        },
+    )
 }

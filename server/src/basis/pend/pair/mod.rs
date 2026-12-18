@@ -5,7 +5,6 @@
 use crate::{
     basis::{
         cage::{self, ObjectSlot, Published},
-        pend::RootRef,
         unit::ExecutionBindingId,
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
@@ -66,30 +65,14 @@ enum Role {
     },
 }
 
-pub(crate) struct Reference<State: 'static> {
-    storage: &'static ObjectSlot<Relation<State>>,
-    origin: RootRef,
-}
+pub(crate) type Reference<State> = cage::ObjectKey<Relation<State>>;
 
-// Copy the reference, never the resident state.
-impl<S> Copy for Reference<S> {}
-impl<S> Clone for Reference<S> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
 impl<S> Copy for Grant<S> {}
 impl<S> Clone for Grant<S> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<S> PartialEq for Reference<S> {
-    fn eq(&self, other: &Self) -> bool {
-        core::ptr::eq(self.storage, other.storage) && self.origin == other.origin
-    }
-}
-
 impl<S: Send> Grant<S> {
     pub(crate) fn route(self) -> Option<Reference<S>> {
         matches!(self.role, Role::Route).then_some(self.reference)
@@ -128,50 +111,36 @@ impl<S: Send> Grant<S> {
         let Some(body) = self.permits(current, required) else {
             return Ok(None);
         };
-        let resident = self
-            .reference
-            .storage
-            .resident_mut_at(held, self.reference.origin)?;
+        let resident = self.reference.resident_mut(held)?;
         Ok(Some((&mut resident.state, body)))
     }
 }
 
 impl<S: Send> Reference<S> {
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.storage.plan_resident(plan);
-    }
-
     pub(crate) fn original_held<'a>(
         self,
         held: &'a mut TurnAccess<'_>,
         current: ExecutionBindingId,
     ) -> Result<Option<&'a mut S>, cage::Error> {
-        let resident = self.storage.resident_mut_at(held, self.origin)?;
+        let resident = self.resident_mut(held)?;
         Ok((resident.original == current).then_some(&mut resident.state))
     }
 }
 
 /// Only the publisher may finish existing work in detached custody.
-pub(crate) struct Owner<S: 'static> {
-    publication: Published<Relation<S>>,
-    reference: Reference<S>,
-}
+pub(crate) type Owner<S> = Published<Relation<S>>;
 
 impl<S: Send> Owner<S> {
-    pub(crate) fn publication(&self) -> &Published<Relation<S>> {
-        &self.publication
-    }
-
     pub(crate) fn matches(&self, candidate: Reference<S>) -> bool {
-        candidate == self.reference
+        candidate == self.object_key()
     }
 
     pub(crate) fn holds(&self, grant: Grant<S>) -> bool {
-        grant.belongs_to(self.reference)
+        grant.belongs_to(self.object_key())
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
-        self.publication.plan_custody(plan);
+        self.plan_custody(plan);
     }
 
     pub(crate) fn update(
@@ -179,18 +148,14 @@ impl<S: Send> Owner<S> {
         held: &mut TurnAccess<'_>,
         update: impl FnOnce(&mut S),
     ) -> Result<(), cage::Error> {
-        self.publication
-            .update_resident(held, |relation| update(&mut relation.state))
+        self.update_resident(held, |relation| update(&mut relation.state))
     }
 
     pub(crate) fn retained<'a>(
         &self,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a mut S, cage::Error> {
-        let relation = self
-            .reference
-            .storage
-            .retained_mut_at(held, self.reference.origin)?;
+        let relation = self.retained_mut(held)?;
         Ok(&mut relation.state)
     }
 
@@ -199,10 +164,7 @@ impl<S: Send> Owner<S> {
         mode: TurnMode,
         ready: impl FnOnce(&S) -> bool,
     ) -> Result<(), cage::Error> {
-        let (returned, material) = self
-            .reference
-            .storage
-            .take_returned_if(self.reference.origin, |relation| ready(&relation.state))?;
+        let (returned, material) = self.take_returned_if(|relation| ready(&relation.state))?;
         drop(material);
         returned.retire(mode)
     }

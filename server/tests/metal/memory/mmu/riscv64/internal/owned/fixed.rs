@@ -53,7 +53,7 @@ pub(super) struct Input {
     nest: &'static NestStorage,
     object: Published<CellObject>,
     supply: &'static PendPool<CellPermit>,
-    management_supply: &'static PendPool<nest::NestManagement>,
+    management_supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
     controls: &'static PendPool<Permit>,
     control: PublishedControl,
@@ -79,7 +79,7 @@ fn retain_byte(current: &mut Current) -> u64 {
 
 static HOME: CageStorage = CageStorage::new();
 static CLOSE: nest::NestClose = nest::NestClose::new();
-static MANAGE: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
+static MANAGE: HoldingSlot<nest::NestId> = HoldingSlot::new();
 static PROJECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
 static GRANT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
 static RETIRE: nest::MemoRetirement = nest::MemoRetirement::new();
@@ -89,8 +89,8 @@ struct Fixed<'control, 'scope> {
     custody: fixed_path::Custody<'control, 'scope>,
     nest: &'static NestStorage,
     owner: nest::NestId,
-    management: pend::HoldingAccess<nest::NestManagement>,
-    management_supply: &'static PendPool<nest::NestManagement>,
+    management: pend::HoldingAccess<nest::NestId>,
+    management_supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
     deck: nest::DeckId,
     permit: pend::HoldingAccess<nest::DeckPermit>,
@@ -577,7 +577,7 @@ fn retire(
     );
     RETIRE.acknowledge(receipt).unwrap();
     let withdrawn = WITHDRAW.observe(view).unwrap().unwrap();
-    assert_eq!((withdrawn.access, withdrawn.revision), (access, 1));
+    assert_eq!((withdrawn.access(), withdrawn.revision()), (access, 1));
     WITHDRAW.acknowledge(withdrawn).unwrap();
     close_owner.acknowledge(Fast).unwrap();
     retirement_owner::root(management.pend_id(), |cursor| {
@@ -595,7 +595,7 @@ fn retire(
         fixed
             .deck_supply
             .advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
-        Ok(RetirementProgress::Reclaimed(_))
+        Ok(RetirementProgress::Found(_))
     ));
     permit.release().unwrap();
     retirement_owner::root(permit.pend_id(), |cursor| {
@@ -716,7 +716,7 @@ fn settle_neighbor(
         Ok(nest::ViewProgress::Removed)
     );
     let original = RECEIPT.observe(view).unwrap().unwrap();
-    assert_eq!(original.access, access);
+    assert_eq!(original.access(), access);
     RECEIPT.acknowledge(original).unwrap();
 }
 
@@ -840,7 +840,7 @@ pub(super) fn check(
     tree: &Tree<'_>,
     boot: &Boot<'_>,
     supply: &'static PendPool<CellPermit>,
-    management_supply: &'static PendPool<nest::NestManagement>,
+    management_supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
     controls: &'static PendPool<Permit>,
 ) {
@@ -876,7 +876,7 @@ pub(super) fn check(
     static mut VIEWS: ViewStorage<2> = ViewStorage::new();
     static mut DECKS: DeckStorage<2> = DeckStorage::new();
     static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
-    static mut EXCLUSIONS: nest::ExclusionStorage<1> = nest::ExclusionStorage::new();
+    static mut EXCLUSIONS: [Option<nest::Exclusion>; 1] = [None; 1];
     static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<1> =
         limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {

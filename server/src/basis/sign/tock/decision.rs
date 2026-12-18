@@ -32,12 +32,6 @@ impl SourceIndex {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Cancellation {
-    Source(SourceIndex),
-    Target,
-}
-
 /// The one stored decision. The outward result is a projection, not a
 /// separately mutable outcome/source pair.
 #[derive(Clone, Copy)]
@@ -45,7 +39,8 @@ pub(crate) enum Decision {
     Event { source: SourceIndex },
     SourceShut { source: SourceIndex },
     TimedOut,
-    Cancelled(Cancellation),
+    // An absent source records cancellation by the original target.
+    Cancelled { source: Option<SourceIndex> },
 }
 
 impl Decision {
@@ -54,7 +49,9 @@ impl Decision {
         match outcome {
             WaitOutcome::Event => Ok(Self::Event { source }),
             WaitOutcome::SourceShut => Ok(Self::SourceShut { source }),
-            WaitOutcome::Cancelled => Ok(Self::Cancelled(Cancellation::Source(source))),
+            WaitOutcome::Cancelled => Ok(Self::Cancelled {
+                source: Some(source),
+            }),
             WaitOutcome::TimedOut => Err(WaitError::State),
         }
     }
@@ -64,10 +61,7 @@ impl Decision {
             Self::Event { source } => (WaitOutcome::Event, Some(source.0)),
             Self::SourceShut { source } => (WaitOutcome::SourceShut, Some(source.0)),
             Self::TimedOut => (WaitOutcome::TimedOut, None),
-            Self::Cancelled(Cancellation::Source(source)) => {
-                (WaitOutcome::Cancelled, Some(source.0))
-            }
-            Self::Cancelled(Cancellation::Target) => (WaitOutcome::Cancelled, None),
+            Self::Cancelled { source } => (WaitOutcome::Cancelled, source.map(|source| source.0)),
         };
         WaitResult { outcome, source }
     }

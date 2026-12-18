@@ -5,7 +5,7 @@ use limen_treaty::model::{PageOffset, PageRange};
 use super::super::{
     Error, Flat, FlatId, HeldAt, Phase, State, TurnAccess, TurnMode, TurnWorkspace,
 };
-use super::{Data, Residence, index::ContentIndex};
+use super::{Data, index::ContentIndex};
 use crate::basis::cage::consent::{self, IssueId, RECEIPT_PINS, RECEIPT_TURNS};
 use crate::basis::pend::RootRef;
 
@@ -110,11 +110,12 @@ pub(in crate::basis::flat) struct Source {
     pub(super) origin: RootRef,
     pub(super) issue: IssueId,
     pub(super) decisions: ContentIndex,
+    pub(super) span: Option<crate::basis::nest::SpanId>,
 }
 
 impl Source {
-    pub(in crate::basis::flat) fn decisions_settled(&self) -> bool {
-        self.decisions.is_empty()
+    pub(in crate::basis::flat) fn settled(&self) -> bool {
+        self.span.is_none() && self.decisions.is_empty()
     }
 }
 
@@ -123,17 +124,16 @@ impl State {
         self.instance()?.source.as_ref().ok_or(Error::Scope)
     }
 
+    pub(super) fn source_mut(&mut self) -> Result<&mut Source, Error> {
+        self.instance_mut()?.source.as_mut().ok_or(Error::Scope)
+    }
+
     pub(super) fn content_index(&self) -> Result<&ContentIndex, Error> {
         Ok(&self.source()?.decisions)
     }
 
     pub(super) fn content_index_mut(&mut self) -> Result<&mut ContentIndex, Error> {
-        Ok(&mut self
-            .instance_mut()?
-            .source
-            .as_mut()
-            .ok_or(Error::Scope)?
-            .decisions)
+        Ok(&mut self.source_mut()?.decisions)
     }
 
     pub(in crate::basis::flat) fn decisions_and_data(
@@ -152,7 +152,7 @@ impl State {
         self.check_slot_scope(expected)?;
         let instance = self.instance.as_mut().ok_or(Error::Gone)?;
         let source = instance.source.as_mut().ok_or(Error::Scope)?;
-        let slot = self.slots.original_mut(expected)?;
+        let slot = expected.lookup_mut(&mut self.slots)?;
         Ok((&mut source.decisions, slot.data_mut().ok_or(Error::Scope)?))
     }
 }
@@ -224,7 +224,7 @@ impl Flat {
         let permit = authority.resolve(held, issue, self.id)?;
         let state = self.locked(held)?;
         let slot = state.original(expected)?;
-        let content = slot.residence().ok_or(Error::Scope)?;
+        let content = slot.publication(expected.flat());
         let role = permit.role_in(self.id, slot.range)?;
         match (state.phase(), role, content) {
             (
@@ -232,7 +232,7 @@ impl Flat {
                 RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain,
                 _,
             ) => Ok(()),
-            (Phase::Retiring, RecoveryRole::SettlementMaintain, Residence::Resident(_)) => Ok(()),
+            (Phase::Retiring, RecoveryRole::SettlementMaintain, Some(_)) => Ok(()),
             (Phase::Retiring, _, _) => Err(Error::Shut),
             _ => Err(Error::Scope),
         }
@@ -250,7 +250,7 @@ impl Flat {
         let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state).expect("original Flat slot");
+        self.id.storage().plan(&mut plan);
         authority.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             self.check_recovery_role_locked(held, authority, role, range)

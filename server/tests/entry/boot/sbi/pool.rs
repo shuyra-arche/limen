@@ -106,7 +106,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         } else {
             assert_eq!(
                 pool.release_destroyed(&mut ReleaseCursor::default(), 1),
-                Ok(ReleaseProgress::Released)
+                Ok(ReleaseProgress::Found(()))
             );
             assert_eq!(vacant.release().err().unwrap().1, Error::Stale);
         }

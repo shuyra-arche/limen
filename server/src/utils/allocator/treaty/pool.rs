@@ -8,7 +8,7 @@ pub use super::super::pool::{
     ReleaseCursor, ReleaseProgress, Reservation, Retirement, Stable, StableKey, StableLocator,
     StableOwner, Supply, VALUE_ALIGNMENT, VALUE_BYTES,
 };
-pub(crate) use super::super::pool::{ManagedCursor, ManagedDiscovery, StablePhase};
+pub(crate) use super::super::pool::{SlotCursor, StablePhase};
 use super::Error as SourceError;
 
 impl<'storage, T> Pool<'storage, T> {

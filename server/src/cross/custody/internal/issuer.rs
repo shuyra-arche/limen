@@ -6,8 +6,8 @@ use {
         basis::{
             cage::{Delivery, LocalHandle},
             cell::table::CellPage,
-            flat::BoundSource,
-            nest::{DeckLocator, Error, NestReserve, Qualification},
+            flat::RecoveryWindow,
+            nest::{DeckId, Error, NestReserve, Qualification},
             pend::{
                 BranchRevoker, DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS,
                 HoldingAccess, HoldingSlot, PendPool, RootSupply,
@@ -21,20 +21,20 @@ use {
 impl<'control, 'scope> super::Custody<'control, 'scope> {
     /// Borrow the actual installed Usage through a reservation issuance operation.
     pub fn reserve_issuer(&self) -> ReserveIssuer<'_, 'control, 'scope> {
-        ReserveIssuer::new(self.binding(), self.installed_usage(), self.qualification())
+        ReserveIssuer::new(self.deck(), self.installed_usage(), self.qualification())
     }
 }
 
 /// The original installed usage stays borrowed through reservation publication.
 pub struct ReserveIssuer<'borrow, 'control, 'scope> {
-    binding: DeckLocator,
+    binding: DeckId,
     usage: &'borrow Usage<'control, 'scope, CellPage>,
     qualification: &'static Qualification,
 }
 
 impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     pub(super) fn new(
-        binding: DeckLocator,
+        binding: DeckId,
         usage: &'borrow Usage<'control, 'scope, CellPage>,
         qualification: &'static Qualification,
     ) -> Self {
@@ -49,7 +49,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         &self,
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
-        window: &crate::basis::flat::RecoveryWindow<'_>,
+        window: &RecoveryWindow,
         ceiling: crate::basis::cell::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
@@ -63,11 +63,12 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         {
             return Err(Error::Scope);
         }
-        let source = window
-            .for_extent(metal::model::ByteLength::new(range.length().get()))
+        let source = *window;
+        source
+            .check_extent(metal::model::ByteLength::new(range.length().get()))
             .map_err(Error::Flat)?;
-        let mut space = TurnWorkspace::<{ 2 + BoundSource::TURNS + HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; BoundSource::PINS + HOLDING_PINS];
+        let mut space = TurnWorkspace::<{ 2 + RecoveryWindow::TURNS + HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; RecoveryWindow::PINS + HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         self.plan_reserve_issuer(&mut plan)?;
         grant.plan(&mut plan).map_err(Error::Pend)?;
@@ -80,7 +81,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
                 grant,
                 source,
                 ceiling,
-                Audience::User(self.binding.deck()),
+                Privilege::User,
             )
         })?
     }
@@ -146,7 +147,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     ) -> Result<NestReserve, Error> {
         self.check(held)?;
         let permit = source.resolve(held).map_err(Error::Pend)?;
-        if !permit.belongs_to(self.binding.id()) {
+        if !permit.belongs_to(self.binding.nest()) {
             return Err(Error::Scope);
         }
         Ok(permit)
@@ -208,7 +209,8 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     }
 }
 
-use crate::basis::nest::{SpanId, bond::Audience};
+use crate::basis::nest::SpanId;
+use metal::memory::mmu::treaty::Privilege;
 impl super::Custody<'_, '_> {
     pub fn reserve_span_authorized(
         &mut self,
@@ -225,7 +227,7 @@ impl super::Custody<'_, '_> {
         plan.acquire(mode, |held| self.reserve_span_held(held, range, grant))?
     }
     pub(crate) fn plan_span_reservation(&self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(self.binding().state()).expect("original Nest");
+        plan.insert(self.deck().state()).expect("original Nest");
     }
     pub(crate) fn reserve_span_held(
         &self,
@@ -238,17 +240,45 @@ impl super::Custody<'_, '_> {
             .installed()
             .filter(|(_, native)| native.is_current())
             .ok_or(Error::Scope)?;
-        self.binding().reserve_span_held(held, range, grant)
+        self.deck().reserve_span_held(held, range, grant)
     }
     pub fn reserve_recoverable_span(
         &mut self,
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
-        window: &crate::basis::flat::RecoveryWindow<'_>,
+        window: &RecoveryWindow,
         ceiling: crate::basis::cell::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
-        self.reserve_recovery(range, grant, window, ceiling, Audience::Supervisor, mode)
+        self.check_span_reservation(range)?;
+        if window.coordinates().granule.get() != metal::memory::mmu::internal::PAGE_BYTES {
+            return Err(Error::Scope);
+        }
+        let source = *window;
+        source
+            .check_extent(metal::model::ByteLength::new(range.length().get()))
+            .map_err(Error::Flat)?;
+        let mut space = TurnWorkspace::<{ 1 + RecoveryWindow::TURNS + HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; RecoveryWindow::PINS + HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
+        self.plan_span_reservation(&mut plan);
+        grant.plan(&mut plan).map_err(Error::Pend)?;
+        source.plan(&mut plan).map_err(Error::Flat)?;
+        plan.acquire(mode, |held| {
+            self.payload
+                .root
+                .installed()
+                .filter(|(_, native)| native.is_current())
+                .ok_or(Error::Scope)?;
+            self.deck().reserve_recoverable_span_held(
+                held,
+                range,
+                grant,
+                source,
+                ceiling,
+                Privilege::Kernel,
+            )
+        })?
     }
 
     /// Reserve an original User recovery range for this installed Deck.
@@ -261,7 +291,7 @@ impl super::Custody<'_, '_> {
         &mut self,
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
-        window: &crate::basis::flat::RecoveryWindow<'_>,
+        window: &RecoveryWindow,
         ceiling: crate::basis::cell::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
@@ -269,44 +299,12 @@ impl super::Custody<'_, '_> {
             .reserve_user_recovery(range, grant, window, ceiling, mode)
     }
 
-    fn reserve_recovery(
-        &mut self,
-        range: NestRange,
-        grant: HoldingAccess<NestReserve>,
-        window: &crate::basis::flat::RecoveryWindow<'_>,
-        ceiling: crate::basis::cell::Rights,
-        audience: Audience,
-        mode: TurnMode,
-    ) -> Result<SpanId, Error> {
-        self.check_span_reservation(range)?;
-        if window.coordinates().granule.get() != metal::memory::mmu::internal::PAGE_BYTES {
-            return Err(Error::Scope);
-        }
-        let source = window
-            .for_extent(metal::model::ByteLength::new(range.length().get()))
-            .map_err(Error::Flat)?;
-        let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS + HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; BoundSource::PINS + HOLDING_PINS];
-        let mut plan = space.plan_with_pins(&mut pins);
-        self.plan_span_reservation(&mut plan);
-        grant.plan(&mut plan).map_err(Error::Pend)?;
-        source.plan(&mut plan).map_err(Error::Flat)?;
-        plan.acquire(mode, |held| {
-            self.payload
-                .root
-                .installed()
-                .filter(|(_, native)| native.is_current())
-                .ok_or(Error::Scope)?;
-            self.binding()
-                .reserve_recoverable_span_held(held, range, grant, source, ceiling, audience)
-        })?
-    }
     pub fn settle_recovery_source(&mut self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
-        self.binding().settle_recovery_source(id, mode)
+        self.deck().settle_recovery_source(id, mode)
     }
 }
 
-/// Progress the original binding from its Flat-side record. The locator
+/// Progress the original binding from its Flat-side record. The identity
 /// does not authorize new recovery or access to the protected contents.
 pub fn settle_flat_recovery_source(
     flat: &crate::basis::flat::Flat,
@@ -314,9 +312,9 @@ pub fn settle_flat_recovery_source(
     mode: TurnMode,
 ) -> Result<(), Error> {
     let original = flat
-        .recovery_locator()
+        .recovery_span()
         .map_err(Error::Flat)?
-        .filter(|original| original.span() == span)
+        .filter(|original| *original == span)
         .ok_or(Error::Gone)?;
-    original.settle(Some(flat.id()), mode)
+    original.settle_source(Some(flat.id()), mode)
 }

@@ -20,7 +20,7 @@ use {
         cross::{
             admission,
             continuation::{Current, KernelBinding, ending},
-            custody::internal::{Binding, SharedAssociations, SharedPeers},
+            custody::internal::{Binding, SharedPeers},
             founding::{self, create_migratable_in_deck, create_with_deck_permit},
             occupancy::{self, entry, leave, peer, prepared},
             participation::{self, establishment::establish_in},
@@ -56,7 +56,7 @@ static MINORS: [LaunchRecord; 2] = [
     LaunchRecord::new(&BOOT_STACKS[1], &LOCALS[1]),
 ];
 
-static mut PEERS: SharedPeers<2> = SharedPeers::new();
+static mut PEERS: SharedPeers<2> = [const { metal::memory::mmu::internal::PeerSlots::new() }; 2];
 static mut FOREIGN_SLOT: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut FOREIGN_SUPPLY: PeerSlots<1> = PeerSlots::new();
 #[repr(usize)]
@@ -197,9 +197,9 @@ fn wait(timeout: u64, label: &str, mut ready: impl FnMut() -> bool) {
 }
 
 fn offer(owner: &mut Custody<'_, '_>, processor: usize, offer: Offer) -> &'static Peer {
-    let mut scratch = SharedAssociations::<SHARE_ASSOCIATIONS>::new();
+    let mut scratch = [const { None }; SHARE_ASSOCIATIONS];
     let original = owner
-        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut scratch)
+        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut scratch)
         .unwrap();
     let slot = unsafe {
         &mut *(&raw mut OFFERS)

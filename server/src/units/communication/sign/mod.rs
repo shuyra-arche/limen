@@ -194,8 +194,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
                 return Err(error);
             }
         };
-        let grant = grant.publish(held);
-        self.source.local(held).publish(link, member, Some(grant));
+        link.publish(held, member, Some(grant), |held| self.source.local(held));
         held.access(&self.tocks)
             .expect("Tocks")
             .bind_members(wait, target, 1);
@@ -256,6 +255,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
                 }
                 let withdrawn = record.caller_withdrawn();
                 if self.source.local(held).linked_grant(link, member)? != Some(grant)
+                    || grant.target(held).map_err(request::Error::from)? != Some(link.target())
                     || !held
                         .access(&self.tocks)
                         .expect("Tocks")

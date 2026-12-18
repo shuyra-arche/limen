@@ -16,12 +16,12 @@ impl Custody<'_, '_> {
             .state()
             .acquire(|state| Ok::<_, Error>(state.has_recovery_source(id)))??;
         if has_source {
-            self.binding().settle_recovery_source(id, TurnMode::Slow)?;
+            self.deck().settle_recovery_source(id, TurnMode::Slow)?;
         }
         let locator = self.locator();
         let authorization = locator
             .state()
-            .acquire(|state| state.address().span_authorization(id))??;
+            .acquire(|state| state.span_authorization(id))??;
         let mut space = TurnWorkspace::<3>::new();
         let mut pins = [const { None }; 1];
         let mut plan = space.plan_with_pins(&mut pins);
@@ -30,12 +30,7 @@ impl Custody<'_, '_> {
             original.plan_retirement(&mut plan).map_err(Error::Pend)?;
         }
         plan.acquire(TurnMode::Slow, |held| {
-            let state = held.access(locator.state()).expect("Nest");
-            state.check_span_release(id)?;
-            if let Some(original) = authorization {
-                original.unregister(held).map_err(Error::Pend)?;
-            }
-            held.access(locator.state()).expect("Nest").settle_span(id)
+            locator.settle_span(held, id, authorization)
         })?
     }
     pub fn begin_delete(&mut self) -> Result<(), Error> {
@@ -49,7 +44,7 @@ impl Custody<'_, '_> {
                 .nest_mut(locator.id())?
                 .close();
             if !self.payload.retired {
-                self.payload.source.close_peers(held)?;
+                self.execution_binding().close_peers(held)?;
             }
             Ok(())
         })?
@@ -57,7 +52,7 @@ impl Custody<'_, '_> {
     pub fn begin_drain(&mut self) -> Result<(), Error> {
         let locator = self.locator();
         locator.state().acquire(|state| {
-            state.nest_mut(locator.id())?.begin_drain()?;
+            state.begin_drain(locator.id())?;
             if !self.payload.retired {
                 state.close_deck(self.deck())?;
             }
@@ -79,7 +74,7 @@ impl Custody<'_, '_> {
         if self.payload.retired {
             return Ok(Progress::Retired);
         }
-        let binding = self.binding();
+        let binding = self.deck();
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         self.execution_binding().plan(&mut plan)?;
@@ -87,8 +82,8 @@ impl Custody<'_, '_> {
             let state = held.access(binding.state()).expect("Nest");
             self.check(state)?;
             let phase = state.begin_deck_retirement(id)?;
-            self.payload.source.close_peers(held)?;
-            self.payload.source.reap(binding, held)?;
+            self.execution_binding().close_peers(held)?;
+            self.execution_binding().reap(held)?;
             Ok::<_, Error>(phase)
         })??;
         if phase != Phase::Draining {
@@ -108,7 +103,7 @@ impl Custody<'_, '_> {
         }
         let view = binding
             .state()
-            .acquire(|state| state.deck(id).map(|deck| deck.view_head()))??;
+            .acquire(|state| state.deck_view_head(id))??;
         if let Some(view) = self.payload.work.editing_view().or(view) {
             binding.state().acquire(|state| state.remove_view(view))??;
             unsafe { self.advance_view(view, mode) }?;
@@ -121,24 +116,20 @@ impl Custody<'_, '_> {
         let mut plan = space.plan();
         self.execution_binding().plan(&mut plan)?;
         plan.acquire(mode, |held| {
-            self.payload.source.reap(binding, held)?;
+            self.execution_binding().reap(held)?;
             let state = held.access(binding.state()).expect("Nest");
             let current = self.checked_deck(state)?;
-            if current.has_units()
-                || current.view_head().is_some()
-                || current.view_count() != 0
-                || state.address().has_deck_exclusions(id)
-            {
+            if current.has_units() || current.view_count() != 0 || state.has_deck_exclusions(id) {
                 return Ok(Progress::Pending);
             }
-            let Some(source_slot) = state.sole_link(id, self.payload.source.id)? else {
+            let Some(source_slot) = state.sole_link(id, self.execution_binding().link())? else {
                 return Ok(Progress::Pending);
             };
-            state.detach_link(source_slot, self.payload.source.id);
+            state.detach_link(source_slot, self.execution_binding().link());
             state
                 .finish_deck_custody(id, self.position())
                 .expect("closed exact native custody with no outstanding relationships");
-            self.payload.source.release(held);
+            self.execution_binding().release(held);
             self.payload.retired = true;
             Ok(Progress::Retired)
         })?

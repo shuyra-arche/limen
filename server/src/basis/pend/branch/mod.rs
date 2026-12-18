@@ -61,20 +61,19 @@ impl ParentLocator {
             self.branch.check_edge_supply(held, 0)?;
         }
         let mut parent = self.branch.get(held)?;
-        if (!self.indexed && parent.state.branch.detached_children == 0)
-            || parent.children().contains(self.ordinal, target) != self.indexed
-        {
-            return Err(Error::Receiver);
+        match (self.indexed, parent.children().lookup(self.ordinal)) {
+            (true, Some((child, _))) if child == target => Ok(()),
+            (false, None) if parent.state.branch.detached_children != 0 => Ok(()),
+            _ => Err(Error::Receiver),
         }
-        Ok(())
     }
 
-    pub(super) fn finish_reclaim(self, held: &mut TurnAccess<'_>, target: PendLocator) {
+    pub(super) fn finish_reclaim(self, held: &mut TurnAccess<'_>) {
         let mut parent = self.branch.get(held).expect("checked parent");
         if self.indexed {
             parent
                 .children()
-                .remove_exact(self.ordinal, target)
+                .remove(self.ordinal)
                 .expect("checked original child edge")
                 .release(held);
         } else {
@@ -83,22 +82,8 @@ impl ParentLocator {
     }
 }
 
-enum Gate {
-    Opened,
-    Closed,
-}
-
-impl Gate {
-    fn check_open(&self) -> Result<(), Error> {
-        match self {
-            Self::Opened => Ok(()),
-            Self::Closed => Err(Error::Revoked),
-        }
-    }
-}
-
 pub(super) struct Branch {
-    gate: Gate,
+    open: bool,
     // Discovery can stop before the retained upstream dependency settles.
     pub(super) parent_indexed: bool,
     // Only children no longer in the index can contribute here. Detachment
@@ -113,7 +98,7 @@ impl Branch {
     pub(super) fn new(parent_indexed: bool) -> Self {
         Self {
             parent_indexed,
-            gate: Gate::Opened,
+            open: true,
             detached_children: 0,
             children: Index::new(),
             uses: Index::new(),
@@ -121,10 +106,14 @@ impl Branch {
         }
     }
     pub(super) fn check_open(&self) -> Result<(), Error> {
-        self.gate.check_open()
+        if self.open {
+            Ok(())
+        } else {
+            Err(Error::Revoked)
+        }
     }
     pub(super) fn close(&mut self) {
-        self.gate = Gate::Closed
+        self.open = false
     }
     /// Handed-off uses still count until their owners unregister them.
     fn edges_settled(&self) -> bool {
@@ -137,51 +126,37 @@ impl Branch {
 }
 
 impl NodeAccess<'_> {
-    fn children(&mut self) -> index::Access<'_, PendLocator, CHILDREN> {
-        self.state.branch.children.access()
+    fn children(&mut self) -> &mut Index<PendLocator, CHILDREN> {
+        &mut self.state.branch.children
     }
 
-    fn uses(&mut self) -> index::Access<'_, UseTarget, USES> {
-        self.state.branch.uses.access()
+    fn uses(&mut self) -> &mut Index<UseTarget, USES> {
+        &mut self.state.branch.uses
     }
 }
 
-/// The in-turn index reservation is consumed immediately after publication.
-pub(super) struct Child {
-    parent: PendLocator,
-    index: index::Position,
-}
-
-impl Child {
+impl Parent {
+    /// The child needs its exact ancestry at publication. Only the matching
+    /// one-shot continuation may install the reverse edge in this Turn.
     pub(super) fn prepare(
-        parent: PendLocator,
+        branch: PendLocator,
         held: &mut TurnAccess<'_>,
-    ) -> Result<(Parent, Self), Error> {
-        let index = parent.get(held)?.children().prepare()?;
-        parent.check_edge_supply(held, 1)?;
-        let edge = Parent {
-            branch: parent,
-            ordinal: index.ordinal,
-        };
-        Ok((edge, Self { parent, index }))
-    }
-
-    pub(super) fn attach(self, held: &mut TurnAccess<'_>, child: PendLocator) {
-        let Self { parent, index } = self;
-        let pool = parent.edge_pool();
-        // The child record is published only after checking the actual edge
-        // supply. Its typed record pool cannot consume an EdgeMaterial slot.
-        let material = pool
-            .occupy_value_held(held, EdgeMaterial::new(&index, child))
-            .ok()
-            .expect("checked child supply in the same Turn");
-        parent
-            .get(held)
-            .expect("checked parent")
-            .children()
-            .insert(index, child, material);
+    ) -> Result<(Self, impl FnOnce(&mut TurnAccess<'_>, PendLocator) + use<>), Error> {
+        let ordinal = branch.get(held)?.children().next_ordinal(0)?;
+        branch.check_edge_supply(held, 1)?;
+        Ok((
+            Self { branch, ordinal },
+            move |held: &mut TurnAccess<'_>, child| {
+                index::Edge {
+                    ordinal,
+                    value: child,
+                }
+                .publish(held, branch, |parent| &mut parent.children);
+            },
+        ))
     }
 }
+
 /// Exact locator for an admitted revocation. Recovered from the original
 /// branch record, it can advance settlement without fresh revoke authority.
 #[derive(Clone, Copy, Eq, PartialEq)]

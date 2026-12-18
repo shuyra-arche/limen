@@ -23,6 +23,16 @@ pub struct Leaf {
     descriptor: u64,
 }
 
+impl Leaf {
+    /// The exact device interval validated before this leaf was published.
+    /// Observation does not establish binding, command or removal authority.
+    pub fn range(&self) -> ExternalRange {
+        self.address
+            .range(ByteLength::new(descriptor::PAGE_BYTES))
+            .expect("validated leaf")
+    }
+}
+
 impl<M: TableMaterial, F: Format> Root<M, F> {
     /// # Safety
     /// Settle all original devices, commands, caches and walks and exclude
@@ -206,10 +216,7 @@ impl<M: TableMaterial, F: Format> LeafTable<M> for TableStore<M, F> {
 
 impl<'a, M: TableMaterial> PreparedPage<'a, M> {
     pub fn range(&self) -> ExternalRange {
-        self.receipt
-            .address
-            .range(ByteLength::new(descriptor::PAGE_BYTES))
-            .expect("validated leaf")
+        self.receipt.range()
     }
 
     pub fn plan(&self, plan: &mut M::Plan<'_, '_>) {

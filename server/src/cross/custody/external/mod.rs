@@ -22,7 +22,7 @@ pub use native::{
 /// The original native tree and its own leaf storage, with no directory of other roots.
 pub struct Material {
     pub(crate) native: native::Custody<CellPage>,
-    pub(crate) effects: EffectStorage<view::Work, 1>,
+    pub(crate) effects: EffectStorage<Option<metal::memory::mmu::external::usage::Leaf>, 1>,
     retired: bool,
 }
 

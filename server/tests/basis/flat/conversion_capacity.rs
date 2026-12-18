@@ -211,12 +211,7 @@ pub(crate) fn check(boot: &Boot<'_>) {
     });
     let hold_request = HOLD_REQUEST
         .prepare(
-            SlotOperation::HoldPrivate {
-                target: flat.id(),
-                at: start,
-                hold: hold.reference(),
-                cell: original,
-            },
+            SlotOperation::hold_private(flat.id(), start, hold.reference(), original),
             Fast,
         )
         .unwrap();
@@ -292,6 +287,17 @@ pub(crate) fn check(boot: &Boot<'_>) {
         assert_eq!(flat.inspect(part.range.start()), Ok(Some(output)));
         converted(input, false);
     }
+    assert_eq!(allowance.balance(), Ok(charged));
+    // All thirty-two transient outputs and every source are gone. Both
+    // directions must still reproduce the exact scoped public positions.
+    assert_eq!(
+        flat.split_many(source, &cuts, outputs, split, &SPLIT, Fast),
+        Ok(split_receipt)
+    );
+    assert_eq!(
+        flat.merge_many(inputs, slots[SLOTS - 1], merge, &MERGE, Fast),
+        Ok(merged)
+    );
     assert_eq!(allowance.balance(), Ok(charged));
     SPLIT.acknowledge(split_receipt).unwrap();
     MERGE.acknowledge(merged).unwrap();

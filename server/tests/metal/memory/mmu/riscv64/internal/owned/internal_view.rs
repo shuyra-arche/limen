@@ -6,7 +6,7 @@ use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
         cell::{self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseStorage},
-        nest::{MemoRetirement, Placement, ProjectRequest, ViewId, ViewProgress},
+        nest::{MemoRetirement, ProjectRequest, ViewId, ViewProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
     utils::{allocator::treaty::AllocationId, sync::treaty::TurnLock},
@@ -255,16 +255,8 @@ fn check_shared_project(
     let input = PRIMARY
         .prepare(primary, bytes, primary_request, Fast)
         .unwrap();
-    let inline = unsafe {
-        owner.map(
-            Placement::Standalone,
-            InternalAddress::new(ADDRESS),
-            &PRIMARY,
-            input,
-            Fast,
-        )
-    }
-    .unwrap();
+    let inline =
+        unsafe { owner.map(None, InternalAddress::new(ADDRESS), &PRIMARY, input, Fast) }.unwrap();
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
@@ -298,17 +290,17 @@ fn check_shared_project(
             .locate(owner.id())
             .advance_revoke(&sweep, Fast)
             .unwrap();
-        if owner.nest().observe_view(additional).unwrap().phase == nest::ViewPhase::Removing {
+        if owner.nest().observe_view(additional).unwrap().phase() == nest::ViewPhase::Removing {
             break;
         }
     }
     assert_eq!(
-        owner.nest().observe_view(additional).unwrap().phase,
+        owner.nest().observe_view(additional).unwrap().phase(),
         nest::ViewPhase::Removing
     );
     issue(Command::Advance(additional, ViewProgress::Removed));
     assert_eq!(
-        owner.nest().observe_view(inline).unwrap().phase,
+        owner.nest().observe_view(inline).unwrap().phase(),
         nest::ViewPhase::Active
     );
     assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 0x91);
@@ -432,8 +424,7 @@ pub(super) fn check(
                 Fast,
             )
             .unwrap();
-        let mapped_view =
-            unsafe { owner.map(Placement::Standalone, address, &PRIMARY, access, Fast) }.unwrap();
+        let mapped_view = unsafe { owner.map(None, address, &PRIMARY, access, Fast) }.unwrap();
         let relation = owner.nest().observe_memo(mapped_view.memo()).unwrap();
         assert_eq!(relation.target.bytes, bytes);
         let inline = mapped_view;
@@ -672,13 +663,14 @@ pub(super) fn check(
                     .locate(owner.id())
                     .advance_revoke(&sweep, Fast)
                     .unwrap();
-                if owner.nest().observe_view(additional).unwrap().phase == nest::ViewPhase::Removing
+                if owner.nest().observe_view(additional).unwrap().phase()
+                    == nest::ViewPhase::Removing
                 {
                     break;
                 }
             }
             assert_eq!(
-                owner.nest().observe_view(additional).unwrap().phase,
+                owner.nest().observe_view(additional).unwrap().phase(),
                 nest::ViewPhase::Removing
             );
             issue(Command::Advance(additional, ViewProgress::Removed));
@@ -705,7 +697,7 @@ pub(super) fn check(
                 Ok((1, 1))
             );
             assert_eq!(
-                owner.nest().observe_view(inline).unwrap().phase,
+                owner.nest().observe_view(inline).unwrap().phase(),
                 nest::ViewPhase::Removing
             );
             assert_eq!(
@@ -715,7 +707,7 @@ pub(super) fn check(
             // Re-observing an explicitly closed view cannot decrement K
             // again or discard the retained native retirement obligation.
             assert_eq!(
-                owner.nest().observe_view(inline).unwrap().phase,
+                owner.nest().observe_view(inline).unwrap().phase(),
                 nest::ViewPhase::Removing
             );
             assert_eq!(
@@ -767,8 +759,7 @@ pub(super) fn check(
             Fast,
         )
         .unwrap();
-    let mapped_view =
-        unsafe { owner.map(Placement::Standalone, address, &PRIMARY, access, Fast) }.unwrap();
+    let mapped_view = unsafe { owner.map(None, address, &PRIMARY, access, Fast) }.unwrap();
     let inline = mapped_view;
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
@@ -885,8 +876,7 @@ fn check_reserved(
             Fast,
         )
         .unwrap();
-    let mapped_view =
-        unsafe { owner.map(Placement::Reserved(span), address, &PRIMARY, primary, Fast) }.unwrap();
+    let mapped_view = unsafe { owner.map(Some(span), address, &PRIMARY, primary, Fast) }.unwrap();
     let inline = mapped_view;
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
@@ -967,7 +957,7 @@ fn check_reserved(
             .advance_revoke(&sweep, Fast)
             .unwrap();
         if owner.nest().observe_span(span).unwrap().phase == nest::SpanPhase::Shutting
-            && owner.nest().observe_view(extra).unwrap().phase == nest::ViewPhase::Removing
+            && owner.nest().observe_view(extra).unwrap().phase() == nest::ViewPhase::Removing
         {
             break;
         }
@@ -977,7 +967,7 @@ fn check_reserved(
         nest::SpanPhase::Shutting
     );
     assert_eq!(
-        owner.nest().observe_view(extra).unwrap().phase,
+        owner.nest().observe_view(extra).unwrap().phase(),
         nest::ViewPhase::Removing
     );
     assert_eq!(
@@ -1018,7 +1008,7 @@ fn check_reserved(
     );
     grant.release().unwrap();
     leaf.release().unwrap();
-    mapping::reserve_authority::child(supply, leaf.pend_id())
+    mapping::reserve_authority::record(leaf.pend_id(), |cursor| supply.discover_child(cursor, 64))
         .reclaim(Fast)
         .unwrap();
     root.release().unwrap();
@@ -1135,18 +1125,23 @@ fn check_protect(
     let unchanged = owner.nest().observe_view(extra).unwrap();
     assert_eq!(
         (
-            unchanged.revision,
+            unchanged.revision(),
             unchanged.rights,
-            unchanged.access,
-            unchanged.target_access
+            unchanged.access(),
+            unchanged.target_access()
         ),
-        (original.revision, original.rights, original.access, None)
+        (
+            original.revision(),
+            original.rights,
+            original.access(),
+            None
+        )
     );
     assert_eq!(PEER.observe(), Ok(Some(input)));
     issue(Command::Protect(widen, Some(input), Ok(2)));
     let accepted = owner.nest().observe_view(extra).unwrap();
-    assert_eq!(accepted.access, original.access);
-    assert_eq!(accepted.target_access, Some(input));
+    assert_eq!(accepted.access(), original.access());
+    assert_eq!(accepted.target_access(), Some(input));
     revoke.revoke().unwrap();
     issue(Command::Advance(extra, ViewProgress::Pending));
     let descriptor = || unsafe { mapping::descriptor((table.store, table.id), ADDRESS) };
@@ -1157,7 +1152,7 @@ fn check_protect(
     assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 73);
     let wide = owner.nest().observe_view(extra).unwrap();
     assert_eq!(
-        (wide.revision, wide.rights, wide.access),
+        (wide.revision(), wide.rights, wide.access()),
         (2, Rights::READ_WRITE, input)
     );
     let closed = owner
@@ -1180,7 +1175,11 @@ fn check_protect(
     issue(Command::Read(73));
     let narrow_view = owner.nest().observe_view(extra).unwrap();
     assert_eq!(
-        (narrow_view.revision, narrow_view.rights, narrow_view.access),
+        (
+            narrow_view.revision(),
+            narrow_view.rights,
+            narrow_view.access()
+        ),
         (3, Rights::READ, input)
     );
     issue(Command::Protect(narrow, None, Err(nest::Error::State)));
@@ -1266,8 +1265,8 @@ fn check_unproject(
         Err(nest::Error::State)
     );
     let old = owner.nest().observe_view(id).unwrap();
-    assert_eq!(old.phase, nest::ViewPhase::Protecting);
-    assert_eq!(old.target, Some((3, Rights::READ)));
+    assert_eq!(old.phase(), nest::ViewPhase::Protecting);
+    assert_eq!(old.target(), Some((3, Rights::READ)));
     owner
         .nest()
         .unproject_authorized(id, 2, delegate, Fast)
@@ -1283,6 +1282,9 @@ fn check_unproject(
         .unwrap();
     assert_eq!(original, id);
     let removing = owner.nest().observe_view(original).unwrap();
-    assert_eq!(removing.phase, nest::ViewPhase::Removing);
-    assert_eq!((removing.access, removing.target), (old.access, old.target));
+    assert_eq!(removing.phase(), nest::ViewPhase::Removing);
+    assert_eq!(
+        (removing.access(), removing.target()),
+        (old.access(), old.target())
+    );
 }

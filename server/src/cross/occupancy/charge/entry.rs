@@ -6,7 +6,7 @@ use {crate::cross::continuation::Current, metal::processor::treaty::MeterExit};
 use {
     crate::{
         basis::{
-            room::{Class, FundId, Occupancy, Room},
+            room::{FundId, Occupancy, Room},
             sign::Sign,
             unit::FundedWaitReply,
         },
@@ -215,10 +215,10 @@ fn prepare_for<const N: usize, const TURNS: usize>(
         Route::Local => units
             .state
             .acquire(|units| {
-                let (binding, _) = units.live(candidate.unit())?;
+                let binding = units.live_binding(candidate.unit())?;
                 match binding.entry {
                     ExecutionEntry::Kernel(_) | ExecutionEntry::User8004(_) => {
-                        Ok::<_, Error>(binding.memory.native())
+                        Ok::<_, Error>(binding.native())
                     }
                     ExecutionEntry::FundedPeer(_) => Err(Error::Unsupported),
                 }
@@ -275,18 +275,17 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                 .access_pair(&units.state, &room.state)
                 .expect("original Fund owners");
             room.check_candidate_ready(candidate)?;
-            let wait_reply = units.funded_wait_reply(candidate.unit())?;
-            let (binding, context) = units.live(candidate.unit())?;
-            if binding.class != Class::Funded(fund) || !binding.affinity.fixed(processor) {
+            let (binding, context, wait_reply) = units.funded_entry(candidate.unit())?;
+            if binding.fund != Some(fund) || !binding.affinity.fixed(processor) {
                 return Err(Error::Gone);
             }
-            let link = memory.map(|memory| memory.original.id);
+            let link = memory.map(|memory| memory.link());
             if room.fund(processor, fund)?.link != link {
                 return Err(Error::Protection);
             }
             let (span, segment) = match (route, binding.entry) {
                 (Route::Local, ExecutionEntry::Kernel(_)) => {
-                    if binding.memory.native().map(|memory| memory.original.id) != link {
+                    if binding.native().map(Binding::link) != link {
                         return Err(Error::Protection);
                     }
                     let (begin, end) = binding.span.ok_or(Error::State)?;
@@ -298,7 +297,7 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                 }
                 (Route::Local, ExecutionEntry::User8004(_)) => {
                     if !native.is_some_and(treaty::user::funded_supported)
-                        || binding.memory.native().map(|memory| memory.original.id) != link
+                        || binding.native().map(Binding::link) != link
                         || unsafe { context.suspended() }
                     {
                         return Err(Error::Unsupported);
@@ -306,10 +305,7 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                     (None, false)
                 }
                 (Route::Peer { home, target, .. }, ExecutionEntry::FundedPeer(bounded)) => {
-                    if bounded.home != home.original.id
-                        || binding.memory.native().map(|memory| memory.original.id)
-                            != Some(target.original.id)
-                    {
+                    if bounded.home != home.link() || binding.native() != Some(*target) {
                         return Err(Error::Protection);
                     }
                     if bounded.tail > stop.start
@@ -451,9 +447,9 @@ impl Prepared {
             room.check_funded(fund, occupancy)?;
             room.check_continuing(occupancy)?;
             let (binding, context) = units.live(occupancy.unit())?;
-            let link = self.memory.map(|memory| memory.original.id);
-            if binding.class != Class::Funded(fund)
-                || binding.memory.native().map(|memory| memory.original.id) != link
+            let link = self.memory.map(|memory| memory.link());
+            if binding.fund != Some(fund)
+                || binding.native().map(Binding::link) != link
                 || room
                     .fund(binding.affinity.original().ok_or(Error::State)?, fund)?
                     .link
@@ -707,11 +703,10 @@ impl Prepared {
             }
             let processor = metal::processor::treaty::ProcessorId::new(occupancy.processor());
             if !binding.affinity.fixed(processor)
-                || binding.class != Class::Funded(fund)
-                || entry.home != home.original.id
-                || room.fund(processor, fund)?.link != Some(home.original.id)
-                || binding.memory.native().map(|memory| memory.original.id)
-                    != Some(target.original.id)
+                || binding.fund != Some(fund)
+                || entry.home != home.link()
+                || room.fund(processor, fund)?.link != Some(home.link())
+                || binding.native() != Some(target)
                 || !core::ptr::eq(context, self.context)
             {
                 return Err(Error::Protection);

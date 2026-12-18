@@ -1,8 +1,11 @@
 //! The actual resident Unit slots and their independent material supply.
 use super::{
-    Custody, End, Error, Execution, KernelProfile, Record, RecordState, Scope, Unit, UnitId,
+    Custody, End, Error, Execution, KernelProfile, PrepaidStorage, Record, Scope, Unit, UnitId,
 };
-use crate::utils::{identity::treaty::Slot, sync::treaty::TurnLock};
+use crate::utils::{
+    identity::treaty::{Entry, Prepaid, Reservation as Private, ReserveError, Row, Slot, Table},
+    sync::treaty::TurnLock,
+};
 use core::num::NonZeroU64;
 
 /// One protected owner of the resident records and their actual material supply.
@@ -30,70 +33,75 @@ impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply
 /// Private preparation owns the exact candidate and original claimed material.
 #[must_use]
 pub(crate) struct Reservation<Material> {
-    pub(crate) id: UnitId,
+    pub(super) position: Private<Scope, NonZeroU64>,
     pub(super) material: Material,
 }
 
+impl<Material> Reservation<Material> {
+    pub(crate) fn id(&self) -> UnitId {
+        UnitId(self.position.key())
+    }
+}
+
+impl<B, M> Row<NonZeroU64> for Record<B, M> {
+    type Record = Unit<B, M>;
+    fn entry(&self) -> &Entry<Self::Record, NonZeroU64> {
+        &self.entry
+    }
+    fn entry_mut(&mut self) -> &mut Entry<Self::Record, NonZeroU64> {
+        &mut self.entry
+    }
+}
+
+impl<B, M> Prepaid for Record<B, M> {
+    type Supply = PrepaidStorage;
+    fn supply(&self) -> &PrepaidStorage {
+        &self.prepaid
+    }
+    fn supply_mut(&mut self) -> &mut PrepaidStorage {
+        &mut self.prepaid
+    }
+}
+
 pub(crate) struct PoolState<Binding: 'static, Material: 'static, Supply> {
-    pub(super) scope: Scope,
-    pub(super) records: &'static mut [Record<Binding, Material>],
-    free: Option<Slot>,
-    retired: usize,
+    pub(super) records: Table<Scope, &'static mut [Record<Binding, Material>], NonZeroU64>,
     pub(super) supply: Supply,
 }
 
 impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, Supply> {
     pub(crate) fn accepts(records: &[Record<Binding, Material>]) -> bool {
+        // The existing Unit slot namespace stays 32-bit. Its independent
+        // generation uses the full 64-bit range.
         !records.is_empty()
             && Slot::new(records.len() - 1).is_some()
-            && records.iter().all(|record| {
-                record.generation.is_none() && matches!(record.state, RecordState::Vacant(None))
-            })
+            && records.iter().all(|record| record.entry.unused())
     }
 
     pub(super) fn initialize(
         supply: Supply,
         records: &'static mut [Record<Binding, Material>],
     ) -> Self {
-        assert!(Self::accepts(records));
+        assert!(!records.is_empty() && Slot::new(records.len() - 1).is_some());
         let scope = Scope(records.as_ptr().addr());
-        let mut free = None;
-        for (index, record) in records.iter_mut().enumerate().rev() {
-            record.state = RecordState::Vacant(free);
-            free = Slot::new(index);
-        }
         Self {
-            scope,
-            records,
-            free,
-            retired: 0,
+            records: Table::from_rows(scope, records).expect("original Unit supply"),
             supply,
         }
     }
 
     pub(crate) fn scope(&self) -> Scope {
-        self.scope
+        self.records.scope()
     }
 
     pub(crate) fn vacant(&self) -> Result<UnitId, Error> {
-        let slot = self.free.ok_or_else(|| {
-            if self.retired == self.records.len() {
-                Error::IdentityExhausted
-            } else {
-                Error::Capacity
-            }
-        })?;
-        let record = &self.records[slot.index()];
-        assert!(matches!(record.state, RecordState::Vacant(_)));
-        let generation = match record.generation {
-            Some(previous) => previous.checked_add(1).expect("free record can issue"),
-            None => NonZeroU64::MIN,
-        };
-        Ok(UnitId {
-            scope: self.scope,
-            slot,
-            generation,
-        })
+        self.records
+            .next_key()
+            .map(UnitId)
+            .map_err(|error| match error {
+                ReserveError::IdentityExhausted => Error::IdentityExhausted,
+                ReserveError::Capacity => Error::Capacity,
+                ReserveError::OutputOccupied => unreachable!("single candidate"),
+            })
     }
 
     /// Claim actual material before consuming the private identity position.
@@ -102,16 +110,10 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
         &mut self,
         claim: impl FnOnce(&mut Supply) -> Result<Material, Error>,
     ) -> Result<Reservation<Material>, Error> {
-        let id = self.vacant()?;
-        let RecordState::Vacant(next) = self.records[id.slot()].state else {
-            unreachable!("validated free record");
-        };
+        self.vacant()?;
         let material = claim(&mut self.supply)?;
-        self.free = next;
-        let record = &mut self.records[id.slot()];
-        record.generation = Some(id.generation);
-        record.state = RecordState::Reserved;
-        Ok(Reservation { id, material })
+        let position = self.records.reserve().expect("preflighted private Unit");
+        Ok(Reservation { position, material })
     }
 
     pub(super) fn cancel_with(
@@ -119,88 +121,43 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
         reservation: Reservation<Material>,
         restore: impl FnOnce(&mut Supply, Material),
     ) {
-        let id = reservation.id;
-        assert_eq!(id.scope, self.scope);
-        let record = &mut self.records[id.slot()];
-        assert!(matches!(record.state, RecordState::Reserved));
-        assert_eq!(record.generation, Some(id.generation));
-        // Private preparation consumes its generation even if never published.
+        let original = self
+            .records
+            .cancel(reservation.position)
+            .expect("private Unit");
         restore(&mut self.supply, reservation.material);
-        self.release_slot(id);
-    }
-
-    /// Observe only the exact next free candidate or an original reservation.
-    /// This does not grant publication authority or resolve a live Unit.
-    pub(super) fn candidate(&self, id: UnitId) -> Result<&Record<Binding, Material>, Error> {
-        if self.scope != id.scope {
-            return Err(Error::Gone);
-        }
-        let record = self.records.get(id.slot()).ok_or(Error::Gone)?;
-        let matches = match record.state {
-            RecordState::Vacant(_) => self.vacant() == Ok(id),
-            RecordState::Reserved => record.generation == Some(id.generation),
-            _ => false,
-        };
-        if !matches {
-            return Err(Error::Gone);
-        }
-        Ok(record)
-    }
-
-    fn exact(&mut self, id: UnitId) -> Result<&mut Record<Binding, Material>, Error> {
-        if self.scope != id.scope {
-            return Err(Error::Gone);
-        }
-        let record = self.records.get_mut(id.slot()).ok_or(Error::Gone)?;
-        if record.generation != Some(id.generation) {
-            return Err(Error::Gone);
-        }
-        Ok(record)
+        self.records
+            .release(original)
+            .expect("returned private material");
     }
 
     pub(super) fn unit(&mut self, id: UnitId) -> Result<&mut Unit<Binding, Material>, Error> {
-        self.exact(id)?.unit()
+        self.records.get_mut(id.0).ok_or(Error::Gone)
     }
 
-    pub(super) fn record(&mut self, id: UnitId) -> Result<&mut Record<Binding, Material>, Error> {
-        let record = self.exact(id)?;
-        record.unit()?;
-        Ok(record)
+    pub(super) fn prepaid(&mut self, id: UnitId) -> Result<&mut PrepaidStorage, Error> {
+        self.records.prepaid_mut(id.0).ok_or(Error::Gone)
     }
 
     /// Both the pool and a delegated custodian must qualify the same
     /// generation, terminal state and remaining obligations before reuse.
     pub(super) fn reap(&mut self, id: UnitId, custody: Custody) -> Result<End, Error> {
-        let record = self.exact(id)?;
-        let unit = record.unit()?;
-        let Execution::Released(end) = unit.execution else {
+        let unit = self.unit(id)?;
+        let Execution::Ready(end) = unit.execution else {
             return Err(Error::NotEnded);
         };
         if unit.custody != custody {
             return Err(Error::Custody);
         }
+        let record = self.prepaid(id)?;
         if !record.members.is_empty() {
             return Err(Error::MembersRemaining);
         }
         if record.inspection.retained() {
             return Err(Error::Inspected);
         }
-        self.release_slot(id);
+        self.records.remove_settled(id.0).expect("settled Unit");
         Ok(end)
-    }
-
-    /// Return an already settled original slot. Cancel and Reap share the
-    /// same generation-retirement rule; neither rolls a generation back.
-    fn release_slot(&mut self, id: UnitId) {
-        let record = &mut self.records[id.slot()];
-        assert_eq!(record.generation, Some(id.generation));
-        if id.generation.get() == u64::MAX {
-            record.state = RecordState::Retired;
-            self.retired += 1;
-        } else {
-            record.state = RecordState::Vacant(self.free);
-            self.free = Some(id.slot);
-        }
     }
 }
 

@@ -5,9 +5,7 @@ mod retirement;
 
 pub(in crate::basis::flat) use retirement::SettledContent;
 
-use super::{
-    Boundary, ContentExit, DecisionId, Evidence, RecoveryHolding, decision::ContentCommit,
-};
+use super::{Boundary, CareResult, DecisionId, Evidence, RecoveryHolding, decision::ContentCommit};
 use crate::basis::cell::CellLocator;
 use crate::basis::flat::{CareControl, Error, Flat, TurnAccess};
 
@@ -26,28 +24,17 @@ impl Flat {
         let phase = cell.maintenance_phase(held, boundary.maintenance)?;
         let state = self.locked(held)?;
         let binding = state.content_index()?.evidence(decision, state.phase())?;
-        let evidence = binding.resolve(held, evidence)?;
+        let authorize = binding.resolve(held, evidence, boundary, phase)?;
         let state = self.locked(held)?;
         let (index, data) = state.decisions_and_data(boundary.held)?;
         let exit = match release {
-            None => ContentExit::Open,
-            Some(retirement::Release::Delete(_))
-                if !matches!(data.disposition(), super::Residence::Resident(_)) =>
-            {
+            None => CareResult::Opened,
+            Some(retirement::Release::Delete(_)) if data.publication.is_none() => {
                 return Err(Error::Scope);
             }
-            Some(_) => ContentExit::Release,
+            Some(_) => CareResult::Released,
         };
-        Ok(data.plan_commit(
-            index,
-            boundary.held,
-            state.phase(),
-            phase,
-            boundary,
-            decision,
-            exit,
-            evidence,
-        )?)
+        Ok(authorize(index, data, state.phase(), exit)?)
     }
 
     fn recovery_control(

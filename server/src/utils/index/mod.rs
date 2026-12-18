@@ -1,10 +1,76 @@
-//! Fixed red-black links shared by the physical and virtual range indices.
+//! Bounded discovery and fixed links for resident ranges and intrusive lists.
 
+pub(crate) mod list;
+pub(crate) mod slots;
 pub(crate) mod space;
 
 use core::cmp::Ordering;
 
 use crate::utils::identity::treaty::Slot;
+
+/// The next position inside one particular scope. The owner determines
+/// when an observation is enough to advance and when handoff must finish
+/// first. A copied position carries no right to the object found there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Cursor<Scope> {
+    scope: Scope,
+    next: usize,
+}
+
+impl<Scope: Copy> Cursor<Scope> {
+    pub(crate) fn start(scope: Scope) -> Self {
+        Self { scope, next: 0 }
+    }
+
+    pub(crate) fn scope(self) -> Scope {
+        self.scope
+    }
+
+    pub(crate) fn position(self) -> usize {
+        self.next
+    }
+
+    /// The owner checked the position against its bounded directory.
+    pub(crate) fn advance(&mut self) -> usize {
+        let examined = self.next;
+        self.next = examined.checked_add(1).expect("bounded directory");
+        examined
+    }
+}
+
+/// One bounded scan. Found carries the result of the caller's step:
+/// an observation for discovery, a completed return for reclamation.
+/// More cannot certify exhaustion. End is local to this pass, even if
+/// an earlier position has changed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Discovery<T> {
+    Found(T),
+    More,
+    End,
+}
+
+impl<T> Discovery<T> {
+    /// Visit at most the one selected entry. A blocked entry is neither
+    /// a successful operation nor proof of exhaustion.
+    pub(crate) fn try_filter_map<U, E>(
+        self,
+        visit: impl FnOnce(T) -> Result<Option<U>, E>,
+    ) -> Result<Discovery<U>, E> {
+        Ok(match self {
+            Self::Found(value) => visit(value)?.map_or(Discovery::More, Discovery::Found),
+            Self::More => Discovery::More,
+            Self::End => Discovery::End,
+        })
+    }
+
+    pub(crate) fn map<U>(self, found: impl FnOnce(T) -> U) -> Discovery<U> {
+        match self {
+            Self::Found(value) => Discovery::Found(found(value)),
+            Self::More => Discovery::More,
+            Self::End => Discovery::End,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Color {
@@ -51,16 +117,11 @@ pub(crate) struct Insertion(Option<(Slot, Side)>);
 pub(crate) struct Tree {
     root: Option<Slot>,
     links: &'static mut [Link],
-    length: usize,
 }
 
 impl Tree {
     pub(crate) fn new(links: &'static mut [Link]) -> Self {
-        Self {
-            root: None,
-            links,
-            length: 0,
-        }
+        Self { root: None, links }
     }
 
     /// Compare a proposed range with the original node at each visited slot.
@@ -133,7 +194,6 @@ impl Tree {
             }
         }
         self.rebalance(slot);
-        self.length += 1;
     }
 
     fn child(&self, slot: Slot, side: Side) -> Option<Slot> {
@@ -223,12 +283,8 @@ impl Tree {
         self.color(self.root.expect("inserted root"), Color::Black);
     }
 
-    pub(crate) fn len(&self) -> usize {
-        self.length
-    }
-
     pub(crate) fn is_empty(&self) -> bool {
-        self.length == 0
+        self.root.is_none()
     }
 
     pub(crate) fn first(&self) -> Option<Slot> {
@@ -314,7 +370,6 @@ impl Tree {
             }
         }
         self.links[node.index()] = Link::EMPTY;
-        self.length -= 1;
         if !removed_red {
             self.repair(child, hole);
         }

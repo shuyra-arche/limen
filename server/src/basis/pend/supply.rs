@@ -1,7 +1,8 @@
 //! Shared record supply and bounded recovery of actual pooled branches.
 
 use crate::utils::{
-    allocator::treaty::pool::{ManagedCursor, ManagedDiscovery, StableKey, StablePhase},
+    allocator::treaty::pool::{SlotCursor, StableKey, StablePhase},
+    index::Discovery,
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -13,21 +14,13 @@ use super::{
 /// A bounded pass through one actual shared supply and selection.
 /// Restart with a fresh cursor when changing the supply or Origin.
 /// It retains no object or retirement obligation.
-#[derive(Default)]
-pub struct RecordCursor(ManagedCursor);
+pub type RecordCursor = SlotCursor;
 
-pub enum RecordDiscovery<Permit: 'static> {
-    Found(PooledRecord<Permit>),
-    More,
-    End,
-}
+pub type RecordDiscovery<Permit> = Discovery<PooledRecord<Permit>>;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RetirementProgress {
-    Reclaimed(PendId),
-    More,
-    End,
-}
+/// Found(id) reports the original record only after successful reclamation.
+/// The id is not a grant and cannot name a replacement in the same slot.
+pub type RetirementProgress = Discovery<PendId>;
 
 /// An exact weak recovery observation, not a new base owner or held grant.
 pub struct PooledRecord<Permit: 'static> {
@@ -37,7 +30,7 @@ pub struct PooledRecord<Permit: 'static> {
 
 impl<Permit: Copy + Send + Sync> PooledRecord<Permit> {
     fn locator(&self) -> PendLocator {
-        PendLocator::pooled(&self.supply.scope, self.key)
+        PendLocator::pooled(self.supply.scope(), self.key)
     }
 
     pub fn pend_id(&self) -> PendId {
@@ -47,7 +40,7 @@ impl<Permit: Copy + Send + Sync> PooledRecord<Permit> {
     pub fn resume_revocation(&self) -> Result<Option<Sweep>, Error> {
         let phase = self
             .supply
-            .records
+            .records()
             .inspect_managed(self.key, |_, phase| phase)
             .map_err(lookup_error)?;
         let original = self.locator();
@@ -65,7 +58,7 @@ impl<Permit: Copy + Send + Sync> PooledRecord<Permit> {
 
 impl<Permit: Copy + Send + Sync> PendPool<Permit> {
     pub(crate) fn plan_publication(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = self.records.plan(plan);
+        let _ = self.records().plan(plan);
     }
 
     /// Check all slots and publication numbers used by a single joint issue.
@@ -75,7 +68,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         held: &mut TurnAccess<'_>,
         count: usize,
     ) -> Result<(), Error> {
-        self.records
+        self.records()
             .check_publications_held(held, count)
             .map_err(Error::Pool)
     }
@@ -112,15 +105,15 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         ancestry: Source,
     ) -> Result<PendLocator, Error> {
         let locator = self
-            .records
+            .records()
             .occupy_managed_held(held, ancestry, |ancestry, key| {
-                let locator = PendLocator::pooled(&self.scope, key);
+                let locator = PendLocator::pooled(self.scope(), key);
                 Pend::new(locator, permit, ancestry)
             })
             .map_err(|(_, error)| Error::Pool(error))?;
         // The Node starts with its first holding credited. The Pool owns
         // the base until authorized detach.
-        Ok(PendLocator::pooled(&self.scope, locator.key()))
+        Ok(PendLocator::pooled(self.scope(), locator.key()))
     }
 
     /// Discover a derived record from the original directory. Root
@@ -155,18 +148,12 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         mut select: impl FnMut(&Source, StablePhase) -> bool,
     ) -> Result<RecordDiscovery<Permit>, Error> {
         let discovered = self
-            .records
-            .discover_managed(&mut cursor.0, budget, |record, phase| {
-                record.node.locator.belongs_to(&self.scope) && select(&record.node.ancestry, phase)
+            .records()
+            .discover_managed(cursor, budget, |record, phase| {
+                record.node.locator.belongs_to(self.scope()) && select(&record.node.ancestry, phase)
             })
             .map_err(lookup_error)?;
-        Ok(match discovered {
-            ManagedDiscovery::Found(key) => {
-                RecordDiscovery::Found(PooledRecord { supply: self, key })
-            }
-            ManagedDiscovery::More => RecordDiscovery::More,
-            ManagedDiscovery::End => RecordDiscovery::End,
-        })
+        Ok(discovered.map(|key| PooledRecord { supply: self, key }))
     }
 
     /// Advance at most one candidate per bounded directory discovery.
@@ -179,26 +166,24 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         budget: usize,
         mode: TurnMode,
     ) -> Result<RetirementProgress, Error> {
-        let child = match self.discover_child(cursor, budget)? {
-            RecordDiscovery::Found(child) => child,
-            RecordDiscovery::More => return Ok(RetirementProgress::More),
-            RecordDiscovery::End => return Ok(RetirementProgress::End),
-        };
-        let phase = self
-            .records
-            .inspect_managed(child.key, |_, phase| phase)
-            .map_err(lookup_error)?;
-        if phase == StablePhase::Published
-            && !child.locator().inspect(|node| {
-                Ok(node.detached_parent().is_some()
-                    || (node.holding_count() == 0 && node.can_reclaim()))
-            })?
-        {
-            return Ok(RetirementProgress::More);
-        }
-        let id = child.pend_id();
-        child.reclaim(mode)?;
-        Ok(RetirementProgress::Reclaimed(id))
+        self.discover_child(cursor, budget)?
+            .try_filter_map(|child| {
+                let phase = self
+                    .records()
+                    .inspect_managed(child.key, |_, phase| phase)
+                    .map_err(lookup_error)?;
+                if phase == StablePhase::Published
+                    && !child.locator().inspect(|node| {
+                        Ok(node.detached_parent().is_some()
+                            || (node.holding_count() == 0 && node.can_reclaim()))
+                    })?
+                {
+                    return Ok(None);
+                }
+                let id = child.pend_id();
+                child.reclaim(mode)?;
+                Ok(Some(id))
+            })
     }
 
     /// Recover a previously accepted typed return even if its original
@@ -209,19 +194,16 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         cursor: &mut RecordCursor,
         budget: usize,
     ) -> Result<RetirementProgress, Error> {
-        let record =
-            match self.discover(cursor, budget, |_, phase| phase == StablePhase::Detached)? {
-                RecordDiscovery::Found(record) => record,
-                RecordDiscovery::More => return Ok(RetirementProgress::More),
-                RecordDiscovery::End => return Ok(RetirementProgress::End),
-            };
-        let id = record.pend_id();
-        let original = self
-            .records
-            .take_managed(record.key)
-            .map_err(lookup_error)?;
-        drop(original);
-        Ok(RetirementProgress::Reclaimed(id))
+        self.discover(cursor, budget, |_, phase| phase == StablePhase::Detached)?
+            .try_filter_map(|record| {
+                let id = record.pend_id();
+                let original = self
+                    .records()
+                    .take_managed(record.key)
+                    .map_err(lookup_error)?;
+                drop(original);
+                Ok(Some(id))
+            })
     }
 
     /// End lookup and settle the original relationship together. The base
@@ -232,12 +214,12 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let (target, source, phase) = self
-            .records
+            .records()
             .inspect_managed(key, |record, phase| {
                 (record.node.locator, record.node.ancestry.topology(), phase)
             })
             .map_err(lookup_error)?;
-        if !target.belongs_to(&self.scope) {
+        if !target.belongs_to(self.scope()) {
             return Err(Error::Receiver);
         }
         if phase == StablePhase::Detached {
@@ -247,7 +229,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         let mut pins = [const { None }; 2];
         let mut plan = work.plan_with_pins(&mut pins);
         target.plan(&mut plan)?;
-        let _ = self.records.plan(&mut plan);
+        let _ = self.records().plan(&mut plan);
         source.plan_retirement(&mut plan)?;
         plan.acquire(mode, |held| {
             let node = target.get(held)?;
@@ -262,7 +244,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
             }
             let settlement = node.settlement();
             settlement.check_reclaim(held, target)?;
-            self.records
+            self.records()
                 .detach_managed_held(held, key)
                 .map_err(lookup_error)?;
             settlement.finish_reclaim(held, target);
@@ -274,7 +256,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
     fn reclaim_key(&'static self, key: StableKey<'static>, mode: TurnMode) -> Result<(), Error> {
         self.detach_key(key, mode)?;
         // The original Node and its plan pin have left the joint Turn.
-        let record = self.records.take_managed(key).map_err(lookup_error)?;
+        let record = self.records().take_managed(key).map_err(lookup_error)?;
         drop(record);
         Ok(())
     }

@@ -65,6 +65,7 @@ pub(super) enum Scenario {
     Capabilities,
     Bytes,
     Close,
+    Retained,
 }
 
 pub(super) unsafe fn check(
@@ -289,7 +290,7 @@ unsafe fn deliver(
             deny_delivery_without_read_record(receiver, target, key);
         }
         let received = QUEUE.receive(key, Fast).unwrap();
-        if scenario == Scenario::Capabilities {
+        if matches!(scenario, Scenario::Capabilities | Scenario::Retained) {
             assert_eq!(
                 super::copy_material::payload_capacity(),
                 [capacity[0] - 1, capacity[1] - 1]
@@ -316,7 +317,9 @@ unsafe fn deliver(
             assert_eq!(result.message(), original);
             assert_eq!(result.producer, producer);
             assert_eq!(result.length(), length);
-            receiver.receipts().forget(target).unwrap();
+            if scenario != Scenario::Retained {
+                receiver.receipts().forget(target).unwrap();
+            }
             let source = CageSource::from_owner(receiver);
             assert!(select_payload(source, result, 64, 64, Fast).is_ok());
             assert!(select_payload(source, result, 64, 65, Fast).is_err());
@@ -344,12 +347,51 @@ unsafe fn deliver(
                 Ok(CloseProgress::Pending)
             );
             assert!(returned.is_none());
+            // SELECT has now detached. The independent READ still covers
+            // the last initialized byte, with no access to page padding.
+            let mut last = [0];
+            read_payload(source, result, length - 1, &mut last, Fast).unwrap();
+            assert_eq!(last, [expected[length - 1]]);
+            assert!(read_payload(source, result, length, &mut last, Fast).is_err());
+            assert_eq!(last, [expected[length - 1]]);
             source.release(result.read, Fast).unwrap();
+            if scenario == Scenario::Retained {
+                retained_pair(receiver, target, result);
+            }
             let unchanged = output;
             assert!(read_payload(source, result, 0, &mut output, Fast).is_err());
             assert_eq!(output, unchanged);
         }
     }
+}
+
+// Both slots have been released. Reserve them again before reading the
+// retained result. Its historical keys must not authorize new operations.
+#[inline(never)]
+fn retained_pair(
+    receiver: &CageOwner,
+    target: CopyReceive,
+    original: limen_server::basis::cage::PayloadResult,
+) {
+    let next = receiver.reserve_initial(2).unwrap();
+    let history = receiver.receipts().payload_result(target).unwrap().unwrap();
+    assert_eq!(history.message(), original.message());
+    assert_eq!(history.producer, original.producer);
+    assert_eq!(history.select, original.select);
+    assert_eq!(history.read, original.read);
+    assert_eq!(
+        receiver.expose_handle(history.select),
+        Err(CageError::StaleHandle)
+    );
+    assert_eq!(
+        receiver.expose_handle(history.read),
+        Err(CageError::StaleHandle)
+    );
+    receiver.receipts().forget(target).unwrap();
+    assert!(receiver.receipts().initial_result(next).unwrap().is_none());
+    receiver.receipts().cancel(next).unwrap();
+    receiver.receipts().forget(next).unwrap();
+    write("PASS copy retained handles original-pair=1 stale-after-reuse=1\n");
 }
 
 #[inline(never)]
@@ -362,7 +404,10 @@ unsafe fn finish_payload(
     for _ in 0..12 {
         if unsafe { payload.advance_retirement(returned, Fast) }.unwrap() == CloseProgress::Retired
         {
-            let count = usize::from(scenario == Scenario::Capabilities);
+            let count = usize::from(matches!(
+                scenario,
+                Scenario::Capabilities | Scenario::Retained
+            ));
             assert_eq!(
                 super::copy_material::payload_capacity(),
                 [capacity[0] - count, capacity[1] - count]

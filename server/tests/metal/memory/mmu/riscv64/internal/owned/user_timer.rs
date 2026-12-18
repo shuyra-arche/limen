@@ -157,7 +157,7 @@ fn run(
     assert_eq!(user::published_timer_count().load(Acquire), 0);
     let mut prior = None;
     let mut observed = lease.observe().unwrap();
-    for span in user::published_timer_waits() {
+    for (window, span) in user::published_timer_waits().into_iter().enumerate() {
         let occupied = entry::enter(
             &execution.units,
             &execution.room,
@@ -165,7 +165,13 @@ fn run(
             execution.terminal,
         )
         .unwrap()
-        .unwrap();
+        .unwrap_or_else(|| {
+            panic!(
+                "no ready User in timer window {window}, lifecycle {:?}, original observations {:?}",
+                execution.units.lifecycle(unit),
+                lease.observe()
+            )
+        });
         assert_eq!(occupied.unit(), unit);
         assert_eq!(occupied.processor(), smp::peer());
         let next = lease.observe().unwrap();
@@ -202,6 +208,15 @@ fn run(
             occupied,
         )
         .unwrap();
+        if window == 0 {
+            // The first timed wait must yield a live Unit before it can
+            // be dispatched for the second independent comparison.
+            assert_eq!(
+                execution.units.lifecycle(unit),
+                Ok(Lifecycle::Living),
+                "first timed User did not yield after {next:?}"
+            );
+        }
         prior = Some((occupied, comparison));
         observed = next;
     }

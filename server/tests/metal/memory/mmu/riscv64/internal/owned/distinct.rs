@@ -8,10 +8,10 @@ use limen_server::basis::{
     cell::{
         CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest, UseStorage,
     },
-    nest::{Placement, ViewId, ViewProgress},
+    nest::{ViewId, ViewProgress},
     pend::HoldingAccess,
 };
-use limen_server::cross::custody::internal::{Custody, SharedAssociations, SharedPeers};
+use limen_server::cross::custody::internal::{Custody, SharedPeers};
 use limen_server::utils::sync::treaty::TurnLock;
 use metal::model::{ByteOffset, ByteRange};
 
@@ -161,7 +161,7 @@ impl Data {
             )
             .unwrap();
         let address = InternalAddress::new(address);
-        unsafe { owner.map(Placement::Standalone, address, &self.input, input, Fast) }.unwrap()
+        unsafe { owner.map(None, address, &self.input, input, Fast) }.unwrap()
     }
 
     #[inline(never)]
@@ -236,15 +236,15 @@ static mut PEER_NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 pub(super) struct Domain {
     nest: &'static NestStorage,
     id: nest::NestId,
-    management: pend::HoldingAccess<nest::NestManagement>,
+    management: pend::HoldingAccess<nest::NestId>,
     object: Published<nest::NestOwner>,
-    supply: &'static PendPool<nest::NestManagement>,
+    supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
 }
 
 #[inline(never)]
 pub(super) fn check_empty_domain(
-    supply: &'static PendPool<nest::NestManagement>,
+    supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
 ) -> Domain {
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
@@ -256,8 +256,8 @@ pub(super) fn check_empty_domain(
         limen_server::basis::cage::ObjectRoots::new();
     // These positions are lent once, exclusively to the stable Nest close receiver.
     static CLOSE: nest::NestClose = nest::NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
-    static MANAGEMENT: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
-    static NEXT: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
+    static MANAGEMENT: HoldingSlot<nest::NestId> = HoldingSlot::new();
+    static NEXT: HoldingSlot<nest::NestId> = HoldingSlot::new();
     static CONTROLS: [HoldingSlot<nest::DeckPermit>; 4] = [const { HoldingSlot::new() }; 4];
     static DECK_CLOSES: [DeckClose; 4] = [const { DeckClose::new() }; 4];
     static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<3> =
@@ -592,16 +592,17 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     let nest = unsafe { (&*(&raw const PEER_NEST)).assume_init_ref() };
     static mut OFFER: MaybeUninit<metal::memory::mmu::internal::Peer> = MaybeUninit::uninit();
     let processor = usize::from(smp::peer() == 0);
-    static mut PEERS: SharedPeers<1> = SharedPeers::new();
+    static mut PEERS: SharedPeers<1> =
+        [const { metal::memory::mmu::internal::PeerSlots::new() }; 2];
     owner
         .supply_shared_peers(unsafe { &mut *(&raw mut PEERS) })
         .map_err(|(error, _)| error)
         .unwrap();
-    let mut associations = SharedAssociations::<2>::new();
+    let mut associations = [const { None }; 2];
     let offered = unsafe {
         owner.share_installed_deck::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
             owner
-                .prepare_shared_offer::<3, 2, _>(&mut associations)
+                .prepare_shared_offer::<3, 2>(&mut associations)
                 .unwrap(),
             processor,
             &mut *(&raw mut OFFER),
@@ -617,7 +618,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     assert!(matches!(
         unsafe {
             owner.share_installed_deck::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
-                owner.prepare_shared_offer::<3, 2, _>(&mut associations).unwrap(),
+                owner.prepare_shared_offer::<3, 2>(&mut associations).unwrap(),
                 next,
                 &mut *(&raw mut EXCESS),
             )
@@ -658,7 +659,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        owner.nest().observe_view(pending).unwrap().phase,
+        owner.nest().observe_view(pending).unwrap().phase(),
         nest::ViewPhase::Removing
     );
     offered.close();
@@ -726,7 +727,8 @@ pub(super) fn protect_during_close(
     let view = DATA.map(owner, data.cell, authority, ADDRESS);
     // The original capacity is still paid for on this same installed
     // owner. Reject replacement without losing the caller's second supply.
-    static mut DUPLICATE: SharedPeers<1> = SharedPeers::new();
+    static mut DUPLICATE: SharedPeers<1> =
+        [const { metal::memory::mmu::internal::PeerSlots::new() }; 2];
     let duplicate = &raw mut DUPLICATE;
     let (reason, supply) = owner
         .supply_shared_peers(unsafe { &mut *duplicate })
@@ -757,7 +759,7 @@ pub(super) fn protect_during_close(
         unsafe { owner.advance_view(view, Fast) },
         Ok(ViewProgress::Pending)
     );
-    assert_eq!(owner.nest().observe_view(view).unwrap().revision, 1);
+    assert_eq!(owner.nest().observe_view(view).unwrap().revision(), 1);
     // Preserve the independent Qualification check before closing the Nest.
     smp::check_closed_qualification(owner.nest(), last_deck);
     assert!(!claimed.closing() && !claimed.returned());
@@ -810,7 +812,7 @@ pub(super) fn check(
     range: PhysicalRange,
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-    management_supply: &'static PendPool<nest::NestManagement>,
+    management_supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     static mut MAJOR_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();

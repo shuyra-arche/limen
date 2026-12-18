@@ -11,7 +11,7 @@ use super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, SlotOperation, SlotRequestId, SlotResult,
     TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
     care::CareBinding,
-    data::{Data, Publication, Residence},
+    data::{Data, Publication},
 };
 use crate::basis::{
     cage::Published,
@@ -22,154 +22,119 @@ use crate::basis::{
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 
-use crate::utils::identity::treaty::{Generation, Key};
+use crate::utils::identity::treaty::Key;
 
 pub(super) mod index;
 pub(super) mod reference;
 pub(super) mod request;
-use reference::{SlotLocator, SlotPlan};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SlotId(Key<FlatId>, Generation);
+use reference::SlotPlan;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeldAt {
-    pub flat: FlatId,
     pub start: PageOffset,
-    pub slot: SlotId,
+    key: Key<FlatId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SlotObservation {
-    pub held: HeldAt,
+pub struct SlotObservation<Slot = HeldAt> {
+    pub held: Slot,
     pub range: PageRange,
     pub cell: CellId,
     pub physical: PhysicalRange,
 }
 
-impl HeldAt {
-    pub(in crate::basis::flat) fn in_scope(self, flat: FlatId) -> bool {
-        self.flat == flat && self.slot.0.scope() == flat
+impl SlotObservation<Key<()>> {
+    /// A completed conversion shares the Flat across all its Slots. The
+    /// inserted range supplies the start for the public projection.
+    pub(super) fn observe(self, flat: FlatId) -> SlotObservation {
+        SlotObservation {
+            held: HeldAt::at(flat, (self.range.start(), self.held)),
+            range: self.range,
+            cell: self.cell,
+            physical: self.physical,
+        }
     }
 }
 
-/// Without an original Care, recoverable Data can only retain its published
-/// residence. Candidate and pending decisions are representable only in
-/// the slot together with their original Care.
-enum Disposition {
-    Plain(Option<CareBinding>),
-    Resident(Publication),
-    MaintainedData { care: CareBinding, data: Data },
+impl HeldAt {
+    /// The original instance is the namespace of the issued key. It
+    /// cannot be substituted independently when a Flat slot is recycled.
+    pub fn flat(self) -> FlatId {
+        self.key.scope()
+    }
+
+    pub(super) fn local(self) -> (PageOffset, Key<()>) {
+        (self.start, self.key.local())
+    }
+
+    pub(super) fn at(flat: FlatId, (start, key): (PageOffset, Key<()>)) -> Self {
+        Self {
+            start,
+            key: key.in_scope(flat),
+        }
+    }
 }
 
-pub(super) struct SlotRecord {
-    pub(super) serial: Generation,
+// Only the instance selects ordinary or recoverable admission. The
+// original Slot owns the actual Care, publication and pending decision.
+// Idle ordinary Slots and new Candidates both start without a publication.
+pub struct SlotRecord {
     pub(super) range: PageRange,
     pub(super) cell: Cell,
-    disposition: Disposition,
+    care: Option<CareBinding>,
+    data: Data,
 }
 
 impl SlotRecord {
-    pub(super) fn ordinary(insertion: &index::SlotInsertion<'_>, cell: Cell) -> Self {
-        Self {
-            serial: insertion.at().slot.1,
-            range: insertion.range,
-            cell,
-            disposition: Disposition::Plain(None),
-        }
-    }
-
-    pub(super) fn candidate(
-        insertion: &index::SlotInsertion<'_>,
-        cell: Cell,
-        request: super::CareRequestId,
-    ) -> Self {
-        Self {
-            disposition: Disposition::MaintainedData {
-                care: CareBinding::new(request),
-                data: Data::candidate(),
-            },
-            ..Self::ordinary(insertion, cell)
-        }
-    }
-
     pub(super) fn care(&self) -> Option<CareBinding> {
-        match self.disposition {
-            Disposition::Plain(care) => care,
-            Disposition::Resident(_) => None,
-            Disposition::MaintainedData { care, .. } => Some(care),
-        }
+        self.care
     }
 
     pub(super) fn care_mut(&mut self) -> Option<&mut CareBinding> {
-        match &mut self.disposition {
-            Disposition::Plain(care) => care.as_mut(),
-            Disposition::Resident(_) => None,
-            Disposition::MaintainedData { care, .. } => Some(care),
-        }
+        self.care.as_mut()
     }
 
+    // A content operation needs both the original source's directory
+    // and a live Care. An idle Resident cannot prepare a decision.
     pub(super) fn data(&self) -> Option<&Data> {
-        match &self.disposition {
-            Disposition::MaintainedData { data, .. } => Some(data),
-            _ => None,
-        }
+        self.care.as_ref().map(|_| &self.data)
     }
 
     pub(super) fn data_mut(&mut self) -> Option<&mut Data> {
-        match &mut self.disposition {
-            Disposition::MaintainedData { data, .. } => Some(data),
-            _ => None,
-        }
+        self.care.as_ref().map(|_| &mut self.data)
     }
 
-    pub(super) fn residence(&self) -> Option<Residence> {
-        match &self.disposition {
-            Disposition::Plain(_) => None,
-            Disposition::Resident(publication) => Some(Residence::Resident(*publication)),
-            Disposition::MaintainedData { data, .. } => Some(data.disposition()),
-        }
+    pub(super) fn publication(&self, flat: FlatId) -> Option<Publication> {
+        self.data.publication(flat)
     }
 
     pub(super) fn bind_care(&mut self, request: super::CareRequestId) {
-        let care = CareBinding::new(request);
-        self.disposition = match self.disposition {
-            Disposition::Plain(None) => Disposition::Plain(Some(care)),
-            Disposition::Resident(publication) => Disposition::MaintainedData {
-                care,
-                data: Data::resident(publication),
-            },
-            _ => unreachable!("preflighted Slot without Care"),
-        };
-    }
-
-    pub(super) fn reopen(&mut self) -> CareBinding {
-        let care = self.care().expect("preflighted original Care");
-        self.disposition = match &self.disposition {
-            Disposition::Plain(Some(_)) => Disposition::Plain(None),
-            Disposition::MaintainedData { data, .. } => Disposition::Resident(
-                data.settled_publication()
-                    .expect("settled Data before Care"),
-            ),
-            _ => unreachable!("preflighted original Care"),
-        };
-        care
+        assert!(self.care.is_none() && !self.data.has_pending());
+        self.care = Some(CareBinding::new(request));
     }
 }
 
 impl super::State {
+    pub(super) fn reopen(&mut self, at: HeldAt) -> CareBinding {
+        let recoverable = self.recoverable().expect("original Flat");
+        let slot = self.original_mut(at).expect("preflighted Slot");
+        assert!(!slot.data.has_pending());
+        assert_eq!(slot.publication(at.flat()).is_some(), recoverable);
+        slot.care.take().expect("original Care")
+    }
+
     pub(in crate::basis::flat) fn publish_replacement(
         &mut self,
         turn: super::TurnScope<'_>,
         range: PageRange,
         cell: Cell,
-    ) -> SlotObservation {
+    ) -> SlotObservation<Key<()>> {
         let insertion = self
             .prepare(turn, range)
             .expect("preflighted replacement coverage");
         let (id, physical) = (cell.id(), cell.physical());
         SlotObservation {
-            held: self.publish(turn, insertion, cell),
+            held: self.publish(turn, insertion, cell).key.local(),
             range,
             cell: id,
             physical,
@@ -177,28 +142,12 @@ impl super::State {
     }
 }
 
-fn slot_request(
-    ticket: SlotRequestId,
-    input: SlotOperation,
-    attempt: impl FnOnce() -> Result<SlotResult, Error>,
-) -> Result<SlotResult, Error> {
-    if let Some(result) = ticket.replay(input)? {
-        return Ok(result);
-    }
-    match attempt() {
-        Ok(result) => Ok(result),
-        // Another invocation can have completed the original request
-        // between observation and discovery of its now-removed input.
-        Err(error) => ticket.replay(input).ok().flatten().ok_or(error),
-    }
-}
-
 impl Flat {
     pub(crate) fn prepare_slot(&self, expected: HeldAt) -> Result<SlotPlan, Error> {
-        if expected.flat != self.id {
+        if expected.flat() != self.id {
             return Err(Error::Scope);
         }
-        SlotLocator::new(self, expected).discover()
+        expected.discover()
     }
 
     pub(in crate::basis::flat) fn range(
@@ -224,9 +173,9 @@ impl Flat {
         if at.get() >= self.pages.get() {
             return Err(Error::Scope);
         }
-        self.slot.state.acquire(|state| {
+        self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
-            Ok(state.slots.containing(at))
+            Ok(state.containing(at))
         })?
     }
 
@@ -242,13 +191,8 @@ impl Flat {
         ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        let input = SlotOperation::HoldPrivate {
-            target: self.id,
-            at,
-            hold: hold.reference(),
-            cell: id,
-        };
-        let result = slot_request(ticket, input, || {
+        let input = SlotOperation::hold_private(self.id, at, hold.reference(), id);
+        let result = ticket.attempt(input, || {
             let private = source.as_ref().ok_or(Error::Gone)?;
             if private.id() != id {
                 return Err(Error::Scope);
@@ -259,7 +203,7 @@ impl Flat {
             let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
             let mut pins = [const { None }; HOLDING_PINS];
             let mut plan = workspace.plan_with_pins(&mut pins);
-            plan.insert(&self.slot.state).expect("target Flat");
+            self.id.storage().plan(&mut plan);
             cell.slot().plan(&mut plan);
             hold.plan(&mut plan)?;
             ticket.plan(&mut plan);
@@ -299,20 +243,15 @@ impl Flat {
         ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        let input = SlotOperation::HoldShared {
-            target: self.id,
-            at,
-            hold: hold.reference(),
-            publication: source.publication_id(),
-            cell: id,
-        };
-        let result = slot_request(ticket, input, || {
+        let input =
+            SlotOperation::hold_shared(self.id, at, hold.reference(), source.publication_id(), id);
+        let result = ticket.attempt(input, || {
             let (cell, returning) = source.discover_disposition(id, mode)?;
             let range = self.range(at, cell)?;
             let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
             let mut pins = [const { None }; HOLDING_PINS];
             let mut plan = workspace.plan_with_pins(&mut pins);
-            plan.insert(&self.slot.state).expect("target Flat");
+            self.id.storage().plan(&mut plan);
             source.plan_disposition(&mut plan);
             cell.slot().plan(&mut plan);
             returning.plan(&mut plan);
@@ -351,18 +290,18 @@ impl Flat {
         ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        let input = SlotOperation::Transfer {
-            source: expected,
-            transfer: transfer.reference(),
-            target: target.id,
+        let input = SlotOperation::transfer(
+            expected,
+            transfer.reference(),
+            target.id,
             at,
-            hold: hold.reference(),
-        };
-        if expected.flat != self.id {
+            hold.reference(),
+        );
+        if expected.flat() != self.id {
             return Err(Error::Scope);
         }
-        let result = slot_request(ticket, input, || {
-            if ptr::eq(self.slot, target.slot) {
+        let result = ticket.attempt(input, || {
+            if ptr::eq(self.id.storage(), target.id.storage()) {
                 return Err(Error::Scope);
             }
             let original_plan = self.prepare_slot(expected)?;
@@ -372,7 +311,7 @@ impl Flat {
             let mut pins = [const { None }; 2 * HOLDING_PINS];
             let mut plan = workspace.plan_with_pins(&mut pins);
             original_plan.plan(&mut plan);
-            plan.insert(&target.slot.state).expect("target Flat");
+            target.id.storage().plan(&mut plan);
             transfer.plan(&mut plan)?;
             hold.plan(&mut plan)?;
             ticket.plan(&mut plan);
@@ -380,15 +319,14 @@ impl Flat {
                 if let Some(result) = ticket.check(held, input)? {
                     return Ok(result);
                 }
-                self.locked(held)?
-                    .admit_ordinary(super::Admission::Existing)?;
+                self.locked(held)?.check_ordinary()?;
                 self.check_right(held, expected, transfer.reference(), FlatRight::Transfer)?;
                 hold.resolve(held)?
                     .verify_range(target.id, range, FlatRight::Hold)?;
                 original_plan.cell(held)?.check_open(held)?;
                 let turn = super::TurnScope::new(held);
                 let (source, destination) = held
-                    .access_pair(&self.slot.state, &target.slot.state)
+                    .access_pair(&self.id.storage().state, &target.id.storage().state)
                     .expect("distinct Flat slots");
                 destination.check_instance(target.id)?;
                 let position = destination.prepare(turn, range)?;
@@ -455,7 +393,7 @@ impl Flat {
         select: HoldingAccess<FlatPermit>,
     ) -> Result<(), Error> {
         let state = self.locked(held)?;
-        state.admit_ordinary(super::Admission::Existing)?;
+        state.check_ordinary()?;
         if !state.original(expected)?.range.covers(pages) {
             return Err(Error::Scope);
         }
@@ -475,15 +413,11 @@ impl Flat {
         ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let input = SlotOperation::Release {
-            source: expected,
-            release: release.reference(),
-            receiver,
-        };
-        if expected.flat != self.id {
+        let input = SlotOperation::release(expected, release.reference(), receiver);
+        if expected.flat() != self.id {
             return Err(Error::Scope);
         }
-        slot_request(ticket, input, || {
+        ticket.attempt(input, || {
             self.with_slot_plan::<{ 4 + HOLDING_TURNS }, HOLDING_PINS, _>(
                 expected,
                 mode,
@@ -497,8 +431,7 @@ impl Flat {
                     if let Some(result) = ticket.check(held, input)? {
                         return Ok(result);
                     }
-                    self.locked(held)?
-                        .admit_ordinary(super::Admission::Existing)?;
+                    self.locked(held)?.check_ordinary()?;
                     self.check_right(held, expected, release.reference(), FlatRight::Release)?;
                     let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
                     receiver.check_disposition(held, cell.id(), prepaid)?;

@@ -1,17 +1,20 @@
 //! Sole admission and completion of an original logical protection revision.
 use super::{
-    EffectPosition, VIEW_PINS, VIEW_TURNS, View, ViewEdit, ViewId, ViewPhase, ViewProgress,
+    EffectPosition, Key, VIEW_PINS, VIEW_TURNS, View, ViewEdit, ViewId, ViewPhase, ViewProgress,
 };
 use crate::{
     basis::{
-        cell::{self, AdoptedUse, Rights, UseCandidate},
+        cell::{self, AdoptedUse, Rights, UseCandidate, UseId},
         nest::{
             DeckId, DeckPermit, Error, NestLocator, NestStorage, Phase, ProtectCompletion,
             ProtectId, ProtectOutcome, Qualification, State,
         },
         pend::HoldingAccess,
     },
-    utils::sync::treaty::{TurnMode, TurnWorkspace},
+    utils::{
+        identity::treaty::Slot,
+        sync::treaty::{TurnMode, TurnWorkspace},
+    },
 };
 use core::ptr;
 use {limen_treaty::model::NestRange, metal::model::PhysicalRange};
@@ -41,42 +44,18 @@ impl ProtectRequest {
     }
 }
 
-// The provider prepares a proposed native effect before this check. Only
-// the protected current revision can qualify its logical material change.
-enum Change<'a> {
-    Narrow,
-    Widen {
-        rights: Rights,
-        replacement: &'a UseCandidate,
-    },
+// The presence of a second physical use distinguishes widening from
+// narrowing. Only a validated, non-wrapping successor can be admitted.
+pub(super) fn check_change(current: Rights, target: Rights, replacing: bool) -> Result<(), Error> {
+    match (current, target, replacing) {
+        (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, false)
+        | (Rights::READ, Rights::READ_WRITE | Rights::READ_EXECUTE, true) => Ok(()),
+        _ => Err(Error::Scope),
+    }
 }
 
-impl<'a> Change<'a> {
-    fn qualify(
-        current: Rights,
-        target: Rights,
-        replacement: Option<&'a UseCandidate>,
-    ) -> Result<Self, Error> {
-        match (current, target, replacement) {
-            (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, None) => Ok(Self::Narrow),
-            (
-                Rights::READ,
-                rights @ (Rights::READ_WRITE | Rights::READ_EXECUTE),
-                Some(replacement),
-            ) => Ok(Self::Widen {
-                rights,
-                replacement,
-            }),
-            _ => Err(Error::Scope),
-        }
-    }
-
-    fn replacement(&self) -> Option<&UseCandidate> {
-        match self {
-            Self::Narrow => None,
-            Self::Widen { replacement, .. } => Some(replacement),
-        }
-    }
+pub(super) fn successor(revision: u64) -> Result<u64, Error> {
+    revision.checked_add(1).ok_or(Error::Exhausted)
 }
 
 impl State {
@@ -89,7 +68,7 @@ impl State {
         qualification: &'static Qualification,
         target: Rights,
         replacement: Option<&UseCandidate>,
-    ) -> Result<(EffectPosition, NestRange, Rights), Error> {
+    ) -> Result<(EffectPosition, Slot, NestRange, Rights), Error> {
         let edit = self.refresh_view(id)?;
         if edit.view.phase() != ViewPhase::Active {
             return Err(Error::Busy);
@@ -100,8 +79,11 @@ impl State {
         if edit.view.revision() != revision {
             return Err(Error::State);
         }
-        Change::qualify(edit.view.rights(), target, replacement)?;
-        Ok((edit.view.effect_position(), edit.range, edit.view.rights()))
+        check_change(edit.view.rights(), target, replacement.is_some())?;
+        let ticket = edit.view.effect_position(id)?;
+        let (range, rights) = (edit.range(), edit.view.rights());
+        let custody = self.custody_position(id.deck())?.ok_or(Error::Scope)?;
+        Ok((ticket, custody.slot, range, rights))
     }
 }
 
@@ -115,7 +97,7 @@ impl NestStorage {
         permit: HoldingAccess<DeckPermit>,
     ) -> Result<ProtectRequest, Error> {
         let observed = self.observe_view(id)?;
-        if observed.revision != revision {
+        if observed.revision() != revision {
             return Err(Error::State);
         }
         Ok(ProtectRequest {
@@ -134,32 +116,33 @@ impl NestLocator<'static> {
     /// it cannot fail and performs no hardware step.
     pub(crate) fn protect<const TURNS: usize>(
         self,
-        id: ViewId,
+        effect: EffectPosition,
         revision: u64,
         rights: Rights,
         input: Option<&UseCandidate>,
         operation: Option<HoldingAccess<DeckPermit>>,
         completion: Option<&'static ProtectCompletion>,
         qualification: &'static Qualification,
-        effect: EffectPosition,
+        custody: Slot,
         range: NestRange,
         physical: PhysicalRange,
         native_rights: Rights,
         mode: TurnMode,
         commit: impl FnOnce(),
     ) -> Result<u64, Error> {
+        let (id, local) = effect;
         let (slot, grants, recovery) = self.state().acquire(|state| {
             state.nest(self.id())?;
             let original = state.refresh_view(id)?;
             if original.view.phase() != ViewPhase::Active {
                 return Err(Error::Busy);
             }
-            let slot = original.view.current.access.slot();
-            let placement = original.placement;
+            let slot = original.view.access.slot();
+            let placement = original.placement();
             Ok::<_, Error>((
                 slot,
                 state.view_grants(id)?,
-                state.placement_source(placement)?,
+                state.placement_source(placement)?.map(|bond| bond.source),
             ))
         })??;
         if input.is_some_and(|input| !ptr::eq(input.slot(), slot) || input.rights() != rights) {
@@ -172,7 +155,7 @@ impl NestLocator<'static> {
         qualification.plan(&mut plan)?;
         slot.plan(&mut plan);
         if let Some(recovery) = recovery {
-            recovery.source.plan(&mut plan).map_err(Error::Flat)?;
+            recovery.plan(&mut plan).map_err(Error::Flat)?;
         }
         if let Some(receiver) = completion {
             receiver.plan(&mut plan);
@@ -196,11 +179,9 @@ impl NestLocator<'static> {
             {
                 return Err(Error::Scope);
             }
-            if let Some(recovery) = recovery {
-                if !self.recovery_content(id.memo(), recovery.source, held)? {
-                    return Err(Error::Shut);
-                }
-                if !recovery.ceiling.covers(rights) {
+            if recovery.is_some() {
+                let ceiling = self.recovery_ceiling(id.memo(), held)?.ok_or(Error::Shut)?;
+                if !ceiling.covers(rights) {
                     return Err(Error::Scope);
                 }
             }
@@ -210,7 +191,7 @@ impl NestLocator<'static> {
             if let Some(receiver) = completion {
                 receiver.require_empty(held)?;
             }
-            let (next, change) = {
+            let next = {
                 let (state, mut cell) = slot.together(held, self.state());
                 let parent = state.nest(self.id())?.phase;
                 if parent == Phase::Draining
@@ -220,71 +201,61 @@ impl NestLocator<'static> {
                     return Err(Error::Shut);
                 }
                 if state.view_grants(id)? != grants
-                    || state.custody_position(id.deck())? != Some(effect.custody)
+                    || state
+                        .custody_position(id.deck())?
+                        .map(|position| position.slot)
+                        != Some(custody)
                 {
                     return Err(Error::Busy);
                 }
                 let original = state.refresh_view(id)?;
                 if !original
                     .view
-                    .current
                     .access
                     .admission_open(&cell)
                     .map_err(Error::Cell)?
                 {
                     return Err(Error::Cell(cell::Error::Shut));
                 }
-                let placement = original.placement;
-                if original.range != range {
+                let placement = original.placement();
+                if original.range() != range {
                     return Err(Error::Scope);
                 }
                 if input.is_some() {
-                    state.address.allows_new_effect(range)?;
+                    state.allows_new_effect(range)?;
                 }
-                placement.check(state, self.id(), range)?;
+                state.check_placement(self.id(), placement, range)?;
                 let original = state.refresh_view(id)?;
                 if original.view.phase() != ViewPhase::Active {
                     return Err(Error::Busy);
                 }
                 if !ptr::eq(original.view.qualification, qualification)
-                    || original.view.effect_position() != effect
-                    || effect.view != id
+                    || original.view.effect_slot() != Some(local)
                     || !original
                         .view
-                        .current
                         .access
                         .matches_scope(id.deck(), qualification.id())
                 {
                     return Err(Error::Scope);
                 }
-                if original.view.current.revision != revision {
+                if original.view.revision != revision {
                     return Err(Error::State);
                 }
-                if original.view.current.rights != native_rights {
+                if original.view.rights != native_rights {
                     return Err(Error::Cell(cell::Error::Access));
                 }
-                let change = Change::qualify(original.view.current.rights, rights, input)?;
-                let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
+                check_change(original.view.rights, rights, input.is_some())?;
+                let next = successor(revision)?;
                 original
                     .view
-                    .current
                     .access
-                    .check_protection(
-                        &mut cell,
-                        id.consumer(),
-                        physical,
-                        native_rights,
-                        change.replacement(),
-                    )
+                    .check_protection(&mut cell, id.consumer(), physical, native_rights, input)
                     .map_err(Error::Cell)?;
-                (next, change)
+                next
             };
-            let (rights, access) = match change {
-                Change::Narrow => (Rights::READ, TargetAccess::RetainCurrent),
-                Change::Widen {
-                    rights,
-                    replacement,
-                } => {
+            let replacement = match input {
+                None => None,
+                Some(replacement) => {
                     let audience = held
                         .access(self.state())
                         .expect("original Nest")
@@ -300,7 +271,7 @@ impl NestLocator<'static> {
                     let adopted = replacement
                         .accept(held, id.consumer(), audience)
                         .map_err(Error::Cell)?;
-                    (rights, TargetAccess::Replace(adopted))
+                    Some((rights, adopted))
                 }
             };
             // The first ownership transfer follows all rejectable checks.
@@ -325,9 +296,7 @@ impl NestLocator<'static> {
                 .view
                 .begin_protection(Protection {
                     completion,
-                    revision: next,
-                    rights,
-                    access,
+                    replacement,
                 });
             Ok(next)
         })?
@@ -404,60 +373,54 @@ impl View {
         if self.phase() != ViewPhase::Protecting {
             return Err(Error::State);
         }
-        let target = self.target().ok_or(Error::State)?;
-        if self.current.revision.checked_add(1) != Some(target.revision) {
-            return Err(Error::State);
-        }
-        if rights != target.rights {
+        let (next, target) = self.stage.protection(self.revision).ok_or(Error::State)?;
+        if rights != target.rights() {
             return Err(Error::Cell(cell::Error::Access));
         }
-        match &target.access {
-            TargetAccess::RetainCurrent => self
-                .current
+        match target.replacement() {
+            None => self
                 .access
                 .narrow(cell, id.consumer(), physical)
                 .map_err(Error::Cell)?,
-            TargetAccess::Replace(replacement) => self
-                .current
+            Some(replacement) => self
                 .access
                 .settle_replaced(cell, id.consumer(), replacement, physical)
                 .map_err(Error::Cell)?,
         }
-        let target = self.complete_protection();
-        let retired = if let TargetAccess::Replace(replacement) = target.access {
-            Some(core::mem::replace(&mut self.current.access, replacement))
-        } else {
-            None
-        };
-        self.current.revision = target.revision;
-        self.current.rights = target.rights;
+        let replacement = self.complete_protection().replacement;
+        let retired = replacement.map(|(_, access)| core::mem::replace(&mut self.access, access));
+        self.revision = next;
+        self.rights = rights;
         Ok(retired)
     }
 }
 
-pub(super) struct RevisionAccess {
-    pub(super) revision: u64,
-    pub(super) rights: Rights,
-    pub(super) access: AdoptedUse,
-}
-
-enum TargetAccess {
-    RetainCurrent,
-    Replace(AdoptedUse),
-}
-
+// Narrowing always retains the original use and targets READ. A widening
+// retains the new physical use with its admitted write or execute rights.
+// The original revision is immutable until the target is consumed.
 pub(super) struct Protection {
     pub(super) completion: Option<&'static ProtectCompletion>,
-    pub(super) revision: u64,
-    pub(super) rights: Rights,
-    access: TargetAccess,
+    replacement: Option<(Rights, AdoptedUse)>,
 }
 
 impl Protection {
+    pub(super) fn position(&self, current: UseId) -> Option<(Rights, Key<()>)> {
+        self.replacement.as_ref().map(|(rights, access)| {
+            let position = current
+                .cell()
+                .position(access.id())
+                .expect("same original Cell");
+            (*rights, position)
+        })
+    }
+
+    pub(super) fn rights(&self) -> Rights {
+        self.replacement
+            .as_ref()
+            .map_or(Rights::READ, |(rights, _)| *rights)
+    }
+
     pub(super) fn replacement(&self) -> Option<&AdoptedUse> {
-        match &self.access {
-            TargetAccess::RetainCurrent => None,
-            TargetAccess::Replace(access) => Some(access),
-        }
+        self.replacement.as_ref().map(|(_, access)| access)
     }
 }

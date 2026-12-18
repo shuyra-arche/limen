@@ -81,13 +81,53 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
             Err(Error::Conflict)
         ));
         assert_eq!(original.phase(), Ok(Phase::Living));
-        original.begin_delete(delete, TurnMode::Fast).unwrap();
+        // A spent issuance budget closes only new claims, not this generation.
+        original.limit_slot_issues(0);
+        assert_eq!(
+            slot.state.acquire(|s| s.issued()),
+            Ok(Ok(Some(Generation::LAST)))
+        );
+        assert_eq!(original.phase(), Ok(Phase::Living));
+        assert!(matches!(
+            original.retirement_maintenance(delete, TurnMode::Fast),
+            Err(Error::Scope)
+        ));
+        assert_eq!(
+            original.advance_retirement(delete, TurnMode::Fast),
+            Err(Error::Scope)
+        );
+        assert_eq!(delete.receipt(), Ok(None));
+        let (resumed, grant) = first.resume().unwrap().unwrap();
+        assert_eq!(resumed.id(), original.id());
+        resumed.begin_delete(grant, TurnMode::Fast).unwrap();
         assert_eq!(original.phase(), Ok(Phase::Retiring));
+        assert_eq!(slot.state.acquire(|s| s.issued()), Ok(Err(Error::Shut)));
+        let (closing, closing_grant) = first.resume().unwrap().unwrap();
+        assert_eq!(closing.id(), original.id());
+        closing.begin_delete(closing_grant, TurnMode::Fast).unwrap();
+        assert!(
+            original
+                .retirement_maintenance(delete, TurnMode::Fast)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             original.advance_retirement(delete, TurnMode::Fast),
             Ok(RetirementProgress::Retired)
         );
         assert_eq!(original.phase(), Ok(Phase::Retired));
+        assert_eq!(slot.state.acquire(|s| s.issued()), Ok(Err(Error::Shut)));
+        assert!(first.resume().unwrap().is_none());
+        assert!(
+            original
+                .retirement_maintenance(delete, TurnMode::Fast)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            resumed.begin_delete(grant, TurnMode::Fast),
+            Err(Error::Gone)
+        );
         let receipt = delete.receipt().unwrap().unwrap();
 
         // A new instance does not consume the old independent receipt.
@@ -97,13 +137,27 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
             .into_parts();
         assert_ne!(next.id(), original.id());
         assert_eq!(
-            next.id().generation,
-            Generation::next(Some(original.id().generation)).unwrap()
+            next.id().generation(),
+            Generation::next(Some(original.id().generation())).unwrap()
         );
         assert_eq!(original.phase(), Err(Error::Gone));
         assert_eq!(delete.receipt(), Ok(Some(receipt)));
+        assert_eq!(
+            original.advance_retirement(delete, TurnMode::Fast),
+            Ok(RetirementProgress::Retired)
+        );
+        assert_eq!(
+            next.advance_retirement(delete, TurnMode::Fast),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            next_delete.acknowledge(receipt, TurnMode::Fast),
+            Err(Error::Scope)
+        );
         delete.acknowledge(receipt, TurnMode::Fast).unwrap();
+        assert_eq!(delete.receipt(), Err(Error::Gone));
         assert_eq!(next.phase(), Ok(Phase::Living));
+        assert_eq!(slot.state.acquire(|s| s.issued()), Ok(Ok(None)));
         next.begin_delete(next_delete, TurnMode::Fast).unwrap();
         assert_eq!(
             next.advance_retirement(next_delete, TurnMode::Fast),
@@ -138,9 +192,9 @@ impl FlatIssuer {
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let state = flat.locked(held)?;
-            state.admit_ordinary(Admission::Open)?;
+            state.admit_ordinary()?;
             let permit = source.resolve(held)?;
-            if self.flat != flat.id || permit.flat != flat.id {
+            if self.original() != flat.id || permit.flat != flat.id {
                 return Err(Error::Scope);
             }
             let proof = crate::basis::pend::Derivation::fixture(held, source, permit, |_, _| {});
@@ -176,15 +230,14 @@ fn final_flat_instance_retires_even_when_no_successor_can_publish() {
         // Seed a fully retired predecessor without billions of publications.
         slot.state
             .acquire(|state| {
-                let predecessor = FlatId {
-                    generation: Generation::try_from(
+                let predecessor = FlatId::at(
+                    slot,
+                    Generation::try_from(
                         core::num::NonZeroU64::new(u64::from(u32::MAX) - 1).unwrap(),
                     )
                     .unwrap(),
-                    ..first.id()
-                };
-                state.slots.recycle(predecessor);
-                state.instance.as_mut().unwrap().id = predecessor;
+                );
+                state.slots.advance_empty_scope(Some(predecessor)).unwrap();
             })
             .unwrap();
 
@@ -192,8 +245,11 @@ fn final_flat_instance_retires_even_when_no_successor_can_publish() {
             .create_private(pages, granule, final_return, TurnMode::Fast)
             .unwrap()
             .into_parts();
-        assert_eq!(final_flat.id().slot, first.id().slot);
-        assert_eq!(final_flat.id().generation, Generation::LAST);
+        assert!(core::ptr::eq(
+            final_flat.id().storage(),
+            first.id().storage()
+        ));
+        assert_eq!(final_flat.id().generation(), Generation::LAST);
         assert_eq!(first.phase(), Err(Error::Gone));
         final_flat
             .begin_delete(final_delete, TurnMode::Fast)
@@ -216,4 +272,23 @@ fn final_flat_instance_retires_even_when_no_successor_can_publish() {
     })
     .join()
     .unwrap();
+}
+
+impl Flat {
+    /// Exercise the actual commit boundary without billions of placements.
+    pub(crate) fn limit_slot_issues(&self, remaining: u32) {
+        self.id
+            .storage()
+            .state
+            .acquire(|state| {
+                state.check_instance(self.id).unwrap();
+                let instance = state.instance_mut().unwrap();
+                let last = core::num::NonZeroU64::new(u64::from(u32::MAX - remaining)).unwrap();
+                let issued = Generation::try_from(last).unwrap();
+                let budget = instance.issuance.ready_mut().unwrap();
+                assert!(*budget < Some(issued));
+                *budget = Some(issued);
+            })
+            .unwrap();
+    }
 }

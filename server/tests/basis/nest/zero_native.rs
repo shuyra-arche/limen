@@ -34,7 +34,7 @@ const PAGE: u64 = 4096;
 #[cfg(target_os = "uefi")]
 static WINDOW: window::Window<10> = window::Window::new();
 static mut BUDGET: Option<Allowance> = None;
-static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestManagement> = pend_supply::Storage::new();
+static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestId> = pend_supply::Storage::new();
 static mut DECK_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
 
 #[cfg(target_os = "uefi")]
@@ -116,7 +116,7 @@ pub fn check(boot: &Boot<'_>) {
             static mut VIEWS: ViewStorage<0> = ViewStorage::new();
             static mut DECKS: DeckStorage<$decks> = DeckStorage::new();
             static mut ASSOCIATIONS: LinkStorage<0> = LinkStorage::new();
-            static MANAGEMENT: HoldingSlot<NestManagement> = HoldingSlot::new();
+            static MANAGEMENT: HoldingSlot<NestId> = HoldingSlot::new();
             static HOME: CageStorage = CageStorage::new();
             static CLOSE: NestClose = NestClose::new();
             let owner = unsafe {
@@ -169,9 +169,9 @@ pub fn check(boot: &Boot<'_>) {
             let persistent = size_of::<NestStorage>() + size_of::<DeckStorage<$decks>>()
                 + size_of::<SpanStorage<0>>() + size_of::<MemoStorage<0>>()
                 + size_of::<ViewStorage<0>>() + size_of::<LinkStorage<0>>()
-                + size_of::<HoldingSlot<NestManagement>>() + size_of::<NestClose>() + size_of::<CageStorage>()
+                + size_of::<HoldingSlot<NestId>>() + size_of::<NestClose>() + size_of::<CageStorage>()
                 + $decks * (size_of::<HoldingSlot<DeckPermit>>() + size_of::<DeckClose>());
-            let shared_fixture = size_of::<pend_supply::Storage<NestManagement>>()
+            let shared_fixture = size_of::<pend_supply::Storage<NestId>>()
                 + size_of::<pend_supply::Storage<DeckPermit>>()
                 + size_of::<Option<Allowance>>();
             let mut output = metal::boot::treaty::console().unwrap();

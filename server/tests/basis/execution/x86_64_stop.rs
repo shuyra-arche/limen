@@ -183,14 +183,8 @@ pub(super) fn check(execution: &'static Resident) {
         (&raw const limen_test_x86_recover_enabled).addr(),
         |dispatch| {
             let previous = RECEPTION.owner().captured.load(Ordering::Acquire);
-            let deadline = hpet()
-                .clock()
-                .sample()
-                .unwrap()
-                .after(Duration::from_millis(120))
-                .unwrap();
             RECEPTION.owner().with_timer(|timer| {
-                preemption::schedule(execution, timer, deadline);
+                preemption::schedule(execution, timer, Duration::from_millis(120));
             });
             let leave = dispatch();
             assert!(RECEPTION.owner().captured.load(Ordering::Acquire) > previous);

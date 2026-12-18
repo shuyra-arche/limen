@@ -10,7 +10,8 @@ struct Funding {
     roots: ObjectRoots<RECOVERY_ROLE_COUNT>,
     issue: RecoveryIssue,
     roles: [RecoveryReceiver; ROLES],
-    retire: FlatRetirement,
+    target: RecoveryReceiver,
+    retire: MaybeUninit<FlatRetirement>,
     content: ContentStorage<1>,
     slots: SlotStorage<1>,
     flat: MaybeUninit<FlatStorage>,
@@ -23,7 +24,8 @@ impl Funding {
             roots: ObjectRoots::new(),
             issue: RecoveryIssue::new(),
             roles: [const { RecoveryReceiver::new() }; ROLES],
-            retire: FlatRetirement::new(),
+            target: RecoveryReceiver::new(),
+            retire: MaybeUninit::uninit(),
             content: ContentStorage::new(),
             slots: SlotStorage::new(),
             flat: MaybeUninit::uninit(),
@@ -68,7 +70,9 @@ pub(super) fn closures(
             .unwrap();
         let founding = fund.issue.claim(supply).unwrap();
         let offer = construct.offer(&founding).unwrap();
-        let delete = fund.retire.claim_recoverable().unwrap();
+        let retire = FlatRetirement::with_recovery(&fund.target).unwrap();
+        let retire = fund.retire.write(retire);
+        let delete = retire.delete_receiver().unwrap();
         let receivers = fund.roles.each_ref().map(|r| r.claim().unwrap());
         let consents = core::array::from_fn(|idx| {
             let (flat, terms) = offer.terms(idx).unwrap();
@@ -81,9 +85,9 @@ pub(super) fn closures(
             }
         });
         let ids = construct
-            .publish(&founding, offer, consents, &fund.retire, Fast)
+            .publish(&founding, offer, consents, retire, Fast)
             .unwrap();
-        let (flat, retirement) = fund.retire.resume().unwrap().unwrap();
+        let (flat, retirement) = retire.resume().unwrap().unwrap();
         assert_eq!(
             retirement.receiver().observe(),
             Ok(None),

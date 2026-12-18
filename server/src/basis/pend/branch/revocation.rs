@@ -1,6 +1,10 @@
 //! Bounded discovery. Resource owners settle their own accepted effects.
 
-use core::{any::TypeId, num::NonZeroU64};
+use core::{
+    any::TypeId,
+    num::NonZeroU64,
+    ops::ControlFlow::{self, Break, Continue},
+};
 
 use crate::utils::{
     identity::treaty::{Generation, Slot as IdentitySlot},
@@ -9,12 +13,12 @@ use crate::utils::{
 
 use super::index::EdgeState;
 use super::{Error, MAX_DEPTH, NodeAccess, PendLocator, Sweep, index};
-use crate::basis::pend::reference::PendRef;
+use crate::basis::pend::{HoldingAccess, reference::PendRef};
 
 /// The resource owner's exact generational identity. Its type and original
 /// scope identify which owner must interpret it and settle the use.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct UseTarget {
+pub struct UseTarget {
     kind: TypeId,
     scope: usize,
     scope_generation: NonZeroU64,
@@ -56,21 +60,20 @@ impl UseTarget {
     }
 }
 
-/// Exact registration locator. Copying it neither retains storage nor
-/// creates another resource-owned registration.
+/// The exact Use index of one branch publication never reissues an
+/// ordinal, even after ordinary completion or handoff. The immutable
+/// target belongs to the edge. Copying this key adds no retention.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Registration {
     branch: PendLocator,
     ordinal: u64,
-    target: UseTarget,
 }
 
 /// A preflight pins the candidate until publication or rejection. No
 /// accepted edge exists yet, so it cannot protect the original storage.
 pub(crate) struct PreparedUse {
     reference: PendRef,
-    position: index::Position,
-    target: UseTarget,
+    edge: index::Edge<UseTarget>,
 }
 
 /// The owner keeps a linear record of its exact edge. The edge itself
@@ -86,6 +89,10 @@ impl RegisteredUse {
 }
 
 impl PreparedUse {
+    pub(crate) fn target(&self) -> UseTarget {
+        self.edge.value
+    }
+
     pub(crate) fn pend_id(&self) -> super::PendId {
         self.reference.locator().id()
     }
@@ -93,41 +100,61 @@ impl PreparedUse {
     /// Check the actual combined slot demand before publishing any member.
     /// All candidates belong to this same held Turn. Equal pool addresses
     /// describe one supply, even when the branches and permit types differ.
-    /// This does not validate index positions. Callers must establish
-    /// distinct branches or prepare and publish each branch in prefix order.
+    /// Within each branch the checked edges must form the exact next
+    /// prefix. Publish that subsequence in order. Independent branches
+    /// may publish in either order.
     pub(crate) fn check_group<'a>(
         held: &mut TurnAccess<'_>,
         group: impl Iterator<Item = &'a Self> + Clone,
     ) -> Result<(), Error> {
         for (index, entry) in group.clone().enumerate() {
-            let pool = entry.reference.locator().edge_pool();
-            let same_pool =
-                |other: &&Self| core::ptr::eq(pool, other.reference.locator().edge_pool());
-            if group.clone().take(index).any(|other| same_pool(&other)) {
+            let branch = entry.reference.locator();
+            let pool = branch.edge_pool();
+            let mut earlier = 0;
+            let mut first = true;
+            for previous in group.clone().take(index) {
+                let prior = previous.reference.locator();
+                earlier += usize::from(prior == branch);
+                first &= !core::ptr::eq(pool, prior.edge_pool());
+            }
+            if branch.get(held)?.uses().next_ordinal(earlier)? != entry.edge.ordinal {
+                return Err(Error::Receiver);
+            }
+            if !first {
                 continue;
             }
-            pool.check_slots_held(held, group.clone().filter(same_pool).count())
-                .map_err(Error::Pool)?;
+            let demand = group
+                .clone()
+                .filter(|other| core::ptr::eq(pool, other.reference.locator().edge_pool()))
+                .count();
+            pool.check_slots_held(held, demand).map_err(Error::Pool)?;
+        }
+        Ok(())
+    }
+
+    /// A child can be installed before this prepared Use. Its parent has
+    /// a separate ordinal space, but the two edges can share a single pool.
+    /// Each individual admission still checks its own index and supply.
+    pub(crate) fn check_with_child<Permit: Copy>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        parent: HoldingAccess<Permit>,
+    ) -> Result<(), Error> {
+        let branch = self.reference.locator();
+        if core::ptr::eq(branch.edge_pool(), parent.pend.edge_pool()) {
+            branch.check_edge_supply(held, 2)?;
         }
         Ok(())
     }
 
     pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> RegisteredUse {
         let branch = self.reference.locator();
-        let material = branch
-            .edge_pool()
-            .occupy_value_held(held, index::EdgeMaterial::new(&self.position, self.target))
-            .ok()
-            .expect("checked group edge supply in the same Turn");
-        let mut record = branch.get(held).expect("preflighted branch");
-        let ordinal = record.uses().insert(self.position, self.target, material);
+        let ordinal = self
+            .edge
+            .publish(held, branch, |original| &mut original.uses);
         // The index now owns the obligation. Release the preparation's
         // counted borrow before leaving this Turn.
-        RegisteredUse(Registration {
-            branch,
-            ordinal,
-            target: self.target,
-        })
+        RegisteredUse(Registration { branch, ordinal })
     }
 }
 
@@ -142,8 +169,14 @@ impl Registration {
         self.branch.retains_grant()
     }
 
-    pub(crate) fn target(self) -> UseTarget {
-        self.target
+    /// Only the original protected index can answer for a live use.
+    pub(crate) fn target(self, held: &mut TurnAccess<'_>) -> Result<Option<UseTarget>, Error> {
+        Ok(self
+            .branch
+            .get(held)?
+            .uses()
+            .lookup(self.ordinal)
+            .map(|(target, _)| target))
     }
 
     pub(crate) fn plan_branch(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
@@ -182,36 +215,39 @@ impl Registration {
     pub(crate) fn unregister(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.branch.check_edge_supply(held, 0)?;
         let mut record = self.branch.get(held)?;
-        let removed = record
-            .uses()
-            .remove_exact(self.ordinal, self.target)
-            .ok_or(Error::Receiver)?;
+        let removed = record.uses().remove(self.ordinal).ok_or(Error::Receiver)?;
         removed.release(held);
         Ok(())
     }
 
     /// Exact retained registration, also checked by the original Cross effect owner.
     pub(crate) fn registered(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
-        Ok(self
-            .branch
-            .get(held)?
-            .uses()
-            .contains(self.ordinal, self.target))
+        Ok(self.target(held)?.is_some())
     }
 
     /// Check in a joint Turn before asking the exact resource to take over.
     pub(crate) fn check_handoff(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
+        Ok(self.handoff_target(held)?.is_some())
+    }
+
+    pub(crate) fn handoff_target(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Option<UseTarget>, Error> {
         let mut record = self.branch.get(held)?;
         if record.check_open() != Err(Error::Revoked) {
             return Err(Error::Protection);
         }
-        Ok(record.uses().state(self.ordinal, self.target) == Some(EdgeState::Registered))
+        Ok(match record.uses().lookup(self.ordinal) {
+            Some((target, EdgeState::Registered)) => Some(target),
+            _ => None,
+        })
     }
 
     /// Call after the original resource has durably taken over in this Turn.
     pub(crate) fn acknowledge_handoff(self, held: &mut TurnAccess<'_>) {
         let mut record = self.branch.get(held).expect("held original branch");
-        record.uses().hand_off(self.ordinal, self.target);
+        record.uses().hand_off(self.ordinal);
     }
 }
 
@@ -230,12 +266,14 @@ impl PendLocator {
         target: UseTarget,
         earlier: usize,
     ) -> Result<PreparedUse, Error> {
-        let position = self.get(held)?.uses().prepare_after(earlier)?;
+        let ordinal = self.get(held)?.uses().next_ordinal(earlier)?;
         self.check_edge_supply(held, earlier.checked_add(1).ok_or(Error::Capacity)?)?;
         Ok(PreparedUse {
             reference: PendRef::retain(self, held)?,
-            position,
-            target,
+            edge: index::Edge {
+                ordinal,
+                value: target,
+            },
         })
     }
 }
@@ -281,19 +319,16 @@ impl Schedule {
     };
 }
 
-enum Candidate {
-    Child(index::Edge<PendLocator>),
-    Use(index::Edge<UseTarget>),
-    Transferred(index::Edge<PendLocator>),
-    Idle,
-    Settled,
-}
-
 impl NodeAccess<'_> {
-    fn select(&mut self) -> Candidate {
+    /// Advance the current lane under its original Turn. Only a child edge
+    /// continues discovery into another Turn, with its exact selected state.
+    fn select(
+        &mut self,
+        branch: PendLocator,
+    ) -> ControlFlow<Discovery, (EdgeState, index::Edge<PendLocator>)> {
         let node = &mut self.state.branch;
-        let children = node.children.access();
-        let uses = node.uses.access();
+        let children = &node.children;
+        let uses = &node.uses;
         for _ in 0..3 {
             let lane = node.schedule.lane;
             node.schedule.lane = lane.next();
@@ -302,29 +337,32 @@ impl NodeAccess<'_> {
                     if let Some(edge) =
                         children.next(&mut node.schedule.child_after, EdgeState::Registered)
                     {
-                        return Candidate::Child(edge);
+                        return Continue((EdgeState::Registered, edge));
                     }
                 }
                 Lane::Use => {
                     if let Some(edge) =
                         uses.next(&mut node.schedule.use_after, EdgeState::Registered)
                     {
-                        return Candidate::Use(edge);
+                        return Break(Discovery::Use(Registration {
+                            branch,
+                            ordinal: edge.ordinal,
+                        }));
                     }
                 }
                 Lane::Transferred => {
                     if let Some(edge) =
                         children.next(&mut node.schedule.visit_after, EdgeState::HandedOff)
                     {
-                        return Candidate::Transferred(edge);
+                        return Continue((EdgeState::HandedOff, edge));
                     }
                 }
             }
         }
         if node.edges_settled() {
-            Candidate::Settled
+            Break(Discovery::Settled)
         } else {
-            Candidate::Idle
+            Break(Discovery::Scanned)
         }
     }
 }
@@ -355,91 +393,58 @@ impl Sweep {
     /// original storage owner. The detached child's exact generation remains
     /// in its supplied slot so that owner can reclaim it after settlement.
     pub(crate) fn discover(&self, mode: TurnMode) -> Result<Discovery, Error> {
-        enum Visit {
-            Root,
-            Child {
-                parent: PendLocator,
-                edge: index::Edge<PendLocator>,
-            },
-        }
-
         let root = self.0;
-        let mut visit = Visit::Root;
+        let mut via: Option<(PendLocator, index::Edge<PendLocator>)> = None;
         for _ in 0..MAX_DEPTH {
-            let target = match visit {
-                Visit::Root => root,
-                Visit::Child { edge, .. } => edge.value,
-            };
+            let target = via.map_or(root, |(_, edge)| edge.value);
             let mut work = TurnWorkspace::<4>::new();
             let mut pins = [const { None }; 3];
             let mut plan = work.plan_with_pins(&mut pins);
             root.plan(&mut plan)?;
-            if let Visit::Child { parent, .. } = visit {
+            if let Some((parent, _)) = via {
                 parent.plan(&mut plan)?;
                 parent.plan_edges(&mut plan);
             }
             target.plan(&mut plan)?;
-            let candidate = plan.acquire(mode, |held| {
+            let step = plan.acquire(mode, |held| {
                 root.get(held)?;
-                if let Visit::Child { parent, edge } = visit {
+                if let Some((parent, edge)) = via {
                     parent.check_edge_supply(held, 0)?;
                     let mut original = match parent.get(held) {
                         Ok(original) => original,
-                        Err(Error::Receiver) => return Ok(None),
+                        Err(Error::Receiver) => return Ok(Break(Discovery::Progress)),
                         Err(error) => return Err(error),
                     };
-                    if original.children().state(edge.ordinal, target) != Some(EdgeState::HandedOff)
+                    if original.children().lookup(edge.ordinal)
+                        != Some((target, EdgeState::HandedOff))
                     {
-                        return Ok(None);
+                        return Ok(Break(Discovery::Progress));
                     }
                 }
                 let mut record = target.get(held)?;
                 if record.check_open() != Err(Error::Revoked) {
                     return Err(Error::Protection);
                 }
-                let candidate = record.select();
-                if let (Candidate::Settled, Visit::Child { parent, edge }) = (&candidate, &visit) {
-                    record.detach_parent(*parent, edge.ordinal)?;
-                    let mut original = parent.get(held).expect("protected parent edge");
-                    let removed = original
-                        .children()
-                        .remove_exact(edge.ordinal, target)
-                        .expect("checked original child edge");
-                    original.state.branch.detached_children += 1;
-                    removed.release(held);
+                match (via, record.select(target)) {
+                    (Some((parent, edge)), Break(Discovery::Settled)) => {
+                        record.detach_parent(parent, edge.ordinal)?;
+                        let mut original = parent.get(held).expect("protected parent edge");
+                        let removed = original
+                            .children()
+                            .remove(edge.ordinal)
+                            .expect("checked original child edge");
+                        original.state.branch.detached_children += 1;
+                        removed.release(held);
+                        Ok(Break(Discovery::Progress))
+                    }
+                    (Some(_), Break(Discovery::Scanned)) => Ok(Break(Discovery::Progress)),
+                    (_, step) => Ok(step),
                 }
-                Ok(Some(candidate))
             })??;
-            match candidate {
-                None => return Ok(Discovery::Progress),
-                Some(Candidate::Idle) => {
-                    return Ok(if matches!(visit, Visit::Root) {
-                        Discovery::Scanned
-                    } else {
-                        Discovery::Progress
-                    });
-                }
-                Some(Candidate::Settled) => {
-                    return Ok(if matches!(visit, Visit::Root) {
-                        Discovery::Settled
-                    } else {
-                        Discovery::Progress
-                    });
-                }
-                Some(Candidate::Use(edge)) => {
-                    return Ok(Discovery::Use(Registration {
-                        branch: target,
-                        ordinal: edge.ordinal,
-                        target: edge.value,
-                    }));
-                }
-                Some(Candidate::Transferred(edge)) => {
-                    visit = Visit::Child {
-                        parent: target,
-                        edge,
-                    };
-                }
-                Some(Candidate::Child(edge)) => {
+            match step {
+                Break(result) => return Ok(result),
+                Continue((EdgeState::HandedOff, edge)) => via = Some((target, edge)),
+                Continue((EdgeState::Registered, edge)) => {
                     let mut work = TurnWorkspace::<3>::new();
                     let mut pins = [const { None }; 3];
                     let mut plan = work.plan_with_pins(&mut pins);
@@ -453,18 +458,15 @@ impl Sweep {
                             Err(Error::Receiver) => return Ok(Discovery::Progress),
                             Err(error) => return Err(error),
                         };
-                        if parent.children().state(edge.ordinal, edge.value)
-                            != Some(EdgeState::Registered)
+                        if parent.children().lookup(edge.ordinal)
+                            != Some((edge.value, EdgeState::Registered))
                         {
                             return Ok(Discovery::Progress);
                         }
                         let child = edge.value.get(held)?;
                         child.check_indexed_parent(target, edge.ordinal)?;
                         child.state.branch.close();
-                        target
-                            .get(held)?
-                            .children()
-                            .hand_off(edge.ordinal, edge.value);
+                        target.get(held)?.children().hand_off(edge.ordinal);
                         Ok(Discovery::Progress)
                     })?;
                 }

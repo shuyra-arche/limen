@@ -12,7 +12,7 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use {
     limen_server::{
         basis::{
-            cage::{self, CageBind, CageLocator, CageStorage, CageTarget},
+            cage::{self, CageId, CageLocator, CageStorage, CageTarget},
             pend::{HoldingAccess, HoldingSlot, RootSupply},
             unit::{End, Origin, UnitPermit, UnitRights},
         },
@@ -25,8 +25,8 @@ static HOME: CageStorage = CageStorage::new();
 static OBJECT: cage::ObjectSlot<cage::CageOwner> = cage::ObjectSlot::new();
 static SPACE: CageStorage = CageStorage::new();
 static SUPERVISOR: HoldingSlot<UnitPermit> = HoldingSlot::new();
-static ROOTS: [HoldingSlot<CageBind>; 2] = [const { HoldingSlot::new() }; 2];
-static GRANTS: [HoldingSlot<CageBind>; 2] = [const { HoldingSlot::new() }; 2];
+static ROOTS: [HoldingSlot<CageId>; 2] = [const { HoldingSlot::new() }; 2];
+static GRANTS: [HoldingSlot<CageId>; 2] = [const { HoldingSlot::new() }; 2];
 static REQUEST: CreateSlot = CreateSlot::new();
 static ENTRY: KernelStart = KernelStart::new(member);
 static INPUT: TurnLock<Option<Inputs>> = TurnLock::new(None);
@@ -35,7 +35,7 @@ static INPUT: TurnLock<Option<Inputs>> = TurnLock::new(None);
 struct Inputs {
     space: CageLocator,
     supervisor: HoldingAccess<UnitPermit>,
-    grants: [HoldingAccess<CageBind>; 2],
+    grants: [HoldingAccess<CageId>; 2],
 }
 
 fn creator(current: &mut Current) -> u64 {

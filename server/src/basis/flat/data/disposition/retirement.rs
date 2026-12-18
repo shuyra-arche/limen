@@ -3,12 +3,11 @@
 use crate::basis::flat::TurnScope;
 
 use crate::basis::flat::data::{
-    Boundary, DecisionId, Evidence, RecoveryHolding, RecoveryRole, Residence,
+    Boundary, DecisionId, Evidence, RecoveryHolding, RecoveryRole,
     decision::{ContentCancellation, ContentCommit},
 };
 use crate::basis::flat::{
-    CareControl, CareRequestId, CareResult, Error, Flat, FlatDelete, FlatRetirement, HeldAt, Phase,
-    State, TurnAccess, TurnMode, care::Settlement,
+    CareControl, CareRequestId, Error, Flat, FlatDelete, HeldAt, Phase, State, TurnAccess, TurnMode,
 };
 use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
@@ -37,13 +36,14 @@ impl State {
     fn finish_content_release<'turn>(
         &mut self,
         turn: TurnScope<'turn>,
+        boundary: Boundary,
         commit: ContentCommit<'turn>,
     ) -> SettledContent<'turn> {
-        let boundary = commit.release_boundary();
+        assert_eq!(commit.result(), super::CareResult::Released);
         let (index, data) = self
             .decisions_and_data_mut(boundary.held)
             .expect("preflighted content release");
-        data.publish_commit(index, turn, boundary.held, commit);
+        data.publish_commit(index, turn, boundary, commit);
         SettledContent {
             boundary,
             _turn: turn,
@@ -59,9 +59,9 @@ impl State {
         let (index, data) = self
             .decisions_and_data_mut(boundary.held)
             .expect("preflighted Candidate withdrawal");
-        assert_eq!(data.disposition(), Residence::Candidate);
+        assert!(data.publication.is_none());
         if let Some(cancellation) = cancellation {
-            data.publish_cancel(index, turn, boundary.held, cancellation);
+            data.publish_cancel(index, turn, boundary, cancellation);
         }
         SettledContent {
             boundary,
@@ -84,7 +84,7 @@ impl Flat {
         evidence: &Evidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let (_, returning) = self.recovery_exit(boundary.held)?;
+        let returning = self.recovery_exit(boundary.held)?;
         self.with_slot_plan::<{ 4 + 3 * RECEIPT_TURNS }, { 3 * RECEIPT_PINS }, _>(
             boundary.held,
             mode,
@@ -138,7 +138,7 @@ impl Flat {
         evidence: &Evidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let (owner, returning) = self.recovery_exit(boundary.held)?;
+        let returning = self.recovery_exit(boundary.held)?;
         self.with_slot_plan::<{ 5 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             boundary.held,
             mode,
@@ -150,8 +150,6 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                delete.check_accepted(held, self.id)?;
-                delete.check_recovery_withdrawal(held, self.id, owner)?;
                 self.release_resident(
                     held,
                     cell,
@@ -167,7 +165,7 @@ impl Flat {
     }
 
     /// The admission routes differ, but both must discharge the very same
-    /// decision, maintenance and prepaid Cell return. Only DELETE owns a cursor.
+    /// decision, maintenance and prepaid Cell return. DELETE checks the original head.
     fn release_resident(
         &self,
         held: &mut TurnAccess<'_>,
@@ -180,45 +178,28 @@ impl Flat {
         release: Release,
     ) -> Result<(), Error> {
         let at = boundary.held;
-        let cursor = match release {
-            Release::Controlled(_) => None,
-            Release::Delete(_) => Some(self.locked(held)?.check_retirement_cursor(at)?),
-        };
+        if let Release::Delete(delete) = release {
+            delete.head(held, self, at)?;
+        }
         self.check_recovery_exit(held, at, cell.id(), returning)?;
         let commit =
             self.plan_content_exit(held, cell, boundary, decision, evidence, Some(&release))?;
         let exit = match release {
-            Release::Controlled(control) => self.check_controlled_exit(
-                held,
-                at,
-                cell,
-                boundary.maintenance,
-                boundary.after,
-                ticket,
-                control,
-                CareResult::Released,
-            )?,
-            Release::Delete(delete) => self.check_settlement(
-                held,
-                at,
-                cell,
-                boundary.maintenance,
-                boundary.after,
-                ticket,
-                Settlement::Delete(delete),
-            )?,
+            Release::Controlled(control) => {
+                self.check_controlled_exit(held, cell, boundary, ticket, control, commit.result())?
+            }
+            Release::Delete(delete) => {
+                self.check_settlement(held, cell, boundary, ticket, delete)?
+            }
         };
         Self::commit_cell_exit(held, cell, &exit)?;
         let turn = TurnScope::new(held);
         let settled = self
             .locked(held)
             .expect("preflighted original Flat")
-            .finish_content_release(turn, commit);
+            .finish_content_release(turn, boundary, commit);
         let disposition = self.consume_maintained(held, exit, Some(settled));
         returning.receive_disposition(held, disposition);
-        if let Some(cursor) = cursor {
-            cursor.advance(self.locked(held).expect("protected Flat"));
-        }
         Ok(())
     }
 
@@ -232,7 +213,7 @@ impl Flat {
         delete: FlatDelete,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let (owner, returning) = self.recovery_exit(boundary.held)?;
+        let returning = self.recovery_exit(boundary.held)?;
         self.with_slot_plan::<5, 0, _>(
             boundary.held,
             mode,
@@ -243,24 +224,15 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                delete.check_recovery_withdrawal(held, self.id, owner)?;
                 self.check_recovery_exit(held, boundary.held, cell.id(), returning)?;
                 let turn = TurnScope::new(held);
                 let state = self.locked(held)?;
                 let (index, data) = state.decisions_and_data(boundary.held)?;
-                if data.disposition() != Residence::Candidate {
+                if data.publication.is_some() {
                     return Err(Error::Scope);
                 }
                 let cancellation = data.plan_cancel(index, turn, boundary.held, boundary)?;
-                let exit = self.check_settlement(
-                    held,
-                    boundary.held,
-                    cell,
-                    boundary.maintenance,
-                    boundary.after,
-                    ticket,
-                    Settlement::CandidateWithdrawal(delete),
-                )?;
+                let exit = self.check_settlement(held, cell, boundary, ticket, delete)?;
                 Self::commit_cell_exit(held, cell, &exit)?;
                 let turn = TurnScope::new(held);
                 let state = self.locked(held).expect("preflighted original Flat");
@@ -274,16 +246,13 @@ impl Flat {
 
     // Discovery chooses the actual linear disposition's receiver. The
     // final Turn revalidates it before any content or maintenance commit.
-    fn recovery_exit(
-        &self,
-        at: HeldAt,
-    ) -> Result<(&'static FlatRetirement, &'static CellReturn), Error> {
-        self.slot.state.acquire(|state| {
+    fn recovery_exit(&self, at: HeldAt) -> Result<&'static CellReturn, Error> {
+        self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
             state.source()?;
             let owner = state.instance()?.retirement;
             let prepaid = state.original(at)?.cell.prepaid_return();
-            Ok((owner, prepaid.unwrap_or(owner.recovery_returns())))
+            Ok(prepaid.unwrap_or(owner.recovery_returns()))
         })?
     }
 

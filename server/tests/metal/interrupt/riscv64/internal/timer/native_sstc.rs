@@ -57,7 +57,12 @@ pub(super) fn check<R: SstcRegisters>(boot: &Boot<'_>, local: &mut Reception) {
         let confirmed = source.count_for(timer.confirmed_deadline().unwrap().unwrap());
         assert_eq!(source.count_for(timer.coverage().unwrap()), confirmed);
         assert_eq!(timer.due(), Ok(false));
-        consumer::advance(source, &mut timer, Duration::from_millis(50));
+        consumer::advance(
+            source,
+            &mut timer,
+            Duration::from_millis(50),
+            Failure::Range,
+        );
         let confirmed = source.count_for(timer.confirmed_deadline().unwrap().unwrap());
         assert_eq!(source.count_for(timer.coverage().unwrap()), confirmed);
         reception::receive(&mut timer, limit);

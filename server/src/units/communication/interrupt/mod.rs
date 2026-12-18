@@ -25,7 +25,7 @@ use crate::{
     },
     cross::holding::SourceError,
     utils::{
-        identity::treaty::Generation,
+        identity::treaty::{Generation, LocalPosition},
         sync::treaty::{TurnAcquireError, TurnLock},
     },
 };
@@ -62,7 +62,10 @@ impl From<GrantError> for Error {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BindingId(UseTarget);
+pub struct BindingId {
+    source: usize,
+    generation: Generation,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
@@ -81,16 +84,15 @@ pub struct InterruptSource<const N: usize> {
     history: TurnLock<Option<programming::History>>,
 }
 
-struct Binding {
+struct Binding<const N: usize> {
+    // Closing returns the private holding. The registrations and any
+    // unsettled hardware survive until retirement of this generation.
+    sender: Option<Sender<N>>,
     uses: [RegisteredUse; 2],
     hardware: Hardware,
 }
 
-impl Binding {
-    fn id(&self) -> BindingId {
-        BindingId(self.uses[0].locator().target())
-    }
-
+impl<const N: usize> Binding<N> {
     fn keys(&self) -> [Registration; 2] {
         self.uses.each_ref().map(RegisteredUse::locator)
     }
@@ -102,57 +104,50 @@ struct Sender<const N: usize> {
     holding: HoldingAccess<SignPermit>,
 }
 
-#[derive(Clone, Copy)]
-enum Link<const N: usize> {
-    Bound(Sender<N>),
-    Shutting,
-}
+type State<const N: usize> = LocalPosition<Option<Binding<N>>>;
 
-impl<const N: usize> Link<N> {
-    fn sender(self) -> Result<Sender<N>, Error> {
-        match self {
-            Self::Bound(sender) => Ok(sender),
-            Self::Shutting => Err(Error::Shutting),
-        }
-    }
-}
-
-enum State<const N: usize> {
-    Vacant(Option<Generation>),
-    Registered(Binding, Link<N>),
-}
-
-impl<const N: usize> State<N> {
-    fn original(&mut self, id: BindingId) -> Result<&mut Binding, Error> {
-        match self {
-            Self::Registered(b, _) if b.id() == id => Ok(b),
-            _ => Err(Error::Stale),
+impl<const N: usize> InterruptSource<N> {
+    // Only the permanent source issues these keys. Its controller, IRQ
+    // number and Tick capacity cannot change while the position exists.
+    fn identity(&self, generation: Generation) -> BindingId {
+        BindingId {
+            source: ptr::from_ref(self).addr(),
+            generation,
         }
     }
 
-    fn phase(&self, id: BindingId) -> Result<Phase, Error> {
-        Ok(match self.lookup(id)?.1 {
-            Link::Bound(_) => Phase::Bound,
-            Link::Shutting => Phase::Shutting,
+    fn original<'a>(
+        &self,
+        state: &'a mut State<N>,
+        id: BindingId,
+    ) -> Result<&'a mut Binding<N>, Error> {
+        if !self.state.holds_value_at(ptr::from_ref(state).addr())
+            || state.generation.map(|g| self.identity(g)) != Some(id)
+        {
+            return Err(Error::Stale);
+        }
+        state.state.as_mut().ok_or(Error::Stale)
+    }
+
+    fn phase(&self, state: &mut State<N>, id: BindingId) -> Result<Phase, Error> {
+        Ok(if self.original(state, id)?.sender.is_some() {
+            Phase::Bound
+        } else {
+            Phase::Shutting
         })
     }
 
-    fn lookup(&self, id: BindingId) -> Result<(&Binding, Link<N>), Error> {
-        match self {
-            Self::Registered(binding, link) if binding.id() == id => Ok((binding, *link)),
-            _ => Err(Error::Stale),
-        }
-    }
-}
-
-impl<const N: usize> InterruptSource<N> {
     pub const fn new(controller: PhysicalAddress, number: u32, control: Published<Target>) -> Self {
         Self {
             controller,
             number,
             control,
             sender: HoldingSlot::new(),
-            state: TurnLock::new(State::Vacant(None)),
+            state: TurnLock::new(LocalPosition {
+                generation: None,
+                audience: (),
+                state: None,
+            }),
             history: TurnLock::new(None),
         }
     }
@@ -179,19 +174,9 @@ impl<const N: usize> InterruptSource<N> {
         )
     }
 
-    // Binding IDs validated by this source name the original registered uses.
-    // Their target also supplies the generation for the next vacant position.
-    fn generation(&self, id: BindingId) -> Generation {
-        let (slot, generation) =
-            id.0.identity::<Self>(ptr::from_ref(self).addr(), Generation::FIRST)
-                .expect("original IRQ target");
-        assert_eq!(slot.index(), self.number as usize);
-        generation
-    }
-
     /// Phase is an observation only. A branch can close before its sweep.
     pub fn inspect(&self, id: BindingId) -> Result<Phase, Error> {
-        self.state.acquire(|state| state.phase(id))?
+        self.state.acquire(|state| self.phase(state, id))?
     }
 }
 

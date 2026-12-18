@@ -24,9 +24,7 @@ use {
         cross::{
             admission,
             continuation::{Current, KernelBinding, UnitPool, ending},
-            custody::internal::{
-                Binding, Custody, Effects, SharedAssociations, SharedPeers, Source,
-            },
+            custody::internal::{Binding, Custody, Effects, SharedPeers, Source},
             founding::create_with_deck_permit,
             occupancy::{self, leave, peer},
             participation::{self, establishment::establish_in},
@@ -61,7 +59,7 @@ static mut DECKS: DeckStorage<1> = DeckStorage::new();
 static mut LINKS: LinkStorage<2> = LinkStorage::new();
 static mut MEMBERS: nest::MemberStorage<1> = nest::MemberStorage::new();
 static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
-static mut PAID: SharedPeers<1> = SharedPeers::new();
+static mut PAID: SharedPeers<1> = [const { metal::memory::mmu::internal::PeerSlots::new() }; 2];
 static mut PENDING: MaybeUninit<Peer> = MaybeUninit::uninit();
 static ISSUED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static WITHDRAWN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -120,8 +118,8 @@ fn take<T>(slot: &TurnLock<Option<T>>) -> T {
 }
 
 fn offer(owner: &mut Custody<'_, '_>, slot: &'static mut MaybeUninit<Peer>) -> &'static Peer {
-    let mut scratch = SharedAssociations::<2>::new();
-    let plan = owner.prepare_shared_offer::<0, 1, _>(&mut scratch).unwrap();
+    let mut scratch = [const { None }; 2];
+    let plan = owner.prepare_shared_offer::<0, 1>(&mut scratch).unwrap();
     unsafe { owner.share_installed_deck::<0, 1, 3>(plan, uefi_fixture::target(), slot) }.unwrap()
 }
 

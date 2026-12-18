@@ -92,8 +92,8 @@ pub fn report() {
         "MemberStorage<0>" => nest::MemberStorage<0>,
         "MemberStorage<1>" => nest::MemberStorage<1>,
         "MemberStorage<2>" => nest::MemberStorage<2>,
-        "ExclusionStorage<1>" => nest::ExclusionStorage<1>,
-        "ExclusionStorage<2>" => nest::ExclusionStorage<2>,
+        "[Option<Exclusion>; 1]" => [Option<nest::Exclusion>; 1],
+        "[Option<Exclusion>; 2]" => [Option<nest::Exclusion>; 2],
         "RecoveryStorage<1>" => nest::RecoveryStorage<1>,
         "RecoveryRequests<1>" => nest::RecoveryRequests<1>,
         "RecoveryRequests<3>" => nest::RecoveryRequests<3>,
@@ -103,7 +103,7 @@ pub fn report() {
         "CustodyPosition" => nest::CustodyPosition,
         "NestClose" => nest::NestClose,
         "DeckClose" => nest::DeckClose,
-        "HoldingSlot<NestManagement>" => pend::HoldingSlot<nest::NestManagement>,
+        "HoldingSlot<NestId>" => pend::HoldingSlot<nest::NestId>,
         "HoldingSlot<NestReserve>" => pend::HoldingSlot<nest::NestReserve>,
         "HoldingSlot<DeckPermit>" => pend::HoldingSlot<nest::DeckPermit>,
         "MemoRetirement" => nest::MemoRetirement,
@@ -180,16 +180,20 @@ pub fn report() {
         "SlotStorage<1>" => flat::SlotStorage<1>,
         // Keep the single-slot series for historical comparisons and report
         // a multi-slot pool for the S2 Data/Care representation.
-        "SlotId" => flat::SlotId,
         "HeldAt" => flat::HeldAt,
         "SlotStorage<8>" => flat::SlotStorage<8>,
         "ContentStorage<1>" => flat::ContentStorage<1>,
+        "SlotOperation" => flat::SlotOperation,
         "SlotRequest" => flat::SlotRequest,
+        "FlatConversion<2>" => flat::FlatConversion<2>,
+        "FlatConversion<32>" => flat::FlatConversion<32>,
+        "PayloadSlot" => copy::PayloadSlot,
         "CareRequest" => flat::CareRequest,
         "CareSlice" => flat::CareSlice,
         "CareCopy" => flat::CareCopy,
         "CareZero" => flat::CareZero,
         "FlatRetirement" => flat::FlatRetirement,
+        "RecoveryReceiver" => flat::RecoveryReceiver,
         "FlatReturn" => flat::FlatReturn,
         "FlatDelete" => flat::FlatDelete,
         "HoldingSlot<FlatPermit>" => pend::HoldingSlot<flat::FlatPermit>,
@@ -232,10 +236,10 @@ pub fn report() {
     )
     .unwrap();
     authority::<()>(&mut output, "Unitless");
-    authority::<cage::CageBind>(&mut output, "CageBind");
+    authority::<cage::CageId>(&mut output, "CageId");
     authority::<cell::CellPermit>(&mut output, "CellPermit");
     authority::<flat::FlatPermit>(&mut output, "FlatPermit");
-    authority::<nest::NestManagement>(&mut output, "NestManagement");
+    authority::<nest::NestId>(&mut output, "NestId");
     authority::<nest::NestReserve>(&mut output, "NestReserve");
     authority::<nest::DeckPermit>(&mut output, "DeckPermit");
     authority::<unit::UnitPermit>(&mut output, "UnitPermit");

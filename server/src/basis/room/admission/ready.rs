@@ -1,6 +1,8 @@
 //! Class-local FIFO membership and the original idle observation.
 
-use super::super::{Class, Error, Gate, Occupancy, OccupancyId, Placement, Room, RoomState};
+use super::super::{Error, FundId, Occupancy, OccupancyId, Placement, Room, RoomState};
+use super::AdmissionStore;
+use crate::utils::index::list::{Fifo, Neighbours};
 use core::{
     marker::PhantomData,
     sync::atomic::{
@@ -16,16 +18,14 @@ use {
 #[derive(Clone, Copy)]
 pub(in crate::basis::room) struct Ready {
     pub(in crate::basis::room) id: OccupancyId,
-    previous: Option<Slot>,
-    next: Option<Slot>,
+    links: Neighbours<Slot>,
 }
 
 impl Ready {
     pub(in crate::basis::room) fn new(id: OccupancyId) -> Self {
         Self {
             id,
-            previous: None,
-            next: None,
+            links: Neighbours::EMPTY,
         }
     }
 }
@@ -63,105 +63,63 @@ impl IdleObservation {
     }
 }
 
-/// A single class's intrusive Ready chain. The links are owned by each Ready admission.
-pub(in crate::basis::room) struct ReadyList {
-    first: Option<Slot>,
-    last: Option<Slot>,
-}
-
-impl ReadyList {
-    pub(in crate::basis::room) const fn new() -> Self {
-        Self {
-            first: None,
-            last: None,
-        }
-    }
-
-    pub(in crate::basis::room) fn is_empty(&self) -> bool {
-        self.first.is_none() && self.last.is_none()
-    }
-}
-
 pub(in crate::basis::room) struct ReadyIndex {
-    ordinary: ReadyList,
+    ordinary: Fifo<Slot>,
     revision: &'static AtomicU64,
 }
 
 impl ReadyIndex {
     pub(in crate::basis::room) fn new(revision: &'static AtomicU64) -> Self {
         Self {
-            ordinary: ReadyList::new(),
+            ordinary: Fifo::new(),
             revision,
         }
     }
 }
 
 impl RoomState {
-    fn ready_list(&self, class: Class) -> &ReadyList {
-        match class {
-            Class::Ordinary => &self.ready.ordinary,
-            Class::Funded(id) => &self.fund_for(id).expect("original Fund").ready,
+    fn ready_list(&self, fund: Option<FundId>) -> &Fifo<Slot> {
+        match fund {
+            None => &self.ready.ordinary,
+            Some(id) => &self.participants.fund_for(id).expect("original Fund").ready,
         }
     }
 
-    fn ready_list_mut(&mut self, class: Class) -> &mut ReadyList {
-        match class {
-            Class::Ordinary => &mut self.ready.ordinary,
-            Class::Funded(id) => &mut self.fund_for_mut(id).expect("original Fund").ready,
-        }
+    fn ready_list_mut(&mut self, fund: Option<FundId>) -> (&mut Fifo<Slot>, &mut AdmissionStore) {
+        let list = match fund {
+            None => &mut self.ready.ordinary,
+            Some(id) => {
+                &mut self
+                    .participants
+                    .fund_for_mut(id)
+                    .expect("original Fund")
+                    .ready
+            }
+        };
+        (list, &mut self.admissions)
     }
 
-    fn ready_mut(&mut self, slot: Slot) -> &mut Ready {
-        let entry = self.admissions.get_mut(slot);
-        let Placement::Ready(ready) = &mut entry.placement else {
+    fn ready_links(admissions: &mut AdmissionStore, slot: Slot) -> &mut Neighbours<Slot> {
+        let Placement::Ready(ready) = &mut admissions.get_mut(slot).placement else {
             unreachable!("indexed Ready placement");
         };
-        ready
+        &mut ready.links
     }
 
     pub(in crate::basis::room) fn enqueue(&mut self, slot: Slot) {
         let admission = self.admissions.get(slot);
-        assert_eq!(admission.gate, Gate::Opened);
-        let class = admission.class();
-        let ready = self.ready_mut(slot);
-        assert!(ready.previous.is_none() && ready.next.is_none());
-        let list = self.ready_list_mut(class);
-        assert_ne!(list.first, Some(slot));
-        assert_ne!(list.last, Some(slot));
-        let previous = list.last.replace(slot);
-        self.ready_mut(slot).previous = previous;
-        if let Some(previous) = previous {
-            let predecessor = self.ready_mut(previous);
-            assert!(predecessor.next.is_none());
-            predecessor.next = Some(slot);
-        } else {
-            self.ready_list_mut(class).first = Some(slot);
-        }
+        assert!(!admission.closed);
+        let (list, bank) = self.ready_list_mut(admission.fund_id());
+        assert!(*Self::ready_links(bank, slot) == Neighbours::EMPTY);
+        let links = list.append(bank, slot, Self::ready_links);
+        *Self::ready_links(bank, slot) = links;
         self.notify_dispatchers();
     }
 
     /// The caller consumes or replaces this Ready placement in the same Turn.
     pub(in crate::basis::room) fn unlink_ready(&mut self, slot: Slot) {
-        let class = self.admissions.get(slot).class();
-        let Ready { previous, next, .. } = *self.ready_mut(slot);
-        if let Some(previous) = previous {
-            let predecessor = self.ready_mut(previous);
-            assert_eq!(predecessor.next, Some(slot));
-            predecessor.next = next;
-        } else {
-            let list = self.ready_list_mut(class);
-            assert_eq!(list.first, Some(slot));
-            list.first = next;
-        }
-        if let Some(next) = next {
-            let successor = self.ready_mut(next);
-            assert_eq!(successor.previous, Some(slot));
-            successor.previous = previous;
-        } else {
-            let list = self.ready_list_mut(class);
-            assert_eq!(list.last, Some(slot));
-            list.last = previous;
-        }
+        let (list, bank) = self.ready_list_mut(self.admissions.get(slot).fund_id());
+        list.unlink(bank, slot, Self::ready_links);
     }
 
     pub(in crate::basis::room) fn notify_dispatchers(&self) {
@@ -174,18 +132,18 @@ impl RoomState {
     pub(in crate::basis::room) fn nominate_for(
         &self,
         processor: ProcessorId,
-        class: Class,
+        fund: Option<FundId>,
     ) -> Result<Option<DispatchCandidate>, Error> {
-        let participation = self.available(processor, class)?;
-        let mut slot = self.ready_list(class).first;
+        let participation = self.available(processor, fund)?;
+        let mut slot = self.ready_list(fund).first();
         while let Some(index) = slot {
             let entry = self.admissions.get(index);
             let Placement::Ready(ready) = entry.placement else {
                 unreachable!("indexed Ready placement");
             };
-            debug_assert_eq!(entry.class(), class);
-            debug_assert_eq!(entry.gate, Gate::Opened);
-            if entry.gate == Gate::Opened && entry.processors.permits(processor) {
+            debug_assert_eq!(entry.fund_id(), fund);
+            debug_assert!(!entry.closed);
+            if !entry.closed && entry.processors.permits(processor) {
                 let occupancy = Occupancy {
                     id: ready.id,
                     unit: entry.unit,
@@ -198,7 +156,7 @@ impl RoomState {
                     occupancy,
                 }));
             }
-            slot = ready.next;
+            slot = ready.links.next;
         }
         Ok(None)
     }
@@ -207,7 +165,7 @@ impl RoomState {
         &self,
         processor: ProcessorId,
     ) -> Result<Option<DispatchCandidate>, Error> {
-        self.nominate_for(processor, Class::Ordinary)
+        self.nominate_for(processor, None)
     }
 
     /// Recheck the exact Ready and its original eligible participant before
@@ -222,12 +180,12 @@ impl RoomState {
             .map_err(|_| Error::Busy)?;
         if entry.unit == original.unit
             && entry.admission == original.admission
-            && entry.gate == Gate::Opened
+            && !entry.closed
             && matches!(entry.placement, Placement::Ready(ready) if ready.id == original.id)
             && participant.processor == original.processor
-            && participant.gate == Gate::Opened
+            && !participant.closed
             && participant.occupied.is_none()
-            && participant.class() == entry.class()
+            && participant.fund_id() == entry.fund_id()
             && entry.processors.permits(original.processor)
         {
             Ok(())

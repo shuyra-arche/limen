@@ -1181,7 +1181,7 @@ fn check_processor_context(
                 Err(nest::Error::Scope)
             );
             assert_eq!(
-                owner.nest().observe_view(additional).unwrap().phase,
+                owner.nest().observe_view(additional).unwrap().phase(),
                 nest::ViewPhase::Active
             );
             smp::finish_ending_unit();
@@ -1444,7 +1444,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     let cell_supply = cell_access::Supply::install(boot, edge_pool);
     let cell_pend = cell_supply.pend;
     static mut FLAT_RECORDS: record_supply::Storage<FlatPermit> = record_supply::Storage::new();
-    static mut MANAGEMENT_RECORDS: record_supply::Storage<nest::NestManagement> =
+    static mut MANAGEMENT_RECORDS: record_supply::Storage<nest::NestId> =
         record_supply::Storage::new();
     let flat_supply =
         unsafe { (&mut *(&raw mut FLAT_RECORDS)).install(boot, FLAT_PEND_BASE, edge_pool) };
@@ -1661,7 +1661,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
             .unwrap(),
         )
     };
-    static mut EXCLUSIONS: nest::ExclusionStorage<2> = nest::ExclusionStorage::new();
+    static mut EXCLUSIONS: [Option<nest::Exclusion>; 2] = [None; 2];
     static mut REQUESTS: limen_server::basis::nest::RecoveryRequests<3> =
         limen_server::basis::nest::RecoveryRequests::new();
     nest.track_recovery_requests(unsafe { &mut *(&raw mut REQUESTS) })
@@ -2392,7 +2392,7 @@ fn check_cage_pooled_record(
         // One actual group: this bound covers every slot and the end.
         for _ in 0..slots + 2 {
             match supply.advance_child_reclamation(&mut cursor, 64, Fast)? {
-                RetirementProgress::Reclaimed(id) => {
+                RetirementProgress::Found(id) => {
                     assert_eq!(id, child_id);
                     return Ok(1);
                 }

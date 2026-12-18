@@ -7,7 +7,7 @@ use super::{
     Error,
     dependency::Node,
     holding::{HoldingOwner, Position},
-    location::{PendId, PendLocator, Probe},
+    location::{PendId, PendLocator},
 };
 
 /// An observation can identify the original installation but cannot act on it.
@@ -40,37 +40,23 @@ impl<Permit, Role> PartialEq for HoldingAccess<Permit, Role> {
 
 impl<Permit, Role> Eq for HoldingAccess<Permit, Role> {}
 
-/// Exact installed holding identity, with no projection back to authority.
-#[derive(Clone, Copy, PartialEq)]
-pub(in crate::basis) struct HoldingIdentity {
+/// Equality only. Each sealed owner installs at most one Pend at an
+/// (owner, epoch, slot, generation), including after a cancelled reservation.
+/// The acting access still needs the exact Pend to plan and recheck it.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct HoldingIdentity {
     namespace: usize,
     slot: Position,
-    pend: PendId,
 }
-
-impl Eq for HoldingIdentity {}
 
 impl<Permit: Copy, Role> HoldingAccess<Permit, Role> {
     pub(in crate::basis) fn identity(self) -> HoldingIdentity {
         HoldingIdentity {
             namespace: core::ptr::from_ref(self.owner).addr(),
             slot: self.slot,
-            pend: self.pend.id(),
         }
     }
 
-    /// One child link and one independent use may draw from the same
-    /// edge pool in a joint Turn. Both individual checks would see one free slot.
-    pub(crate) fn check_joint_edges(
-        self,
-        held: &mut TurnAccess<'_>,
-        other: Self,
-    ) -> Result<(), Error> {
-        if core::ptr::eq(self.pend.edge_pool(), other.pend.edge_pool()) {
-            self.pend.check_edge_supply(held, 2)?;
-        }
-        Ok(())
-    }
     pub fn pend_id(self) -> PendId {
         self.pend.id()
     }
@@ -102,7 +88,7 @@ impl<Permit: Copy, Role> HoldingAccess<Permit, Role> {
 /// An exact, non-retaining branch locator for a resource's external grants.
 /// Its only observation is whether any external holding still has this grant.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct WeakGrant<Permit: Copy + Eq + 'static>(
+pub struct WeakGrant<Permit: Copy + Eq + 'static>(
     PendLocator,
     core::marker::PhantomData<fn() -> Permit>,
 );
@@ -130,10 +116,7 @@ impl PendLocator {
         // the next inspection. No operation is authorized by these samples.
         let mut current = self;
         for level in 0..super::branch::MAX_DEPTH {
-            let probe = Probe::Grant {
-                require_holding: level == 0,
-            };
-            match current.ancestry(probe) {
+            match current.grant_source(level == 0) {
                 Ok(super::Source::Derived(parent)) => current = parent,
                 Ok(super::Source::Origin(origin)) => {
                     return origin.usable();

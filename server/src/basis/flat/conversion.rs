@@ -1,216 +1,211 @@
 //! Original logical and physical dispositions convert in one protected commit.
 
-use core::{array, ptr};
+use core::array;
 
 use {
     limen_treaty::model::{PageOffset, PageRange},
     metal::model::PhysicalAddress,
 };
 
-use super::CareRequestId;
 use super::{
-    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, Observe, SlotObservation,
-    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, care::control,
+    CareRequestId, FlatId,
+    data::Boundary,
+    result::{Receipt, replay_attempt},
+};
+use super::{
+    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, SlotObservation, TurnAccess,
+    TurnMode, TurnPlan, TurnWorkspace,
 };
 use crate::basis::cell::{CareId, CellStorage, UseId, conversion};
-use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS};
+use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingIdentity};
 use crate::utils::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS};
+use crate::utils::identity::treaty::Key;
 
 #[cfg(test)]
 #[path = "../../../tests/basis/flat/conversion.rs"]
 pub(super) mod tests;
 
-fn replay_attempt<T>(
-    mut replay: impl FnMut() -> Result<Option<T>, Error>,
-    attempt: impl FnOnce() -> Result<T, Error>,
-) -> Result<T, Error> {
-    if let Some(result) = replay()? {
-        return Ok(result);
-    }
-    match attempt() {
-        Ok(result) => Ok(result),
-        Err(error) => replay().ok().flatten().ok_or(error),
-    }
+/// Original input terms. A caller presents live authority. A completed
+/// conversion retains only the identities needed for exact replay.
+#[derive(Clone, Copy)]
+pub struct Input<Slot, Access, Control> {
+    pub held: Slot,
+    pub round: CareId,
+    pub after: Option<Access>,
+    pub request: CareRequestId,
+    pub control: Control,
 }
 
-/// The original maintained Slot and its live controller for conversion.
-#[derive(Clone, Copy)]
-pub struct ConversionSource {
-    pub held: HeldAt,
-    pub round: CareId,
-    pub after: Option<UseId>,
-    pub request: CareRequestId,
-    pub control: HoldingAccess<FlatPermit>,
-}
+pub type ConversionSource = Input<HeldAt, UseId, HoldingAccess<FlatPermit>>;
+type RecordedInput = Input<(PageOffset, Key<()>), Key<()>, HoldingIdentity>;
 
 impl ConversionSource {
+    fn boundary(&self) -> Boundary {
+        Boundary {
+            held: self.held,
+            maintenance: self.round,
+            after: self.after,
+        }
+    }
+
     fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.request.plan(plan);
         Ok(self.control.plan(plan)?)
     }
 
-    fn physical(self) -> conversion::ConversionSource {
-        conversion::ConversionSource {
+    /// The result preserves one Flat namespace. The checked round owns
+    /// the Cell namespace, even after both original positions are reused.
+    fn history(self) -> RecordedInput {
+        RecordedInput {
+            held: self.held.local(),
             round: self.round,
-            after: self.after,
-            control: control::ordinary(self.control.reference()).physical(),
+            after: self
+                .after
+                .map(|id| self.round.position(id).expect("checked round")),
+            request: self.request,
+            control: self.control.identity(),
         }
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-struct Boundary {
-    held: HeldAt,
-    round: CareId,
-    after: Option<UseId>,
-    request: CareRequestId,
-    control: HoldingAccess<FlatPermit, Observe>,
-}
-
-impl From<ConversionSource> for Boundary {
-    fn from(source: ConversionSource) -> Self {
-        Self {
-            held: source.held,
-            round: source.round,
-            after: source.after,
-            request: source.request,
-            control: source.control.reference(),
-        }
+impl RecordedInput {
+    fn matches(&self, flat: FlatId, source: &ConversionSource) -> bool {
+        HeldAt::at(flat, self.held) == source.held
+            && self.round == source.round
+            && self.after.map(|key| self.round.access(key)) == source.after
+            && self.request == source.request
+            && self.control == source.control.identity()
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Operation<const N: usize> {
+/// One result shape. The public projection names only the original Slots.
+/// The prepaid position retains their exact requests and maintenance
+/// boundaries until acknowledgement, even after all inputs have left.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConversionReceipt<const N: usize = 2, Original = HeldAt, Output = SlotObservation> {
     Split {
-        source: Boundary,
-        cuts: [Option<PageOffset>; N],
-        slots: [usize; N],
-        authority: HoldingAccess<FlatPermit, Observe>,
+        original: Original,
+        outputs: [Output; N],
     },
     Merge {
-        sources: [Boundary; N],
-        slot: usize,
-        authority: HoldingAccess<FlatPermit, Observe>,
+        originals: [Original; N],
+        output: Output,
     },
 }
 
-impl<const N: usize> Operation<N> {
-    fn split(
+type History<const N: usize> = ConversionReceipt<N, RecordedInput, SlotObservation<Key<()>>>;
+type Position<const N: usize> = (FlatId, HoldingIdentity, History<N>);
+
+impl<const N: usize> History<N> {
+    fn receipt(&self, flat: FlatId) -> ConversionReceipt<N> {
+        match self {
+            Self::Split { original, outputs } => ConversionReceipt::Split {
+                original: HeldAt::at(flat, original.held),
+                outputs: array::from_fn(|i| outputs[i].observe(flat)),
+            },
+            Self::Merge { originals, output } => ConversionReceipt::Merge {
+                originals: array::from_fn(|i| HeldAt::at(flat, originals[i].held)),
+                output: output.observe(flat),
+            },
+        }
+    }
+
+    // The ordered output starts after the first are exactly the admitted
+    // cuts. Each output Cell names its supplied storage, even after reuse.
+    fn matches_split(
+        &self,
+        flat: FlatId,
         source: ConversionSource,
         cuts: &[PageOffset],
-        outputs: [&'static CellStorage; N],
-        authority: HoldingAccess<FlatPermit>,
-    ) -> Self {
-        Self::Split {
-            source: source.into(),
-            cuts: array::from_fn(|index| cuts.get(index).copied()),
-            slots: outputs.map(|slot| ptr::from_ref(slot).addr()),
-            authority: authority.reference(),
-        }
+        slots: &[&CellStorage; N],
+    ) -> bool {
+        let Self::Split { original, outputs } = self else {
+            return false;
+        };
+        original.matches(flat, &source)
+            && cuts
+                .iter()
+                .copied()
+                .eq(outputs.iter().skip(1).map(|part| part.range.start()))
+            && outputs
+                .iter()
+                .zip(slots)
+                .all(|(part, slot)| part.cell.names_storage(slot))
     }
 
-    fn merge(
-        sources: [ConversionSource; N],
-        output: &'static CellStorage,
-        authority: HoldingAccess<FlatPermit>,
-    ) -> Self {
-        Self::Merge {
-            sources: sources.map(Boundary::from),
-            slot: ptr::from_ref(output).addr(),
-            authority: authority.reference(),
-        }
+    fn matches_merge(
+        &self,
+        flat: FlatId,
+        sources: &[ConversionSource; N],
+        slot: &CellStorage,
+    ) -> bool {
+        let Self::Merge { originals, output } = self else {
+            return false;
+        };
+        output.cell.names_storage(slot)
+            && originals
+                .iter()
+                .zip(sources)
+                .all(|(original, source)| original.matches(flat, source))
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConversionReceipt<const N: usize = 2> {
-    Split {
-        original: HeldAt,
-        outputs: [SlotObservation; N],
-    },
-    Merge {
-        originals: [HeldAt; N],
-        output: SlotObservation,
-    },
-}
-
-#[derive(Clone, Copy)]
-struct Completed<const N: usize> {
-    operation: Operation<N>,
-    receipt: ConversionReceipt<N>,
-}
-
-/// A prepaid result position. The original outcome survives removal of
-/// every input and later reuse of the logical or physical coordinates.
-pub struct FlatConversion<const N: usize = 2>(TurnLock<Option<Completed<N>>>);
+/// A synchronous result needs neither a pending position nor a reader count.
+/// Replays compare identities only and never resolve a retired holding.
+pub type FlatConversion<const N: usize = 2> = Receipt<Position<N>>;
 
 impl<const N: usize> FlatConversion<N> {
-    pub const fn new() -> Self {
-        Self(TurnLock::new(None))
-    }
-
     pub fn observe(&self) -> Result<Option<ConversionReceipt<N>>, Error> {
-        Ok(self
-            .0
-            .acquire(|result| result.map(|result| result.receipt))?)
+        self.inspect(|saved| saved.map(|(flat, _, history)| history.receipt(*flat)))
     }
 
     pub fn acknowledge(&self, original: ConversionReceipt<N>) -> Result<(), Error> {
-        self.0.acquire(|result| {
-            if result.is_none_or(|completed| completed.receipt != original) {
-                return Err(Error::Scope);
-            }
-            *result = None;
-            Ok(())
-        })?
-    }
-
-    fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        plan.insert(&self.0).expect("original conversion result");
+        self.acknowledge_if(Error::Scope, |(flat, _, history)| {
+            history.receipt(*flat) == original
+        })
     }
 
     fn original(
-        completed: Option<Completed<N>>,
-        operation: Operation<N>,
+        position: Option<&Position<N>>,
+        authority: HoldingIdentity,
+        matches: impl FnOnce(FlatId, &History<N>) -> bool,
     ) -> Result<Option<ConversionReceipt<N>>, Error> {
-        match completed {
+        match position {
             None => Ok(None),
-            Some(done) if done.operation == operation => Ok(Some(done.receipt)),
+            Some((flat, grant, history)) if *grant == authority && matches(*flat, history) => {
+                Ok(Some(history.receipt(*flat)))
+            }
             Some(_) => Err(Error::Conflict),
         }
     }
 
-    fn replay(&self, operation: Operation<N>) -> Result<Option<ConversionReceipt<N>>, Error> {
-        self.0
-            .acquire(|completed| Self::original(*completed, operation))?
+    fn replay(
+        &self,
+        authority: HoldingIdentity,
+        matches: impl FnOnce(FlatId, &History<N>) -> bool,
+    ) -> Result<Option<ConversionReceipt<N>>, Error> {
+        self.inspect(|saved| Self::original(saved, authority, matches))?
     }
 
     fn check(
         &self,
         held: &mut TurnAccess<'_>,
-        operation: Operation<N>,
+        authority: HoldingIdentity,
+        matches: impl FnOnce(FlatId, &History<N>) -> bool,
     ) -> Result<Option<ConversionReceipt<N>>, Error> {
-        Self::original(
-            *held.access(&self.0).expect("original conversion result"),
-            operation,
-        )
+        Self::original(self.saved(held), authority, matches)
     }
 
     fn finish(
         &self,
         held: &mut TurnAccess<'_>,
-        operation: Operation<N>,
-        receipt: ConversionReceipt<N>,
-    ) {
-        let result = held.access(&self.0).expect("original conversion result");
-        assert!(result.is_none());
-        *result = Some(Completed { operation, receipt });
-    }
-}
-
-impl<const N: usize> Default for FlatConversion<N> {
-    fn default() -> Self {
-        Self::new()
+        flat: FlatId,
+        authority: HoldingIdentity,
+        history: History<N>,
+    ) -> ConversionReceipt<N> {
+        self.publish(held, (flat, authority, history))
+            .2
+            .receipt(flat)
     }
 }
 
@@ -243,12 +238,13 @@ impl Flat {
         if !(2..=MAX_CONVERSION_PARTS).contains(&N) || cuts.len() != N - 1 {
             return Err(Error::Capacity);
         }
-        if source.held.flat != self.id {
+        if source.held.flat() != self.id {
             return Err(Error::Scope);
         }
-        let operation = Operation::split(source, cuts, outputs, authority);
+        let grant = authority.identity();
+        let matches = |flat, done: &History<N>| done.matches_split(flat, source, cuts, &outputs);
         replay_attempt(
-            || receipt.replay(operation),
+            || receipt.replay(grant, matches),
             || {
                 let original_plan = self.prepare_slot(source.held)?;
                 let cell = original_plan.reference();
@@ -294,37 +290,33 @@ impl Flat {
                 receipt.plan(&mut plan);
                 allocator.plan(&mut plan)?;
                 plan.acquire(mode, |held| {
-                    if let Some(done) = receipt.check(held, operation)? {
+                    if let Some(done) = receipt.check(held, grant, matches)? {
                         return Ok(done);
                     }
-                    self.locked(held)?.admit_ordinary(super::Admission::Open)?;
+                    self.locked(held)?.admit_ordinary()?;
                     self.check_right(held, source.held, authority.reference(), FlatRight::Split)?;
                     original_plan.cell(held)?;
                     let state = self.locked(held)?;
                     state.original(source.held)?.cell.check_convertible()?;
-                    state.slots.check_replacement([source.held], ranges)?;
+                    state.check_replacement([source.held], ranges)?;
                     let exit = self.check_controlled_exit(
                         held,
-                        source.held,
                         cell,
-                        source.round,
-                        source.after,
+                        source.boundary(),
                         source.request,
                         source.control.into(),
                         super::CareResult::Converted,
                     )?;
-                    let physical_source = source.physical();
-                    let inputs =
-                        conversion::check_split_many(held, (cell, physical_source), physical)?;
+                    let inputs = conversion::check_split_many(held, cell, physical)?;
                     let output_slots = conversion::check_outputs(held, outputs)?;
                     let ready = allocator.preflight(held, inputs)?;
 
+                    Self::commit_cell_exit(held, cell, &exit)?;
                     let original = self.consume_maintained(held, exit, None);
                     // All source, Cell, Flat, and resident result checks precede the
                     // first write, and the output slots stay in this same Turn.
-                    let (retired, mappings) = unsafe {
-                        conversion::split_material_many(held, (original, physical_source), physical)
-                    };
+                    let (retired, mappings) =
+                        unsafe { conversion::split_material_many(held, original, physical) };
                     let allocations = unsafe { ready.commit(held, retired) };
                     let mut outputs = output_slots
                         .into_iter()
@@ -340,12 +332,15 @@ impl Flat {
                             .expect("original Flat")
                             .publish_replacement(turn, range, cell)
                     });
-                    let result = ConversionReceipt::Split {
-                        original: source.held,
-                        outputs,
-                    };
-                    receipt.finish(held, operation, result);
-                    Ok(result)
+                    Ok(receipt.finish(
+                        held,
+                        self.id,
+                        grant,
+                        History::Split {
+                            original: source.history(),
+                            outputs,
+                        },
+                    ))
                 })?
             },
         )
@@ -376,12 +371,13 @@ impl Flat {
         if !(2..=MAX_CONVERSION_PARTS).contains(&N) {
             return Err(Error::Capacity);
         }
-        if sources.iter().any(|source| source.held.flat != self.id) {
+        if sources.iter().any(|source| source.held.flat() != self.id) {
             return Err(Error::Scope);
         }
-        let operation = Operation::merge(sources, output, authority);
+        let grant = authority.identity();
+        let matches = |flat, done: &History<N>| done.matches_merge(flat, &sources, output);
         replay_attempt(
-            || receipt.replay(operation),
+            || receipt.replay(grant, matches),
             || {
                 let mut originals = [None; N];
                 let mut allocations = [None; N];
@@ -413,10 +409,10 @@ impl Flat {
                 receipt.plan(&mut plan);
                 allocator.plan(&mut plan)?;
                 plan.acquire(mode, |held| {
-                    if let Some(done) = receipt.check(held, operation)? {
+                    if let Some(done) = receipt.check(held, grant, matches)? {
                         return Ok(done);
                     }
-                    self.locked(held)?.admit_ordinary(super::Admission::Open)?;
+                    self.locked(held)?.admit_ordinary()?;
                     for source in sources {
                         self.check_right(
                             held,
@@ -447,34 +443,27 @@ impl Flat {
                         }
                     }
                     let range = PageRange::new(start, end).expect("ordered inputs");
-                    state
-                        .slots
-                        .check_replacement(sources.map(|source| source.held), [range])?;
+                    state.check_replacement(sources.map(|source| source.held), [range])?;
                     let mut exits = [const { None }; N];
                     for (index, source) in sources.iter().enumerate() {
                         exits[index] = Some(self.check_controlled_exit(
                             held,
-                            source.held,
                             cells[index],
-                            source.round,
-                            source.after,
+                            source.boundary(),
                             source.request,
                             source.control.into(),
                             super::CareResult::Converted,
                         )?);
                     }
-                    let witnesses: [_; N] =
-                        array::from_fn(|index| (cells[index], sources[index].physical()));
-                    let inputs = conversion::check_merge_many(held, witnesses, physical)?;
+                    let inputs = conversion::check_merge_many(held, cells, physical)?;
                     let [slot] = conversion::check_outputs(held, [output])?;
                     let ready = allocator.preflight(held, inputs)?;
 
                     let originals = array::from_fn(|index| {
                         let exit = exits[index].take().expect("preflighted exit");
-                        (
-                            self.consume_maintained(held, exit, None),
-                            sources[index].physical(),
-                        )
+                        Self::commit_cell_exit(held, cells[index], &exit)
+                            .expect("all preflighted boundaries remain protected");
+                        self.consume_maintained(held, exit, None)
                     });
                     // The exact sources and output owner are preflighted and protected.
                     let (retired, [mapping]) =
@@ -486,12 +475,15 @@ impl Flat {
                         .locked(held)
                         .expect("original Flat")
                         .publish_replacement(turn, range, cell);
-                    let result = ConversionReceipt::Merge {
-                        originals: sources.map(|source| source.held),
-                        output,
-                    };
-                    receipt.finish(held, operation, result);
-                    Ok(result)
+                    Ok(receipt.finish(
+                        held,
+                        self.id,
+                        grant,
+                        History::Merge {
+                            originals: sources.map(ConversionSource::history),
+                            output,
+                        },
+                    ))
                 })?
             },
         )

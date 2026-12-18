@@ -18,13 +18,20 @@ impl<'held> TurnScope<'held> {
 }
 
 impl<T> TurnLock<T> {
-    /// Recover an exclusively owned value with no outstanding Turn participants.
-    pub(crate) fn into_inner(self) -> T {
-        self.value.into_inner()
+    /// Compare a resident position without borrowing the protected value.
+    /// Owners using its address as a scope must keep the lock stationary
+    /// from first publication. Equality says nothing about the live issue.
+    pub(crate) fn holds_value_at(&self, address: usize) -> bool {
+        core::mem::size_of::<T>() != 0 && self.value.get().addr() == address
     }
 
     pub fn get_mut(&mut self) -> &mut T {
         self.value.get_mut()
+    }
+
+    /// Consume a privately owned lock. No borrowed plan can outlive it.
+    pub(crate) fn into_inner(self) -> T {
+        self.value.into_inner()
     }
 
     /// Queue for this lock and borrow its value for one ordinary operation.

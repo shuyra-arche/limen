@@ -163,13 +163,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         span,
         (&raw const limen_test_discard_enabled).addr(),
         |dispatch| {
-            let target = counter()
-                .clock()
-                .sample()
-                .unwrap()
-                .after(Duration::from_millis(20))
-                .unwrap();
-            preemption::schedule(execution, timer, target);
+            preemption::schedule(execution, timer, Duration::from_millis(20));
             let leave = reception::capture(timer, Some(preemption_receipt), |_| dispatch());
             clear_inherited(counter(), timer);
             check_comparison(timer, None, true);

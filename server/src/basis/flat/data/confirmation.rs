@@ -6,10 +6,10 @@ pub(in crate::basis) struct IssueSeal(());
 
 use crate::basis::cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 
-use super::super::{Error, Flat, State, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
+use super::super::{Error, Flat, State, TurnMode, TurnWorkspace, result::Receipt};
 use super::{
-    Action, ContentEvidenceConsent, ContentEvidenceIssuer, ContentEvidenceOffer,
-    ContentEvidencePermit, ContentHistoryCursor, ContentHistoryDiscovery, Decision, DecisionId,
+    Action, ContentEvidenceBinding, ContentEvidenceConsent, ContentEvidenceIssuer,
+    ContentEvidenceOffer, ContentHistoryCursor, ContentHistoryDiscovery, Decision, DecisionId,
     RecoveryHolding, RecoveryRole, Spec,
 };
 
@@ -23,58 +23,56 @@ pub struct ContentConfirmationReceipt {
     pub evidence: ReceiveId,
 }
 
+// The receiver's identity belongs only to the original confirmation.
+// Its evidence binding can be read even after the decision was forgotten.
+type Saved = (ContentEvidenceBinding, ReceiveId);
+
+impl ContentConfirmationReceipt {
+    fn from_saved((binding, evidence): Saved) -> Self {
+        Self {
+            issue: binding.issue,
+            spec: binding.spec(),
+            decision: binding.id,
+            evidence,
+        }
+    }
+}
+
 /// Prepaid receipt storage for one original confirmation request.
-pub struct ContentConfirmation(TurnLock<Option<ContentConfirmationReceipt>>);
+pub type ContentConfirmation = Receipt<Saved>;
 
 impl ContentConfirmation {
-    pub const fn new() -> Self {
-        Self(TurnLock::new(None))
-    }
-
     /// The trusted receipt owner may recover the result by exact issue.
     pub fn observe(&self, issue: IssueId) -> Result<Option<ContentConfirmationReceipt>, Error> {
-        Ok(self
-            .0
-            .acquire(|result| result.filter(|result| result.issue == issue))?)
+        self.inspect(|saved| {
+            saved
+                .copied()
+                .filter(|(binding, _)| binding.issue == issue)
+                .map(ContentConfirmationReceipt::from_saved)
+        })
     }
 
     /// Return only this receipt position. This neither cancels the decision
     /// nor releases the delivered evidence's real data.
     pub fn acknowledge(&self, receipt: ContentConfirmationReceipt) -> Result<(), Error> {
-        self.0.acquire(|result| {
-            if *result != Some(receipt) {
-                return Err(Error::Gone);
-            }
-            *result = None;
-            Ok(())
-        })?
+        self.acknowledge_if(Error::Gone, |saved| {
+            ContentConfirmationReceipt::from_saved(*saved) == receipt
+        })
     }
 
     fn original(
-        saved: Option<ContentConfirmationReceipt>,
+        saved: Option<Saved>,
         issue: IssueId,
         spec: Spec,
         evidence: ReceiveId,
     ) -> Result<Option<ContentConfirmationReceipt>, Error> {
+        let saved = saved.map(ContentConfirmationReceipt::from_saved);
         if saved.is_some_and(|saved| {
             saved.issue != issue || saved.spec != spec || saved.evidence != evidence
         }) {
             return Err(Error::Conflict);
         }
         Ok(saved)
-    }
-
-    fn locked<'a>(
-        &'a self,
-        held: &'a mut TurnAccess<'_>,
-    ) -> &'a mut Option<ContentConfirmationReceipt> {
-        held.access(&self.0).expect("original content receipt")
-    }
-}
-
-impl Default for ContentConfirmation {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -88,13 +86,12 @@ impl Flat {
         issuer: &ContentEvidenceIssuer,
         mode: TurnMode,
     ) -> Result<ContentEvidenceOffer, Error> {
-        let (source, terms) = ContentEvidencePermit::terms(spec);
-        if source != self.id {
+        if spec.boundary.held.flat() != self.id {
             return Err(Error::Scope);
         }
         let role = content_authority(spec.action);
         self.check_recovery_role(authority, role, self.recovery_extent(), mode)?;
-        Ok(issuer.offer(source, terms)?)
+        Ok(issuer.offer(self.id, [spec], IssueSeal(()))?)
     }
 
     /// Confirm the actual source's accepted declaration, not merely possibly
@@ -111,17 +108,16 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<ContentConfirmationReceipt, Error> {
         let boundary = spec.boundary;
-        let (source, terms) = ContentEvidencePermit::terms(spec);
-        if source != self.id {
+        if spec.boundary.held.flat() != self.id {
             return Err(Error::Scope);
         }
         let role = content_authority(spec.action);
         let issue = offer.id();
         let evidence = accepted.id();
         let replay = || -> Result<Option<ContentConfirmationReceipt>, Error> {
-            let original = receipt
-                .0
-                .acquire(|saved| ContentConfirmation::original(*saved, issue, spec, evidence))??;
+            let original = receipt.inspect(|saved| {
+                ContentConfirmation::original(saved.copied(), issue, spec, evidence)
+            })??;
             if original.is_some() {
                 self.check_recovery_role(authority, role, self.recovery_extent(), mode)?;
                 // Replays need the same issuer, even after it acknowledged
@@ -140,16 +136,15 @@ impl Flat {
         let mut workspace = TurnWorkspace::<{ 6 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state)
-            .expect("original recoverable Flat");
+        self.id.storage().plan(&mut plan);
         cell.slot().plan(&mut plan);
         authority.plan(&mut plan)?;
-        plan.insert(&receipt.0).expect("original content receipt");
+        receipt.plan(&mut plan);
         issuer.plan(offer, &[accepted], &mut plan)?;
         plan.acquire(mode, |held| {
             self.check_recovery_role_locked(held, authority, role, self.recovery_extent())?;
             if let Some(original) =
-                ContentConfirmation::original(*receipt.locked(held), issue, spec, evidence)?
+                ContentConfirmation::original(receipt.saved(held).copied(), issue, spec, evidence)?
             {
                 return Ok(original);
             }
@@ -163,23 +158,17 @@ impl Flat {
             let preparation =
                 data.plan_prepare(index, turn, boundary.held, state.phase(), stable, spec)?;
             let origin = state.source()?.origin;
-            let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
+            let issue_plan = issuer.preflight(held, offer, self.id, [spec], [accepted])?;
             let (_, result) =
                 issue_plan.publish(held, origin, IssueSeal(()), |held, issue, _| {
                     let state = self.locked(held).expect("preflighted content owner");
                     let (index, data) = state
                         .decisions_and_data_mut(boundary.held)
                         .expect("preflighted content and Slot");
-                    let decision =
+                    let binding =
                         data.publish_prepared(index, turn, boundary.held, preparation, issue);
-                    let result = ContentConfirmationReceipt {
-                        issue,
-                        spec,
-                        decision,
-                        evidence,
-                    };
-                    *receipt.locked(held) = Some(result);
-                    result
+                    let saved = (binding, evidence);
+                    ContentConfirmationReceipt::from_saved(*receipt.publish(held, saved))
                 })?;
             Ok(result)
         })?
@@ -196,8 +185,7 @@ impl Flat {
         let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state)
-            .expect("original recoverable Flat");
+        self.id.storage().plan(&mut plan);
         authority.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             self.check_recovery_role_locked(
@@ -224,13 +212,15 @@ impl Flat {
     }
 
     /// Discover original decision records without a confirmation receipt or
-    /// a decision ID. Each call examines up to sixteen prepaid slots. Restart
-    /// after concurrent publication or acknowledgment to see new generations.
-    /// The ordinary acknowledgment path still matches an exact terminal result.
+    /// a decision ID. Each call examines up to sixteen prepaid slots. Start
+    /// with None. Found and More advance the cursor. End resets it, and
+    /// rejection leaves it intact. Restart after concurrent publication or
+    /// acknowledgment to see new generations. Acknowledgment still matches
+    /// the exact terminal result under its own authorization.
     pub fn discover_content_history(
         &self,
         authority: &RecoveryHolding,
-        cursor: Option<ContentHistoryCursor>,
+        cursor: &mut Option<ContentHistoryCursor>,
         budget: NonZeroUsize,
         mode: TurnMode,
     ) -> Result<ContentHistoryDiscovery, Error> {
@@ -255,7 +245,7 @@ impl Flat {
                 && let Ok(original) = state.original_mut(at)
                 && let Some(data) = original.data_mut()
             {
-                data.forget(expected.id);
+                data.forget(at.flat(), expected.id);
             }
             Ok(())
         })

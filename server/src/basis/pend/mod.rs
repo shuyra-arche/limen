@@ -36,9 +36,7 @@ pub(super) use holding::{HoldingOwner, HoldingPosition, Installed, Position, Pos
 pub use location::{PendId, PendPool};
 pub use observation::ShutPermit;
 pub(super) use observation::{DeriveSeal, IssueSeal};
-pub(crate) use observation::{
-    PreparedShutObservation, ShutBranch, ShutObservation, ShutObservationLocator,
-};
+pub(crate) use observation::{PreparedShutObservation, ShutObservation, ShutObservationLocator};
 pub(super) use reference::HoldingIdentity;
 pub(crate) use reference::WeakGrant;
 pub use reference::{Observe, RecordObservation, StorageBorrow};

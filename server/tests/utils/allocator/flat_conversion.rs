@@ -232,12 +232,7 @@ fn place_private(
     let outside = PageOffset::new(u64::MAX);
     let rejected = slot_request()
         .prepare(
-            SlotOperation::HoldPrivate {
-                target: flat.id(),
-                at: outside,
-                hold: hold.reference(),
-                cell: id,
-            },
+            SlotOperation::hold_private(flat.id(), outside, hold.reference(), id),
             Fast,
         )
         .unwrap();
@@ -252,12 +247,7 @@ fn place_private(
 
     let request = slot_request()
         .prepare(
-            SlotOperation::HoldPrivate {
-                target: flat.id(),
-                at,
-                hold: hold.reference(),
-                cell: id,
-            },
+            SlotOperation::hold_private(flat.id(), at, hold.reference(), id),
             Fast,
         )
         .unwrap();
@@ -276,7 +266,7 @@ fn place_private(
     held
 }
 
-fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
+fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>) {
     local::supply::<NODES>();
     let (source, allowance) = source(&mut None, 8 * PAGE);
     let initial_balance = allowance.balance().unwrap();
@@ -399,7 +389,11 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         Ok(CarePhase::Quiescent { after: None })
     );
 
-    let outcome = if NODES < 14 || HOLDINGS < 2 {
+    if let Some(budget) = remaining {
+        flat.limit_slot_issues(budget);
+    }
+    let insufficient = NODES < 14 || HOLDINGS < 2 || remaining.is_some_and(|n| n < 2);
+    let outcome = if insufficient {
         flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast)
     } else {
         flat::interleave_split(
@@ -412,8 +406,10 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
             Fast,
         )
     };
-    if NODES < 14 || HOLDINGS < 2 {
-        let expected = if NODES < 14 {
+    if insufficient {
+        let expected = if remaining.is_some() {
+            flat::Error::Exhausted
+        } else if NODES < 14 {
             flat::Error::Acquire(TurnAcquireError::Capacity)
         } else {
             flat::Error::Capacity
@@ -434,6 +430,12 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
             Fast,
         )
         .unwrap();
+        let CareRequestState::Done(receipt) = maintenance_request.observe().unwrap() else {
+            panic!("the rejected split still owed its original Care");
+        };
+        assert_eq!(receipt.held, held);
+        assert_eq!(receipt.result, CareResult::Released);
+        maintenance_request.acknowledge(receipt).unwrap();
         refund(returning, original_info, initial_key);
     } else {
         let split = outcome.unwrap();
@@ -548,19 +550,114 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
                 assert_ne!(key.1, previous.1);
                 assert_eq!(allocation_at(source, id, part.physical), None);
             }
+            // The public projection carries both starts. Neither an altered
+            // start nor a different generation at the same offset can clear
+            // a result, even after the original output has been replaced.
+            let mut wrong = split_outputs;
+            wrong[1].held.start = start;
+            assert_eq!(
+                split_receipt.acknowledge(ConversionReceipt::Split {
+                    original,
+                    outputs: wrong
+                }),
+                Err(flat::Error::Scope)
+            );
+            wrong = split_outputs;
+            wrong[0].held = output.held;
+            assert_eq!(
+                split_receipt.acknowledge(ConversionReceipt::Split {
+                    original,
+                    outputs: wrong
+                }),
+                Err(flat::Error::Scope)
+            );
+            assert_eq!(split_receipt.observe(), Ok(Some(split)));
+            assert_eq!(
+                merge_receipt.acknowledge(ConversionReceipt::Merge {
+                    originals,
+                    output: flat::SlotObservation { held, ..output }
+                }),
+                Err(flat::Error::Scope)
+            );
             assert_eq!(merge_receipt.acknowledge(split), Err(flat::Error::Scope));
             assert_eq!(merge_receipt.observe(), Ok(Some(merged)));
             assert_eq!(
                 flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
                 Ok(split)
             );
+            // The original slots and maintenance requests are gone. Replay
+            // must still reject each changed input, output or holding.
+            for (input, point, slots, grant) in [
+                (boundary, start, outputs, split_permit),
+                (boundary, cut, [outputs[1], outputs[0]], split_permit),
+                (boundary, cut, outputs, merge_permit),
+                (
+                    ConversionSource {
+                        control: right_control,
+                        ..boundary
+                    },
+                    cut,
+                    outputs,
+                    split_permit,
+                ),
+                (
+                    ConversionSource {
+                        request: left.request,
+                        ..boundary
+                    },
+                    cut,
+                    outputs,
+                    split_permit,
+                ),
+                (
+                    ConversionSource {
+                        after: Some(old_access),
+                        ..boundary
+                    },
+                    cut,
+                    outputs,
+                    split_permit,
+                ),
+                (
+                    ConversionSource {
+                        round: right.round,
+                        ..boundary
+                    },
+                    cut,
+                    outputs,
+                    split_permit,
+                ),
+            ] {
+                assert_eq!(
+                    flat.split(input, point, slots, grant, split_receipt, Fast),
+                    Err(flat::Error::Conflict),
+                );
+            }
+            for (inputs, slot, grant) in [
+                ([right, left], initial_slot, merge_permit),
+                ([left, right], outputs[0], merge_permit),
+                ([left, right], initial_slot, split_permit),
+            ] {
+                assert_eq!(
+                    flat.merge(inputs, slot, grant, merge_receipt, Fast),
+                    Err(flat::Error::Conflict),
+                );
+            }
+            assert_eq!(
+                flat.merge(
+                    [left, right],
+                    initial_slot,
+                    merge_permit,
+                    merge_receipt,
+                    Fast
+                ),
+                Ok(merged)
+            );
+            assert_eq!(flat.inspect(start), Ok(Some(output)));
+            assert_eq!(allowance.balance(), Ok(occupied));
             let release_ticket = slot_request()
                 .prepare(
-                    SlotOperation::Release {
-                        source: output.held,
-                        release: release.reference(),
-                        receiver: returning,
-                    },
+                    SlotOperation::release(output.held, release.reference(), returning),
                     Fast,
                 )
                 .unwrap();
@@ -575,6 +672,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         }
         assert_eq!(split_receipt.observe(), Ok(Some(split)));
         split_receipt.acknowledge(split).unwrap();
+        assert_eq!(split_receipt.acknowledge(split), Err(flat::Error::Scope));
         assert_eq!(
             flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
             Err(flat::Error::Gone)
@@ -616,14 +714,33 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
 
 #[test]
 fn split_rejects_insufficient_turns_or_holding_capacity_before_mutation() {
-    std::thread::spawn(round_trip::<13, 2>).join().unwrap();
-    std::thread::spawn(round_trip::<17, 1>).join().unwrap();
+    std::thread::spawn(|| round_trip::<13, 2>(None))
+        .join()
+        .unwrap();
+    std::thread::spawn(|| round_trip::<17, 1>(None))
+        .join()
+        .unwrap();
 }
 
 #[test]
 fn flat_conversion_retains_original_results_and_exact_refunds() {
-    std::thread::spawn(round_trip::<14, 2>).join().unwrap();
-    std::thread::spawn(round_trip::<17, 2>).join().unwrap();
+    std::thread::spawn(|| round_trip::<14, 2>(None))
+        .join()
+        .unwrap();
+    std::thread::spawn(|| round_trip::<17, 2>(None))
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn replacement_charges_every_output_before_consuming_any_slot() {
+    for remaining in [0, 1, 3] {
+        // Two issues for Split, a third for Merge. The last legal issue
+        // must still allow replay, Release and retirement.
+        std::thread::spawn(move || round_trip::<17, 2>(Some(remaining)))
+            .join()
+            .unwrap();
+    }
 }
 
 #[test]
@@ -809,13 +926,13 @@ fn conversion_cannot_cancel_an_original_shared_return() {
         let release = grant_flat(&flat, &issuer, supply, full, FlatRight::Release);
         let ticket = slot_request()
             .prepare(
-                SlotOperation::HoldShared {
-                    target: flat.id(),
-                    at: start,
-                    hold: hold.reference(),
-                    publication: object.publication_id(),
+                SlotOperation::hold_shared(
+                    flat.id(),
+                    start,
+                    hold.reference(),
+                    object.publication_id(),
                     cell,
-                },
+                ),
                 Fast,
             )
             .unwrap();

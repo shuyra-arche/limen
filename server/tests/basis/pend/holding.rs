@@ -71,7 +71,37 @@ fn resolve_and_share_do_not_need_the_edge_supply_turn() {
         .unwrap()
         .unwrap();
     assert_eq!(original.pend_id(), shared.pend_id());
+    assert!(original.identity() == original.reference().identity());
+    assert!(original.identity() != shared.identity());
     original.release().unwrap();
+    // Same permit, new root at the same owner. The previous branch is
+    // still live through the other holder.
+    let (another, _) = funding.supply.test_issue(source, 7).unwrap();
+    assert_ne!(another.pend_id(), original.pend_id());
+    assert!(another.identity() != original.identity());
+    assert_eq!(original.release(), Err(Error::Receiver));
+    another.release().unwrap();
+    funding
+        .supply
+        .test_record(another.pend_id())
+        .unwrap()
+        .reclaim(TurnMode::Slow)
+        .unwrap();
+    // Reinstall the very same Pend at the very same owner.
+    let mut plan = work.plan_with_pins(&mut pins);
+    shared.plan_authority(&mut plan).unwrap();
+    source.plan(&mut plan);
+    let reinstalled = plan
+        .acquire(TurnMode::Slow, |held| {
+            let receiver = source.prepare(held)?;
+            shared.deliver_to(held, receiver, DeliveryMode::Share)
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.pend_id(), reinstalled.pend_id());
+    assert!(original.identity() != reinstalled.identity());
+    assert_eq!(original.release(), Err(Error::Receiver));
+    reinstalled.release().unwrap();
     shared.release().unwrap();
     funding
         .supply
@@ -146,7 +176,7 @@ fn pooled_last_holding_settles_the_origin_before_returning_material() {
         assert_eq!(material.capacity().unwrap().free, free - 1);
         assert_eq!(
             supply.advance_detached_reclamation(&mut RecordCursor::default(), 64),
-            Ok(RetirementProgress::Reclaimed(original))
+            Ok(RetirementProgress::Found(original))
         );
         assert_eq!(material.capacity().unwrap().free, free);
     });

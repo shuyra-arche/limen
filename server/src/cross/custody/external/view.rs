@@ -1,16 +1,15 @@
 //! Native descriptor admission and retirement for independently retained device trees.
 use super::{Custody, RequesterSlot};
-use crate::cross::custody::effect::EffectTicket;
 
 use crate::basis::{
-    cell::{Rights, UseId, UseReceiver},
+    cell::{Audience, Rights, UseId, UseReceiver},
     nest::{
-        CustodyPosition, DeckId, DeckLocator, DeckPermit, Error, LinkId, MemoId, NestManagement,
-        PierId, Placement, ProjectRequest, Qualification, State, ViewId, ViewPhase, ViewProgress,
-        view::{Installation, PierAudience, ProjectPosition},
+        CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, NestId, PierId, ProjectRequest,
+        Qualification, State, ViewId, ViewPhase, ViewProgress, view::ProjectPosition,
     },
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
+use core::ops::ControlFlow;
 use {
     crate::utils::sync::treaty::{TurnMode, TurnWorkspace},
     metal::memory::mmu::external::table::LeafAccess,
@@ -49,7 +48,7 @@ impl Custody {
             deck,
             permit,
             qualification,
-            PierAudience::qualified(deck, qualification.id()),
+            Audience::qualified_sources(deck, qualification.id()),
             receiver,
             access,
             mode,
@@ -73,7 +72,7 @@ impl Custody {
                 deck,
                 permit,
                 source.qualification(),
-                PierAudience::slot(deck, source.id()),
+                Audience::selected_source(deck, source.id()),
                 receiver,
                 access,
                 mode,
@@ -102,7 +101,7 @@ impl Custody {
                 deck,
                 permit,
                 source.qualification(),
-                PierAudience::link(reservation),
+                Audience::reserved_source(reservation),
                 receiver,
                 access,
                 mode,
@@ -116,7 +115,7 @@ impl Custody {
         deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         qualification: &'static Qualification,
-        audience: PierAudience,
+        audience: Audience,
         receiver: &'static UseReceiver,
         access: UseId,
         mode: TurnMode,
@@ -132,12 +131,7 @@ impl Custody {
             Rights::WRITE => LeafAccess::Write,
             _ => return Err(Error::Scope),
         };
-        let request = ProjectRequest {
-            memo,
-            deck,
-            rights: input.rights(),
-            permit,
-        };
+        let request = ProjectRequest::new(memo, deck, permit, input.rights())?;
         let (relation, _, span) = binding
             .state()
             .acquire(|state| project_position(state, request))??;
@@ -159,71 +153,51 @@ impl Custody {
         if !custody.is_idle() {
             return Err(Error::Scope);
         }
-        if work.only().original().is_some() {
-            return Err(Error::Capacity);
+        // Hold this exclusive borrow from the capacity check through
+        // joint publication. No private claim survives this operation.
+        let mut effects = work.borrow();
+        let effect = effects.vacant()?;
+        // Exclusive idle custody excludes old uses, installations and table edits.
+        let prepared = unsafe {
+            custody.prepare_idle_page(
+                ExternalAddress::new(relation.range.start().get()),
+                physical,
+                native,
+                mode,
+            )
         }
-        let mut effect = Some(work.borrow().prepare(access.consumer::<Work>().0)?);
-        // Cancel the original prepared effect if joint admission is rejected.
-        let result = (|| {
-            // Exclusive idle custody excludes old uses, installations and table edits.
-            let prepared = unsafe {
-                custody.prepare_idle_page(
-                    ExternalAddress::new(relation.range.start().get()),
-                    physical,
-                    native,
-                    mode,
-                )
-            }
-            .map_err(Error::Table)?;
-            let native_range = prepared.range();
-            let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
-            let mut pins = [const { None }; 3 * HOLDING_PINS];
-            let mut plan = workspace.plan_with_pins(&mut pins);
-            plan.insert(binding.state()).expect("original Nest");
-            qualification.plan(&mut plan)?;
-            permit.plan(&mut plan).map_err(Error::Pend)?;
-            input.plan_access(&mut plan).map_err(Error::Cell)?;
-            prepared.plan(&mut plan);
-            if let Some(span) = span {
-                span.plan_admission(&mut plan).map_err(Error::Pend)?;
-            }
-            plan.acquire(mode, |held| {
-                crate::cross::custody::view::publish_project(
-                    DeckLocator::candidate(binding.slot, deck),
-                    request,
-                    relation,
-                    &input,
-                    qualification,
-                    Some(audience),
-                    span,
-                    custody_position,
-                    effect_slot(),
-                    held,
-                    |held| prepared.check(held).map_err(Error::Table),
-                    |checked, id, held| {
-                        // The original idle tree excludes every native walker.
-                        let leaf = unsafe { checked.publish(held) };
-                        work.borrow().publish(
-                            effect.take().expect("original leaf preparation"),
-                            id,
-                            Work {
-                                qualification,
-                                range: native_range,
-                                physical,
-                                rights: input.rights(),
-                                leaf: Some(leaf),
-                            },
-                        );
-                        Installation::Complete
-                    },
-                )
-            })?
-        })();
-        if result.is_err() {
-            work.borrow()
-                .cancel(effect.expect("rejected leaf preparation"));
+        .map_err(Error::Table)?;
+        let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
+        let mut pins = [const { None }; 3 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        permit.plan(&mut plan).map_err(Error::Pend)?;
+        input.plan_access(&mut plan).map_err(Error::Cell)?;
+        prepared.plan(&mut plan);
+        if let Some(span) = span {
+            span.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
-        result
+        plan.acquire(mode, |held| {
+            crate::cross::custody::view::publish_project(
+                deck,
+                request,
+                relation,
+                &input,
+                qualification,
+                Some(audience),
+                span,
+                custody_position,
+                held,
+                |held| prepared.check(held).map_err(Error::Table),
+                |checked, id, held| {
+                    // The original idle tree excludes every native walker.
+                    let leaf = unsafe { checked.publish(held) };
+                    let published = effects.publish(effect, id, Some(leaf));
+                    ControlFlow::Continue(Some(published))
+                },
+            )
+        })?
     }
 
     /// Inspect the closed physical audience for this original device view.
@@ -255,71 +229,65 @@ impl Custody {
         if position.original() != Some(id) {
             return Err(Error::Gone);
         }
-        let qualification = position.retained(id)?.qualification;
-        if custody.binding().is_some() {
-            let active = binding.with_refreshed_view(id, qualification, mode, |edit, _| {
+        let bound = custody.binding().is_some();
+        if !bound && !custody.is_idle() {
+            return Err(Error::Scope);
+        }
+        // The same joint publication attached this leaf and admitted
+        // the original qualification. Even after the source leaves, the
+        // exact View retains the qualification through final settlement.
+        let admission = binding.view_admission(id)?;
+        let removal =
+            admission.refresh(binding, admission.qualification(), mode, |edit, cell| {
                 if edit.view().effect_slot() != effect_slot() {
                     return Err(Error::State);
                 }
-                Ok(edit.view().phase() == ViewPhase::Active)
+                let phase = edit.view().phase();
+                if phase == ViewPhase::Active {
+                    return Ok(ControlFlow::Break(ViewProgress::Active));
+                }
+                if bound {
+                    return Ok(ControlFlow::Break(ViewProgress::Pending));
+                }
+                if phase != ViewPhase::Removing {
+                    return Err(Error::State);
+                }
+                let ticket = edit.view().effect_position(id)?;
+                let (physical, rights) = edit.initial_extent(id, cell)?;
+                Ok(ControlFlow::Continue((
+                    ticket,
+                    edit.range(),
+                    physical,
+                    rights,
+                )))
             })?;
-            return Ok(if active {
-                ViewProgress::Active
-            } else {
-                ViewProgress::Pending
-            });
-        }
-        if !custody.is_idle() {
-            return Err(Error::Scope);
-        }
-        let phase = binding.with_refreshed_view(id, qualification, mode, |edit, _| {
-            if edit.view().effect_slot() != effect_slot() {
-                return Err(Error::State);
-            }
-            Ok(edit.view().phase())
-        })?;
-        match phase {
-            ViewPhase::Active => return Ok(ViewProgress::Active),
-            ViewPhase::Removing => {}
-            _ => return Err(Error::State),
-        }
-        let ticket = EffectTicket {
-            slot: effect_slot().expect("external leaf position"),
-            view: id,
+        let (ticket @ (_, local), range, physical, rights) = match removal {
+            ControlFlow::Break(progress) => return Ok(progress),
+            ControlFlow::Continue(terms) => terms,
         };
         let mut storage = effects.borrow();
-        let mut lease = storage.lease(ticket)?;
-        if let Some(leaf) = lease.native_mut().leaf.take() {
-            if let Err((original, error)) = unsafe { custody.unmap_idle_page(leaf, mode) } {
-                lease.native_mut().leaf = Some(original);
-                storage.return_lease(lease);
-                return Err(Error::Table(error));
+        storage.begin_edit(ticket)?;
+        let original = storage.editing_mut(ticket);
+        // None inside this occupied position records an actual successful
+        // unmap. A Busy logical settlement must never repeat that effect.
+        if let Some(leaf) = original.as_ref() {
+            let native = leaf.range();
+            if native.start().get() != range.start().get()
+                || native.length().get() != range.length().get()
+            {
+                return Err(Error::State);
             }
         }
-        let work = lease.native();
-        let range = NestAddress::new(work.range.start().get())
-            .range(limen_treaty::model::ByteLength::new(
-                work.range.length().get(),
-            ))
-            .expect("validated device range");
-        let result =
-            binding.settle_view(id, range, effect_slot(), work.physical, work.rights, mode);
-        if result.is_ok() {
-            storage.settle(lease);
-        } else {
-            storage.return_lease(lease);
+        if let Some(leaf) = original.take()
+            && let Err((leaf, error)) = unsafe { custody.unmap_idle_page(leaf, mode) }
+        {
+            *original = Some(leaf);
+            return Err(Error::Table(error));
         }
-        result
+        let result = binding.settle_view(id, range, Some(local), physical, rights, mode)?;
+        storage.settle(ticket);
+        Ok(result)
     }
-}
-
-/// One original external leaf and the qualification under which it was admitted.
-pub(crate) struct Work {
-    pub(crate) qualification: &'static Qualification,
-    pub(crate) range: metal::model::ExternalRange,
-    pub(crate) physical: metal::model::PhysicalRange,
-    pub(crate) rights: Rights,
-    pub(crate) leaf: Option<metal::memory::mmu::external::usage::Leaf>,
 }
 
 impl Custody {
@@ -328,7 +296,7 @@ impl Custody {
     /// that source is a later operation with its own continuous authorization.
     pub fn map_reserved(
         &mut self,
-        management: HoldingAccess<NestManagement>,
+        management: HoldingAccess<NestId>,
         permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         reservation: LinkId,
@@ -362,8 +330,9 @@ impl Custody {
         if !custody.is_idle() || work.only().original().is_some() {
             return Err(Error::Busy);
         }
-        let mut effect = Some(work.borrow().prepare(access.consumer::<Work>().0)?);
-        let result = source.while_reserved(reservation, || {
+        let mut effects = work.borrow();
+        let effect = effects.vacant()?;
+        source.while_reserved(reservation, || {
             // Source quiescence and the idle original tree exclude any native walker.
             let prepared = unsafe { custody.prepare_idle_page(address, physical, native, mode) }
                 .map_err(Error::Table)?;
@@ -384,49 +353,27 @@ impl Custody {
             prepared.plan(&mut plan);
             plan.acquire(mode, |held| {
                 source.qualification().check_open(held)?;
-                if !management
-                    .resolve(held)
-                    .map_err(Error::Pend)?
-                    .owns(deck.nest())
-                {
-                    return Err(Error::Scope);
-                }
+                management.check_management(held, deck.nest())?;
                 crate::cross::custody::view::publish_map(
-                    DeckLocator::candidate(binding.slot, deck),
-                    Placement::Standalone,
+                    deck,
+                    None,
                     range,
                     &input,
                     source.qualification(),
-                    Some(PierAudience::link(reservation)),
+                    Some(Audience::reserved_source(reservation)),
                     Some(permit),
                     None,
                     custody_position,
-                    effect_slot(),
                     false,
                     held,
                     |held| prepared.check(held).map_err(Error::Table),
                     |checked, id, held| {
                         let leaf = unsafe { checked.publish(held) };
-                        work.borrow().publish(
-                            effect.take().expect("original leaf preparation"),
-                            id,
-                            Work {
-                                qualification: source.qualification(),
-                                range: native_range,
-                                physical,
-                                rights,
-                                leaf: Some(leaf),
-                            },
-                        );
-                        Installation::Complete
+                        let published = effects.publish(effect, id, Some(leaf));
+                        ControlFlow::Continue(Some(published))
                     },
                 )
             })?
-        });
-        if result.is_err() {
-            work.borrow()
-                .cancel(effect.expect("rejected leaf preparation"));
-        }
-        result
+        })
     }
 }

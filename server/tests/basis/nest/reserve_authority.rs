@@ -2,45 +2,24 @@
 use limen_server::{
     basis::{
         nest::NestReserve,
-        pend::{PendId, PendPool, PooledRecord, RecordCursor, RecordDiscovery},
+        pend::{PendId, PendPool, PooledRecord},
     },
     cross::custody::internal::Custody,
 };
+
+#[path = "../pend/find.rs"]
+mod find;
+pub(crate) use find::record;
 
 pub(crate) fn root(
     owner: &Custody<'_, '_>,
     supply: &'static PendPool<NestReserve>,
     original: PendId,
 ) -> PooledRecord<NestReserve> {
-    let mut cursor = RecordCursor::default();
-    // The fixture supplies one actual record group. Each bounded step may
-    // return one candidate before the end of that same group.
-    for _ in 0..64 {
-        match owner
+    record(original, |cursor| {
+        owner
             .nest()
             .locate(owner.id())
-            .discover_reserve_root(supply, &mut cursor, 64)
-            .unwrap()
-        {
-            RecordDiscovery::Found(record) if record.pend_id() == original => return record,
-            RecordDiscovery::Found(_) | RecordDiscovery::More => {}
-            RecordDiscovery::End => break,
-        }
-    }
-    panic!("the exact reservation root remains in its original pool")
-}
-
-pub(crate) fn child(
-    supply: &'static PendPool<NestReserve>,
-    original: PendId,
-) -> PooledRecord<NestReserve> {
-    let mut cursor = RecordCursor::default();
-    for _ in 0..64 {
-        match supply.discover_child(&mut cursor, 64).unwrap() {
-            RecordDiscovery::Found(record) if record.pend_id() == original => return record,
-            RecordDiscovery::Found(_) | RecordDiscovery::More => {}
-            RecordDiscovery::End => break,
-        }
-    }
-    panic!("the exact reservation child remains in its original pool")
+            .discover_reserve_root(supply, cursor, 64)
+    })
 }

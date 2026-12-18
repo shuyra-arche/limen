@@ -1,8 +1,6 @@
 //! One close transition for an authorized manager or either revoked edge.
 
-use core::mem;
-
-use super::{BindingId, Error, InterruptSource, Link, State, programming::Retirement};
+use super::{BindingId, Error, InterruptSource, programming::Retirement};
 use crate::{
     basis::pend::{Discovery, HOLDING_PINS, Registration, Sweep, role::RolePermit},
     cross::holding::{Admission, CAGE_AUTHORITY_TURNS, HoldingSource, SourceError},
@@ -30,30 +28,31 @@ impl<const N: usize> InterruptSource<N> {
         let Discovery::Use(key) = sweep.discover(mode).map_err(SourceError::from)? else {
             return Ok(false);
         };
-        let id = BindingId(key.target());
-        let ours = self.state.acquire(|state| {
-            state
-                .lookup(id)
-                .is_ok_and(|(binding, _)| binding.keys().contains(&key))
-        })?;
-        if !ours {
+        let Some(id) = self.state.acquire(|state| {
+            let binding = state.state.as_ref()?;
+            binding
+                .keys()
+                .contains(&key)
+                .then(|| self.identity(state.generation.expect("issued binding")))
+        })?
+        else {
             return Ok(false);
-        }
+        };
         self.close(id, Close::Revoke(key), mode)?;
         Ok(true)
     }
 
     fn close(&'static self, id: BindingId, cause: Close, mode: TurnMode) -> Result<(), Error> {
-        let link = self
+        let sender = self
             .state
-            .acquire(|state| state.lookup(id).map(|(_, link)| link))??;
+            .acquire(|state| self.original(state, id).map(|binding| binding.sender))??;
         // Manager with optional Unit and Cage, role custody, source,
         // sending position and branch. Discovery only needs its own edge.
         let mut work = TurnWorkspace::<{ CAGE_AUTHORITY_TURNS + 4 }>::new();
         let mut pins = [const { None }; HOLDING_PINS + 1];
         let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("IRQ record");
-        if let Link::Bound(sender) = link {
+        if let Some(sender) = sender {
             sender
                 .holding
                 .plan_release(&mut plan)
@@ -67,7 +66,7 @@ impl<const N: usize> InterruptSource<N> {
             Close::Revoke(key) => key.plan_branch(&mut plan).map_err(SourceError::from)?,
         }
         plan.acquire(mode, |held| {
-            let (binding, _) = held.access(&self.state).expect("IRQ record").lookup(id)?;
+            let binding = self.original(held.access(&self.state).expect("IRQ record"), id)?;
             let keys = binding.keys();
             let handoff = match cause {
                 Close::Manager(control) => {
@@ -81,8 +80,11 @@ impl<const N: usize> InterruptSource<N> {
                     if !keys.contains(&key) {
                         return Err(Error::Stale);
                     }
-                    if !key.check_handoff(held).map_err(SourceError::from)? {
+                    let Some(target) = key.handoff_target(held).map_err(SourceError::from)? else {
                         return Ok(());
+                    };
+                    if target != self.target(id.generation) {
+                        return Err(Error::Stale);
                     }
                     Some(key)
                 }
@@ -101,8 +103,10 @@ impl<const N: usize> InterruptSource<N> {
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         id: BindingId,
     ) -> Result<(), Error> {
-        let (_, current) = held.access(&self.state).expect("IRQ record").lookup(id)?;
-        if let Link::Bound(sender) = current {
+        let current = self
+            .original(held.access(&self.state).expect("IRQ record"), id)?
+            .sender;
+        if let Some(sender) = current {
             // A revoked grant must still be releasable. Both original
             // registrations remain owned by the same record throughout.
             sender
@@ -110,11 +114,9 @@ impl<const N: usize> InterruptSource<N> {
                 .release_locked(held)
                 .map_err(SourceError::from)?;
             let state = held.access(&self.state).expect("IRQ record");
-            let State::Registered(binding, link) = state else {
-                unreachable!("same bound source Turn");
-            };
+            let binding = state.state.as_mut().expect("same bound source Turn");
             binding.hardware.close();
-            *link = Link::Shutting;
+            binding.sender = None;
         }
 
         Ok(())
@@ -132,7 +134,10 @@ impl<const N: usize> InterruptSource<N> {
     /// original results and observation borrows have been forgotten.
     pub fn forget_retired(&self, id: BindingId) -> Result<(), Error> {
         self.history.acquire(|history| {
-            if history.as_ref().is_none_or(|h| h.binding != id) {
+            if history
+                .as_ref()
+                .is_none_or(|h| self.identity(h.generation) != id)
+            {
                 return Err(Error::Stale);
             }
             *history = None;
@@ -147,8 +152,8 @@ impl<const N: usize> InterruptSource<N> {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let keys = self.state.acquire(|state| {
-            let (binding, link) = state.lookup(id)?;
-            if matches!(link, Link::Bound(_)) {
+            let binding = self.original(state, id)?;
+            if binding.sender.is_some() {
                 return Err(Error::Occupied);
             }
             Ok(binding.keys())
@@ -163,21 +168,16 @@ impl<const N: usize> InterruptSource<N> {
             key.plan_retirement(&mut plan).map_err(SourceError::from)?;
         }
         let retired = plan.acquire(mode, |held| {
-            let State::Registered(original, Link::Shutting) =
-                held.access(&self.state).expect("IRQ record")
-            else {
-                return Err(Error::Stale);
-            };
-            if original.id() != id {
+            let original = self.original(held.access(&self.state).expect("IRQ record"), id)?;
+            if original.sender.is_some() || original.keys() != keys {
                 return Err(Error::Stale);
             }
-            let generation = self.generation(id);
             let hw = &original.hardware;
             if !hw.can_retire(retirement) {
                 return Err(Error::Pending);
             }
             let history = super::programming::History {
-                binding: id,
+                generation: id.generation,
                 rows: hw.rows,
             };
             if held.access(&self.history).expect("history").is_some() {
@@ -193,10 +193,12 @@ impl<const N: usize> InterruptSource<N> {
                     .expect("distinct checked registrations under the same Turn");
             }
             *held.access(&self.history).expect("history") = Some(history);
-            Ok(mem::replace(
-                held.access(&self.state).expect("IRQ record"),
-                State::Vacant(Some(generation)),
-            ))
+            Ok(held
+                .access(&self.state)
+                .expect("IRQ record")
+                .state
+                .take()
+                .expect("original binding"))
         })??;
         drop(retired);
         Ok(())

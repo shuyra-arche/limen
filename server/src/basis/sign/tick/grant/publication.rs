@@ -59,7 +59,7 @@ impl<const N: usize> TickSupply<N> {
             let state = held.access(&source.state).expect("Tick owner");
             let grants = state.grants()?;
             let generation = grants.next()?;
-            if !grants.index.has_capacity() {
+            if grants.index.records().vacant().is_none() {
                 return Err(TickError::Capacity.into());
             }
             let id = state.identity_for(generation);
@@ -76,7 +76,7 @@ impl<const N: usize> TickSupply<N> {
                         .expect("Tick owner")
                         .grants_mut()
                         .expect("managed source");
-                    grants.index.track(result.0);
+                    grants.track(result.0);
                     grants.instance = Instance::Published {
                         generation,
                         level: Level::Quiet,

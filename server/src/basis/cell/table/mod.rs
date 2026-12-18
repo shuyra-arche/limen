@@ -1,14 +1,12 @@
 //! Private Cell custody for the MMU's dedicated table-page material.
 use super::{
-    Cell, CellId, CellStorage, CellTurn, Error, MappedRange, Plot, RetainedRange, Use, UsePhase,
-    UseRecord,
+    Cell, CellId, CellStorage, CellTurn, Error, MappedRange, Plot, RetainedRange, UsePhase,
 };
 use crate::basis::pend;
 use core::mem::MaybeUninit;
 use {
     crate::utils::{
         allocator::treaty::Retired,
-        identity::treaty::Generation,
         sync::treaty::{TurnAccess, TurnLock, TurnPlan},
     },
     metal::memory::mmu::{
@@ -36,26 +34,17 @@ impl From<TurnAcquireError> for AcquireError {
     }
 }
 
-pub(super) struct TableSlot {
-    pub(super) record: Option<TableRecord>,
-    pub(super) access: Option<UseRecord<UsePhase>>,
-}
-
 pub(super) struct TableRecord {
-    pub(super) allocation: Plot,
-    pub(super) storage: TableMaterial,
-    pub(super) owner: TableOwner,
+    allocation: Plot,
+    storage: TableMaterial,
+    owner: TableId,
 }
 
-/// Original custodian of a dedicated table page, scoped to one supply generation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::basis) struct TableOwner {
-    pub(in crate::basis) scope: usize,
-    pub(in crate::basis) generation: Generation,
-}
-
-pub(super) enum TableMaterial {
-    Exclusive(MappedRange<'static>),
+// One dedicated whole-page read/write access per Cell generation. Its
+// position and first generation never vary. Only accepted bytes can be
+// retained across a hardware publication.
+enum TableMaterial {
+    Exclusive(MappedRange<'static>, Option<UsePhase>),
     Retained(RetainedRange<'static>),
 }
 
@@ -78,10 +67,10 @@ impl From<pend::Error> for MaterialError {
     }
 }
 
-/// Cell material held by the actual Metal Table node.
+/// The unique accepted whole-page access and its original Cell move
+/// together. No independent issuer can replace this dedicated access.
 pub struct CellPage {
     cell: Cell,
-    access: Use,
 }
 
 /// One private construction, tied to its original Table node and Cell.
@@ -89,36 +78,22 @@ pub struct CellPage {
 /// available for abort, without creating a shared authorization holding.
 pub struct PreparedPage {
     cell: Cell,
-    owner: TableOwner,
-    admission: Admission,
-    access: Option<Use>,
-}
-
-enum Admission {
-    Open,
-    Shut,
+    owner: TableId,
+    closed: bool,
 }
 
 impl PreparedPage {
     fn check_open(&self) -> Result<(), MaterialError> {
-        match self.admission {
-            Admission::Open => Ok(()),
-            Admission::Shut => Err(Error::Shut.into()),
+        if self.closed {
+            return Err(Error::Shut.into());
         }
+        Ok(())
     }
 }
 
 pub struct PageTurn<'held>(CellTurn<'held>);
 
 pub type TableError = table::TableError<MaterialError>;
-
-fn owner(node: TableId) -> TableOwner {
-    TableOwner {
-        scope: node.scope(),
-        generation: Generation::try_from(core::num::NonZeroU64::from(node.generation()))
-            .expect("table generation fits u32"),
-    }
-}
 
 fn info(cell: &Cell) -> TableMaterialInfo<CellId, CellStorage, allocator::AllocationId> {
     TableMaterialInfo {
@@ -129,8 +104,8 @@ fn info(cell: &Cell) -> TableMaterialInfo<CellId, CellStorage, allocator::Alloca
     }
 }
 
-// Acceptance consumes the unique private preparation in the same Turn as
-// its dedicated access. The stored Cell and access remain the linear pair.
+// Acceptance consumes the private preparation and updates the original
+// access in the same Turn. Only that commit can create a CellPage.
 unsafe impl MmuTableMaterial for CellPage {
     type Id = CellId;
     type Slot = CellStorage;
@@ -229,9 +204,7 @@ unsafe impl MmuTableMaterial for CellPage {
 
     fn prepare(prepared: &mut PreparedPage, held: &mut PageTurn<'_>) -> Result<(), MaterialError> {
         prepared.check_open()?;
-        if prepared.access.is_none() {
-            prepared.access = Some(prepared.cell.prepare_table(&mut held.0, prepared.owner)?);
-        }
+        prepared.prepare_access(&mut held.0)?;
         Ok(())
     }
 
@@ -239,49 +212,38 @@ unsafe impl MmuTableMaterial for CellPage {
         prepared: PreparedPage,
         held: &mut PageTurn<'_>,
     ) -> Result<Self, (PreparedPage, TableError)> {
-        let checked = (|| {
-            prepared.check_open().map_err(TableError::Material)?;
-            let access = prepared.access.as_ref().ok_or(TableError::State)?;
-            prepared
-                .cell
-                .accept_table(&mut held.0, prepared.owner, access)
-                .map_err(MaterialError::from)
-                .map_err(TableError::Material)?;
-            Ok(())
-        })();
-        if let Err(error) = checked {
+        if let Err(error) = prepared.accept_access(&mut held.0) {
             return Err((prepared, error));
         }
         Ok(Self {
             cell: prepared.cell,
-            access: prepared.access.expect("accepted original access"),
         })
     }
 
     fn shut(prepared: &mut PreparedPage) {
-        prepared.admission = Admission::Shut;
+        prepared.closed = true;
     }
 
     fn bytes<'held>(
         &self,
         held: &'held mut PageTurn<'_>,
     ) -> Result<&'held mut [MaybeUninit<u8>], MaterialError> {
-        Ok(self.cell.bytes(&mut held.0, &self.access)?)
+        Ok(self.private_bytes(&mut held.0)?)
     }
 
     fn freeze(&self, held: &mut PageTurn<'_>) -> Result<(), MaterialError> {
-        Ok(self.cell.freeze(&mut held.0, &self.access)?)
+        Ok(self.freeze_page(&mut held.0)?)
     }
 
     unsafe fn thaw(&self, held: &mut PageTurn<'_>) -> Result<(), MaterialError> {
-        Ok(unsafe { self.cell.thaw(&mut held.0, &self.access) }?)
+        Ok(unsafe { self.thaw_page(&mut held.0) }?)
     }
 
     unsafe fn live(
         &self,
         held: &mut PageTurn<'_>,
     ) -> Result<core::ptr::NonNull<[MaybeUninit<u8>]>, MaterialError> {
-        Ok(self.cell.retained_table(&mut held.0, &self.access)?)
+        Ok(self.retained_table(&mut held.0)?)
     }
 
     unsafe fn retire(
@@ -289,9 +251,7 @@ unsafe impl MmuTableMaterial for CellPage {
         held: &mut PageTurn<'_>,
         node: TableId,
     ) -> Result<Retired, MaterialError> {
-        Ok(self
-            .cell
-            .retire_private(&mut held.0, owner(node), Some(&self.access))?)
+        Ok(self.cell.retire_private(&mut held.0, node, true)?)
     }
 
     fn abort(
@@ -299,9 +259,10 @@ unsafe impl MmuTableMaterial for CellPage {
         held: &mut PageTurn<'_>,
         node: TableId,
     ) -> Result<Retired, MaterialError> {
-        Ok(prepared
-            .cell
-            .retire_private(&mut held.0, owner(node), prepared.access.as_ref())?)
+        if prepared.owner != node {
+            return Err(Error::Scope.into());
+        }
+        Ok(prepared.cell.retire_private(&mut held.0, node, false)?)
     }
 }
 

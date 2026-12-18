@@ -1,23 +1,35 @@
 //! Construction and reuse of an original Flat generation.
 use super::{
     Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatStorage, Generation, Instance,
-    Lifecycle, PageCount, PageOffset, PageRange, PageSize, RecoveryConsent, SlotIndex, SlotStorage,
-    Source, State, TurnLock, TurnMode, TurnWorkspace,
+    Outcome, PageCount, PageOffset, PageRange, PageSize, SlotStorage, Source, State, TurnMode,
+    TurnWorkspace,
 };
 use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
     utils::sync::treaty::TurnAccess,
 };
-use core::ptr;
+use core::{marker::PhantomData, ptr};
 
-/// Private custody of an ordinary Flat generation. The constructor may keep
-/// the independent DELETE receiver here or appoint a separate supervisor.
-pub struct FlatObject<D = FlatDelete> {
+/// A private or returned Flat. The grant family fixes the sharing
+/// protocol. Only ordinary objects can re-enter ordinary publication.
+/// A supervisor can receive DELETE separately during ordinary publication.
+pub struct FlatObject<D = FlatDelete, Permit = super::FlatPermit> {
     flat: Flat,
     delete: D,
+    permit: PhantomData<Permit>,
 }
 
-impl FlatObject {
+impl<D, Permit> FlatObject<D, Permit> {
+    pub(super) fn new(flat: Flat, delete: D) -> Self {
+        Self {
+            flat,
+            delete,
+            permit: PhantomData,
+        }
+    }
+}
+
+impl<Permit> FlatObject<FlatDelete, Permit> {
     pub fn into_parts(self) -> (Flat, FlatDelete) {
         (self.flat, self.delete)
     }
@@ -31,14 +43,13 @@ impl<D: Send + 'static> FlatObject<D> {
         position: &'static ObjectSlot<Self>,
         mode: TurnMode,
     ) -> Result<(Flat, FlatIssuer, Published<Self>), (Self, Error)> {
-        let slot = self.flat.slot;
+        let slot = self.flat.id.storage();
         let id = self.flat.id;
-        let pages = self.flat.pages;
         let flat = self.flat.rebind();
         let mut original = Some(self);
         let mut work = TurnWorkspace::<5>::new();
         let mut plan = work.plan();
-        plan.insert(&slot.state).expect("original Flat slot");
+        slot.plan(&mut plan);
         position.plan_publication(home, &mut plan);
         let result = plan.acquire(mode, |held| {
             let state = held.access(&slot.state).expect("original Flat slot");
@@ -49,11 +60,7 @@ impl<D: Send + 'static> FlatObject<D> {
             })?;
             Ok((
                 flat,
-                FlatIssuer {
-                    flat: id,
-                    pages,
-                    origin: published.origin(),
-                },
+                FlatIssuer::from_publication(id, &published),
                 published,
             ))
         });
@@ -97,19 +104,11 @@ impl FlatStorage {
         if CAPACITY == 0 {
             return Err(Error::Capacity);
         }
-        let identity = ptr::from_ref(storage).addr();
-        let id = FlatId {
-            slot: identity,
-            generation: Generation::FIRST,
-        };
-        let slots = SlotIndex::new(id, storage)?;
-        Ok(Self {
-            identity,
-            state: TurnLock::new(State {
-                instance: None,
-                slots,
-            }),
-        })
+        let slots = super::Space::new(None, storage).map_err(|_| Error::Capacity)?;
+        Ok(Self::with_state(State {
+            instance: None,
+            slots,
+        }))
     }
 
     /// Create the private instance and its prepaid independent termination position.
@@ -122,7 +121,7 @@ impl FlatStorage {
     ) -> Result<FlatObject, Error> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
-        plan.insert(&self.state).expect("original Flat slot");
+        self.plan(&mut plan);
         retirement.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             self.construct(held, pages, granule, retirement)
@@ -179,22 +178,19 @@ impl FlatStorage {
         let mut work = TurnWorkspace::<6>::new();
         let mut plan = work.plan();
         object.plan_publication(home, &mut plan);
-        plan.insert(&self.state).expect("original Flat slot");
+        self.plan(&mut plan);
         retirement.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             let (published, (flat, receipt)) =
                 object.publish_with_receipt(home, held, |held, _| {
-                    let FlatObject { flat, delete } =
-                        self.construct(held, pages, granule, retirement)?;
+                    let (flat, delete) = self
+                        .construct(held, pages, granule, retirement)?
+                        .into_parts();
                     let (delete, receipt) = appoint(delete);
                     let reference = flat.rebind();
-                    Ok::<_, Error>((FlatObject { flat, delete }, (reference, receipt)))
+                    Ok::<_, Error>((FlatObject::new(flat, delete), (reference, receipt)))
                 })?;
-            let issuer = FlatIssuer {
-                flat: flat.id,
-                pages,
-                origin: published.origin(),
-            };
+            let issuer = FlatIssuer::from_publication(flat.id, &published);
             Ok((flat, issuer, published, receipt))
         })?
     }
@@ -209,29 +205,25 @@ impl FlatStorage {
         PageRange::new(PageOffset::new(0), PageOffset::new(pages.get())).ok_or(Error::Capacity)?;
         retirement.preflight_publication(held)?;
         let state = held.access(&self.state).expect("original Flat slot");
-        let id = self.next_identity(state)?;
-        let flat = Flat {
-            id,
-            pages,
-            granule,
-            slot: self,
-        };
+        let id = state.next_identity(self)?;
+        let flat = Flat { id, pages, granule };
         let delete = flat.install(held, retirement, None);
-        Ok(FlatObject { flat, delete })
+        Ok(FlatObject::new(flat, delete))
     }
+}
 
-    pub(super) fn next_identity(&self, state: &State) -> Result<FlatId, Error> {
-        let generation = match &state.instance {
-            None => Generation::FIRST,
-            Some(instance) if instance.lifecycle == Lifecycle::Retired => {
-                Generation::next(Some(instance.id.generation)).ok_or(Error::Exhausted)?
+impl State {
+    /// A new FlatStorage may still move. Bind the namespace only once
+    /// the original position is permanent. Retirement keeps its last issue.
+    pub(super) fn next_identity(&self, storage: &'static FlatStorage) -> Result<FlatId, Error> {
+        let generation = match (self.slots.records().scope(), self.phase()) {
+            (None, super::Phase::Vacant) => Generation::FIRST,
+            (Some(id), super::Phase::Retired) if ptr::eq(id.storage(), storage) => {
+                Generation::next(Some(id.generation())).ok_or(Error::Exhausted)?
             }
-            Some(_) => return Err(Error::Conflict),
+            _ => return Err(Error::Conflict),
         };
-        Ok(FlatId {
-            slot: self.identity,
-            generation,
-        })
+        Ok(FlatId::at(storage, generation))
     }
 }
 
@@ -243,22 +235,22 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         retirement: &'static FlatRetirement,
-        content: Option<(Source, RecoveryConsent)>,
+        source: Option<Source>,
     ) -> FlatDelete {
-        let state = held.access(&self.slot.state).expect("original Flat slot");
-        assert_eq!(self.slot.next_identity(state), Ok(self.id));
+        let state = held
+            .access(&self.id.storage().state)
+            .expect("original Flat slot");
+        assert_eq!(state.next_identity(self.id.storage()), Ok(self.id));
         assert!(state.slots.is_empty());
-        if state.instance.is_some() {
-            state.slots.recycle(self.id);
-        }
-        let (source, delete) = content.unzip();
+        state
+            .slots
+            .advance_empty_scope(Some(self.id))
+            .expect("settled Flat storage");
         state.instance = Some(Instance {
-            id: self.id,
-            lifecycle: Lifecycle::Living,
+            issuance: Outcome::Ready(None),
             retirement,
             source,
-            span: None,
         });
-        retirement.publish(held, self, delete)
+        retirement.publish(held, self)
     }
 }

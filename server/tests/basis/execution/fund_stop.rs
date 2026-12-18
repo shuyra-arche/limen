@@ -9,7 +9,7 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
-use limen_server::basis::room::{ChargeSettlement, PeriodKey, PeriodRecord};
+use limen_server::basis::room::{ChargeSettlement, PeriodKey, PeriodSettlement};
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
@@ -56,7 +56,7 @@ const STOP: StopBounds = StopBounds {
 const RETURNED: u64 = 33;
 
 static mut TIMER: MaybeUninit<StopSource<Timer<'static>>> = MaybeUninit::uninit();
-static mut PERIODS: [PeriodRecord; 2] = [const { PeriodRecord::EMPTY }; 2];
+static mut PERIODS: [Option<PeriodSettlement>; 2] = [None; 2];
 static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 static WAIT_AT: AtomicU64 = AtomicU64::new(0);
 static WAIT_SPANS: AtomicUsize = AtomicUsize::new(0);

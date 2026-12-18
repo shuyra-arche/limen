@@ -19,7 +19,7 @@ use {
         basis::{
             cage::{CageStorage, CloseProgress},
             cell::table::CellPage,
-            room::{FundId, Occupancy, PeriodRecord},
+            room::{FundId, Occupancy, PeriodSettlement},
             sign::Sign,
             unit::{End, Lifecycle},
         },
@@ -146,7 +146,7 @@ pub(super) fn check(
 
     let (timer, clock) = unsafe { (&mut *SOURCE.0.get()).take().unwrap() };
     static mut TIMER: MaybeUninit<StopSource<Timer<'static>>> = MaybeUninit::uninit();
-    static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
+    static mut PERIODS: [Option<PeriodSettlement>; 1] = [None];
     let timer = unsafe { (&mut *(&raw mut TIMER)).write(StopSource::new(timer)) };
     let original: &'static OriginalSign =
         unsafe { (&mut *(&raw mut SIGN)).write((clock, Sign::new(clock))) };
@@ -258,7 +258,13 @@ pub(super) fn check(
             Exhaustion::NearDeadline,
         )
     };
-    assert_eq!(paid.excess, Duration::ZERO);
+    assert_eq!(
+        paid.excess,
+        Duration::ZERO,
+        "near-deadline preparation measured {:?} with {:?} free and ceiling {ceiling:?}",
+        paid.evidence.maximum,
+        unused.free,
+    );
     assert_eq!((paid.period, paid.occupancy.unit()), (period, unit));
     assert_ne!(paid.occupancy, unused.occupancy);
     assert_eq!(paid.occupancy.admission(), unused.occupancy.admission());
@@ -296,7 +302,13 @@ pub(super) fn check(
             Exhaustion::PendingOnTarget,
         )
     };
-    assert_eq!(expired.excess, Duration::ZERO);
+    assert_eq!(
+        expired.excess,
+        Duration::ZERO,
+        "pending-on-target preparation measured {:?} with {:?} free and ceiling {ceiling:?}",
+        expired.evidence.maximum,
+        paid.free,
+    );
     assert_eq!((expired.period, expired.occupancy.unit()), (period, unit));
     assert_eq!(expired.occupancy.admission(), paid.occupancy.admission());
     assert_ne!(expired.occupancy, paid.occupancy);
@@ -320,16 +332,18 @@ pub(super) fn check(
         "PASS rooted-fund-target-expiry original-stip-on-t=1 restore-before-leave=1 irq-on-k=1 no-unit-entry=1\n",
     );
 
-    let enter = |stage: &str| {
+    let enter = |stage: &str, free: Duration| {
         let before = clock.sample().unwrap().elapsed_since(start).unwrap();
         enter_funded(units, room, set, execution.terminal, fund, sign)
             .unwrap_or_else(|error| {
                 let after = clock.sample().unwrap().elapsed_since(start).unwrap();
-                panic!("Fund {stage} at {before:?}..{after:?} of {width:?}: {error:?}");
+                panic!(
+                    "Fund {stage} at {before:?}..{after:?} of {width:?} with {free:?} free of {quota:?}, ceiling {ceiling:?}: {error:?}"
+                );
             })
             .unwrap()
     };
-    let first = enter("initial entry");
+    let first = enter("initial entry", expired.free);
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), unused.occupancy.admission());
     assert_ne!(first, unused.occupancy);
@@ -362,7 +376,7 @@ pub(super) fn check(
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
 
     RELEASE.store(1, Release);
-    let second = enter("resume after stop");
+    let second = enter("resume after stop", first_meter.free);
     assert_eq!(second.unit(), unit);
     assert_ne!(second, first);
     assert_eq!(set.pending_leave().unwrap(), Some(second));
@@ -398,38 +412,52 @@ pub(super) fn check(
         vacate_funded_with_sign(units, room, set, fund, second, sign),
         Err(charge::FundError::Execution(charge::Reason::Gone))
     );
+    // The stopped occupancy leaves its own earlier budget comparison.
+    // Service may see it before or after expiry. In either order it must
+    // stay installed until its physical interrupt, without releasing Tock.
     let until = count + hertz.get() / 4;
+    let budget = comparison();
+    assert!(budget < count);
+    let mut progress = service(execution, fund, sign, clock, until);
+    if progress == DeadlineProgress::Armed {
+        assert_eq!(comparison(), budget);
+        smp::await_condition(
+            || clock.sample().unwrap().count() >= budget,
+            "the original Fund reaches its budget comparison",
+        );
+        progress = service(execution, fund, sign, clock, until);
+    }
+    assert_eq!(progress, DeadlineProgress::AwaitInterrupt);
+    assert_eq!(comparison(), budget);
+    let now = clock.sample().unwrap().count();
+    assert!(
+        budget <= now && now < count,
+        "budget={budget} now={now} Tock={count}"
+    );
+    receive_idle(count);
+    assert!(clock.sample().unwrap().count() < count);
+    assert_eq!(WAIT_RETURNED.load(Acquire), 0);
+
     assert_eq!(
         service(execution, fund, sign, clock, until),
         DeadlineProgress::Armed
     );
+    assert_eq!(comparison(), count);
     assert!(matches!(
         enter_funded(units, room, set, execution.terminal, fund, sign),
         Ok(None) | Err(charge::FundError::Execution(charge::Reason::Busy))
     ));
     assert_eq!(WAIT_RETURNED.load(Acquire), 0);
-    loop {
-        let comparison = comparison();
-        assert!(comparison <= count);
-        receive_idle(until);
-        if comparison == count {
-            assert!(clock.sample().unwrap().count() >= count);
-            break;
-        }
-        // An earlier original budget comparison may also be pending.
-        // It does not substitute for the actual programmed Tock deadline.
-        assert!(clock.sample().unwrap().count() < count);
-        assert_eq!(
-            service(execution, fund, sign, clock, until),
-            DeadlineProgress::Armed
-        );
-    }
+    assert_eq!(comparison(), count);
+    receive_idle(until);
+    assert!(clock.sample().unwrap().count() >= count);
     assert_eq!(
         service(execution, fund, sign, clock, until),
         DeadlineProgress::Idle
     );
     assert_eq!(WAIT_RETURNED.load(Acquire), 0);
-    let third = enter("resume after Tock");
+    write("PASS rooted-fund-early budget-irq=1 still-waiting=1 exact-tock-irq=1\n");
+    let third = enter("resume after Tock", second_meter.free);
     assert_eq!(third.unit(), unit);
     assert_eq!(third.admission(), second.admission());
     assert_ne!(third, second);
@@ -500,7 +528,7 @@ fn check_funded_user(
     timer: &'static mut dyn StopTimer<Failure = StopFailure>,
 ) {
     static CAGE: CageStorage = CageStorage::new();
-    static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
+    static mut PERIODS: [Option<PeriodSettlement>; 1] = [None];
     let now = clock.sample().unwrap();
     let hz = clock.frequency();
     let timing = unsafe {
@@ -564,8 +592,11 @@ fn check_funded_user(
     for (wanted, release, interrupted) in [(1, 2, true), (2, 5, false), (6, 7, true), (7, 7, false)]
     {
         let occupied = enter_funded(units, room, set, execution.terminal, fund, sign)
-            .unwrap()
-            .unwrap();
+            .unwrap_or_else(|error| {
+                let elapsed = clock.sample().and_then(|sample| sample.elapsed_since(now));
+                panic!("funded User entry {wanted} failed {error:?}, elapsed {elapsed:?}");
+            })
+            .expect("admitted funded User");
         assert_eq!(occupied.unit(), unit);
         assert_eq!(occupied.processor(), smp::peer());
         assert_eq!(phase.load(Acquire), wanted);

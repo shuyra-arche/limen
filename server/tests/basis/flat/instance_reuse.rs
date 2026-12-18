@@ -16,6 +16,42 @@ use {
     metal::model::{PageCount, PageSize},
 };
 
+pub(super) fn place_page(
+    allowance: &super::Allowance,
+    flat: &flat::Flat,
+    at: PageOffset,
+    hold: super::HoldingAccess<flat::FlatPermit>,
+) -> (
+    flat::HeldAt,
+    super::CellId,
+    crate::utils::allocator::treaty::AllocationId,
+) {
+    let (material, spend, close) = one_cell_page(allowance);
+    let allocation = material.id();
+    let storage = Box::leak(Box::new(
+        CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+    ));
+    let cell = storage.create_private(spend, material, Fast).ok().unwrap();
+    let id = cell.id();
+    close.revoke().unwrap();
+    spend.release().unwrap();
+    let mut source = Some(cell);
+    let ticket = slot_request()
+        .prepare(
+            SlotOperation::hold_private(flat.id(), at, hold.reference(), id),
+            Fast,
+        )
+        .unwrap();
+    let held = flat
+        .hold_private(at, &mut source, id, hold, ticket, Fast)
+        .unwrap();
+    assert!(source.is_none());
+    let receipt = ticket.receipt().unwrap().unwrap();
+    assert_eq!(receipt.result, SlotResult::Held(held));
+    ticket.acknowledge(receipt).unwrap();
+    (held, id, allocation)
+}
+
 #[test]
 fn same_flat_slot_rejects_old_held_at_while_original_returns_are_pending() {
     local::supply::<16>();
@@ -28,34 +64,7 @@ fn same_flat_slot_rejects_old_held_at_while_original_returns_are_pending() {
         let (flat, issuer, delete, funding) =
             FundedFlat::publish::<4>(slot, PageCount::new(1), PageSize::new(PAGE).unwrap());
         let (hold, _) = funding.grant(&flat, &issuer, range, FlatRight::Hold);
-        let (material, spend, close) = one_cell_page(&allowance);
-        let allocation = material.id();
-        let storage = Box::leak(Box::new(
-            CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
-        ));
-        let cell = storage.create_private(spend, material, Fast).ok().unwrap();
-        let id = cell.id();
-        close.revoke().unwrap();
-        spend.release().unwrap();
-        let mut source = Some(cell);
-        let ticket = slot_request()
-            .prepare(
-                SlotOperation::HoldPrivate {
-                    target: flat.id(),
-                    at,
-                    hold: hold.reference(),
-                    cell: id,
-                },
-                Fast,
-            )
-            .unwrap();
-        let held = flat
-            .hold_private(at, &mut source, id, hold, ticket, Fast)
-            .unwrap();
-        assert!(source.is_none());
-        let receipt = ticket.receipt().unwrap().unwrap();
-        assert_eq!(receipt.result, SlotResult::Held(held));
-        ticket.acknowledge(receipt).unwrap();
+        let (held, id, allocation) = place_page(&allowance, &flat, at, hold);
         (flat, issuer, delete, funding, held, id, allocation)
     };
     let (original, _, old_delete, old_funding, old_held, old_cell, first_allocation) = place();
@@ -78,11 +87,7 @@ fn same_flat_slot_rejects_old_held_at_while_original_returns_are_pending() {
     let sink: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
     let stale = slot_request()
         .prepare(
-            SlotOperation::Release {
-                source: old_held,
-                release: release.reference(),
-                receiver: sink,
-            },
+            SlotOperation::release(old_held, release.reference(), sink),
             Fast,
         )
         .unwrap();
@@ -123,5 +128,88 @@ fn same_flat_slot_rejects_old_held_at_while_original_returns_are_pending() {
     }
     old_funding.finish();
     next_funding.finish();
+    assert_eq!(allowance.balance(), Ok(initial));
+}
+
+#[test]
+fn delete_rechecks_the_first_remaining_range_after_a_blocked_return_and_an_independent_exit() {
+    local::supply::<16>();
+    let allowance = cell_allowance();
+    let initial = allowance.balance().unwrap();
+    let (flat, issuer, delete, funding) = FundedFlat::publish::<4>(
+        flat_slot::<3>(),
+        PageCount::new(7),
+        PageSize::new(PAGE).unwrap(),
+    );
+    let scope = PageRange::new(PageOffset::new(0), PageOffset::new(7)).unwrap();
+    let (hold, _) = funding.grant(&flat, &issuer, scope, FlatRight::Hold);
+    let (release, _) = funding.grant(&flat, &issuer, scope, FlatRight::Release);
+    // Storage order and address order differ, and there is a gap on each side.
+    let [high, low, middle] =
+        [5, 1, 3].map(|offset| place_page(&allowance, &flat, PageOffset::new(offset), hold));
+    flat.begin_delete(delete, Fast).unwrap();
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(RetirementProgress::LocalReturn(low.1))
+    );
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Err(flat::Error::Cell(crate::basis::cell::Error::Occupied))
+    );
+    assert_eq!(delete.receiver().observe(), Ok(Some(low.1)));
+    assert_eq!(
+        flat.inspect(middle.0.start).unwrap().unwrap().held,
+        middle.0
+    );
+
+    // Release wins for the next original. No saved position may be consumed
+    // when DELETE resumes after returning the first Cell.
+    let sink: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
+    let ticket = slot_request()
+        .prepare(
+            SlotOperation::release(middle.0, release.reference(), sink),
+            Fast,
+        )
+        .unwrap();
+    flat.release(middle.0, sink, release, ticket, Fast).unwrap();
+    let receipt = ticket.receipt().unwrap().unwrap();
+    assert_eq!(
+        receipt.result,
+        SlotResult::Released {
+            held: middle.0,
+            cell: middle.1
+        }
+    );
+    ticket.acknowledge(receipt).unwrap();
+    assert_eq!(flat.inspect(middle.0.start), Ok(None));
+    assert_eq!(flat.inspect(high.0.start).unwrap().unwrap().held, high.0);
+    assert_eq!(delete.receiver().observe(), Ok(Some(low.1)));
+    assert_eq!(sink.observe(), Ok(Some(middle.1)));
+
+    for (held, id, allocation) in [low, middle, high] {
+        let mut material = None;
+        if held == middle.0 {
+            unsafe { sink.retire(id, &mut material, Fast) }.unwrap();
+        } else {
+            if held == high.0 {
+                assert_eq!(
+                    flat.advance_retirement(delete, Fast),
+                    Ok(RetirementProgress::LocalReturn(id))
+                );
+            }
+            unsafe { delete.receiver().retire(id, &mut material, Fast) }.unwrap();
+        }
+        let receipt = begin_return(material.unwrap());
+        assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
+        receipt.acknowledge().unwrap();
+    }
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(RetirementProgress::Retired)
+    );
+    delete
+        .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
+    funding.finish();
     assert_eq!(allowance.balance(), Ok(initial));
 }

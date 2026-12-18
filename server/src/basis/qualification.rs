@@ -19,7 +19,7 @@ pub(super) trait Seal<Permit>: sealed::Seal<Permit> {}
 
 impl<Permit, S: sealed::Seal<Permit>> Seal<Permit> for S {}
 
-impl sealed::Seal<super::cage::CageBind> for super::cage::DeriveSeal {}
+impl sealed::Seal<super::cage::CageId> for super::cage::DeriveSeal {}
 impl sealed::Seal<super::cell::CellPermit> for super::cell::DeriveSeal {}
 impl sealed::Seal<super::copy::Permit> for super::copy::DeriveSeal {}
 impl sealed::Seal<super::flat::FlatPermit> for super::flat::DeriveSeal {}
@@ -39,7 +39,7 @@ impl sealed::Receive for super::cage::ReceiveSeal {}
 pub(super) trait Issue<Permit>: sealed::Issue<Permit> {}
 impl<Permit, S: sealed::Issue<Permit>> Issue<Permit> for S {}
 
-impl sealed::Issue<super::cage::CageBind> for super::cage::IssueSeal {}
+impl sealed::Issue<super::cage::CageId> for super::cage::IssueSeal {}
 impl sealed::Issue<super::cell::CellPermit> for super::cell::IssueSeal {}
 impl sealed::Issue<super::cell::direct::Permit> for super::cell::direct::IssueSeal {}
 impl sealed::Issue<super::copy::Permit> for super::copy::IssueSeal {}
@@ -74,10 +74,7 @@ impl<const N: usize> sealed::Founding<super::sign::TickOwner<N>, super::sign::Si
     for super::sign::FoundingSeal
 {
 }
-impl sealed::Founding<super::nest::NestOwner, super::nest::NestManagement>
-    for super::nest::FoundingSeal
-{
-}
+impl sealed::Founding<super::nest::NestOwner, super::nest::NestId> for super::nest::FoundingSeal {}
 impl sealed::Founding<super::nest::NestOwner, super::nest::DeckPermit>
     for super::nest::DeckFoundingSeal
 {
@@ -102,7 +99,7 @@ impl sealed::Receive for super::cage::consent::ReceiveSeal {}
 pub(super) trait RevokeReceived: sealed::RevokeReceived {}
 impl<S: sealed::RevokeReceived> RevokeReceived for S {}
 impl sealed::RevokeReceived for super::cage::consent::ReceiveSeal {}
-impl sealed::Issue<super::flat::ContentEvidencePermit> for super::flat::EvidenceIssueSeal {}
+impl sealed::Issue<super::flat::data::Spec> for super::flat::EvidenceIssueSeal {}
 
 // Private roots belong to the exact owner retaining their retirement duty.
 pub(super) trait Private<Permit>: sealed::Private<Permit> {}
@@ -124,3 +121,7 @@ impl<S: Send + 'static, P: Copy + Send + Sync> sealed::HoldingOwner
     for super::cage::consent::Target<S, P>
 {
 }
+
+#[cfg(test)]
+#[path = "../../tests/basis/qualification.rs"]
+mod tests;

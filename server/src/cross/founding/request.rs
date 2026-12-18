@@ -307,7 +307,7 @@ impl PreparedUnit {
             Some(Accepted {
                 request,
                 stage: Stage::Prepared { worker, materials },
-            }) if *worker == self.worker => Ok((request, materials.unit.id)),
+            }) if *worker == self.worker => Ok((request, materials.unit.id())),
             _ => Err(Error::Gone),
         }
     }

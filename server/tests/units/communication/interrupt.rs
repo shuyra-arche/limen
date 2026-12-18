@@ -179,7 +179,7 @@ fn one_shared_edge_cannot_publish_half_a_binding() {
     assert_eq!(f.edges.capacity().unwrap().free, 1);
     reserved.pop().unwrap().cancel().ok().unwrap();
     let id = f.bind().unwrap();
-    assert_eq!(id.0, f.irq.target(Generation::FIRST));
+    assert_eq!(id, f.irq.identity(Generation::FIRST));
     assert_eq!(f.edges.capacity().unwrap().free, 0);
     f.irq.unbind((f.cage(), f.control), id, Slow).unwrap();
     f.irq.retire_unprogrammed(id, Slow).unwrap();
@@ -231,6 +231,56 @@ fn only_the_original_controller_and_tick_can_authorize_the_binding() {
 }
 
 #[test]
+fn equal_irq_numbers_and_rounds_do_not_cross_source_or_history_positions() {
+    local::supply::<32>();
+    let first = Fixture::new(1);
+    let other = Fixture::new(1);
+    let free = first.edges.capacity().unwrap().free;
+    let old = first.bind().unwrap();
+    let foreign = other.bind().unwrap();
+    assert_eq!(first.irq.source(), other.irq.source());
+    assert_eq!(old.generation, foreign.generation);
+    assert_ne!(old, foreign);
+    let sweep = first.revoke_control.revoke().unwrap();
+    assert!(!other.irq.advance_revocation(&sweep, Slow).unwrap());
+    assert_eq!(other.irq.inspect(foreign), Ok(Phase::Bound));
+    assert!(first.irq.advance_revocation(&sweep, Slow).unwrap());
+    first.irq.retire_unprogrammed(old, Slow).unwrap();
+    assert_eq!(first.edges.capacity().unwrap().free, free);
+    other
+        .irq
+        .unbind((other.cage(), other.control), foreign, Slow)
+        .unwrap();
+    other.irq.retire_unprogrammed(foreign, Slow).unwrap();
+    assert_eq!(first.irq.forget_retired(foreign), Err(Error::Stale));
+    assert_eq!(other.irq.forget_retired(old), Err(Error::Stale));
+    first.irq.forget_retired(old).unwrap();
+    other.irq.forget_retired(foreign).unwrap();
+}
+
+#[test]
+fn last_irq_position_retires_without_reissuing_or_charging_the_two_edges() {
+    local::supply::<32>();
+    let f = Fixture::new(1);
+    let free = f.edges.capacity().unwrap().free;
+    let before = core::num::NonZeroU64::new(u64::from(u32::MAX - 1)).unwrap();
+    f.irq
+        .state
+        .acquire(|p| p.generation = Some(Generation::try_from(before).unwrap()))
+        .unwrap();
+    let last = f.bind().unwrap();
+    assert_eq!(last.generation, Generation::LAST);
+    assert_eq!(f.edges.capacity().unwrap().free, free - 2);
+    f.irq.unbind((f.cage(), f.control), last, Slow).unwrap();
+    f.irq.retire_unprogrammed(last, Slow).unwrap();
+    assert_eq!(f.bind(), Err(Error::Exhausted));
+    f.irq.forget_retired(last).unwrap();
+    assert_eq!(f.bind(), Err(Error::Exhausted));
+    assert_eq!(f.edges.capacity().unwrap().free, free);
+    assert_eq!(f.irq.inspect(last), Err(Error::Stale));
+}
+
+#[test]
 fn two_configurators_compete_then_retire_and_rebind() {
     local::supply::<32>();
     let f = Fixture::new(1);
@@ -255,30 +305,39 @@ fn two_configurators_compete_then_retire_and_rebind() {
     };
     let original = holdings();
     let barrier = Barrier::new(2);
+    let left = || (f.cage(), f.control);
+    let right = || (CageSource::from_owner(&peer), alias);
     let bind = |control| {
         local::supply::<32>();
         barrier.wait();
-        // Planning a shared ancestor can return Busy before the joint
-        // commit. Retry only that transient outcome with the same inputs.
-        use crate::utils::sync::treaty::TurnAcquireError::Busy;
-        for _ in 0..128 {
-            match f.irq.bind(control, f.tick, f.root, Slow) {
-                Err(
-                    Error::Acquire(Busy)
-                    | Error::Source(
-                        SourceError::Acquire(Busy) | SourceError::Pend(pend::Error::Acquire(Busy)),
-                    ),
-                ) => thread::yield_now(),
-                result => return result,
-            }
-        }
-        panic!("shared source remained busy")
+        f.irq.bind(control, f.tick, f.root, Slow)
     };
     let (a, b) = thread::scope(|scope| {
-        let first = scope.spawn(|| bind((f.cage(), f.control)));
-        let second = scope.spawn(|| bind((CageSource::from_owner(&peer), alias)));
+        let first = scope.spawn(|| bind(left()));
+        let second = scope.spawn(|| bind(right()));
         (first.join().unwrap(), second.join().unwrap())
     });
+
+    // Planning can report a busy shared ancestor before the other
+    // configurator runs to completion. Check both initial effects, then
+    // retry each such refusal exactly once after both Turns have exited.
+    let committed = usize::from(a.is_ok()) + usize::from(b.is_ok());
+    assert!(committed <= 1);
+    assert_eq!(f.edges.capacity().unwrap().free, free - 2 * committed);
+    assert_eq!(holdings(), original + committed);
+    let settle = |control, result| {
+        use crate::utils::sync::treaty::TurnAcquireError::Busy;
+        match result {
+            Err(
+                Error::Acquire(Busy)
+                | Error::Source(
+                    SourceError::Acquire(Busy) | SourceError::Pend(pend::Error::Acquire(Busy)),
+                ),
+            ) => f.irq.bind(control, f.tick, f.root, Slow),
+            result => result,
+        }
+    };
+    let (a, b) = (settle(left(), a), settle(right(), b));
     let id = match (a, b) {
         (Ok(id), Err(Error::Occupied)) | (Err(Error::Occupied), Ok(id)) => id,
         other => panic!("unexpected bind results {other:?}"),

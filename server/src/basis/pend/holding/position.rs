@@ -8,34 +8,30 @@ use super::{HoldingAccess, Installed};
 #[cfg(test)]
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 use crate::utils::{
-    identity::treaty::{Generation, LocalPosition},
+    identity::treaty::{Generation, Key, LocalPosition, Outcome},
     sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
-pub struct HoldingPosition(LocalPosition<PositionState>);
-
-enum PositionState {
-    Vacant,
-    Reserved,
-    Held(Installed),
-}
+/// Pend alone can change the installed contribution. Reserved positions
+/// have already spent their generation, even if publication is cancelled.
+pub struct HoldingPosition(LocalPosition<Outcome<(), Installed>>);
 
 impl HoldingPosition {
     pub(in crate::basis) const EMPTY: Self = Self(LocalPosition {
         audience: (),
         generation: None,
-        state: PositionState::Vacant,
+        state: Outcome::Vacant,
     });
 
     #[cfg(test)]
     pub(in crate::basis) const EXHAUSTED: Self = Self(LocalPosition {
         audience: (),
         generation: Some(Generation::LAST),
-        state: PositionState::Vacant,
+        state: Outcome::Vacant,
     });
 
     pub(in crate::basis) fn is_vacant(&self) -> bool {
-        matches!(self.0.state, PositionState::Vacant)
+        self.0.state.is_vacant()
     }
 
     pub(in crate::basis) fn next_generation(&self) -> Result<Generation, Error> {
@@ -51,16 +47,15 @@ impl HoldingPosition {
 
     pub(in crate::basis) fn reserve(&mut self, generation: Generation) {
         assert_eq!(self.next_generation(), Ok(generation));
-        self.0.advance(generation, PositionState::Reserved);
+        self.0.advance(generation, Outcome::Pending(()));
     }
 
     pub(in crate::basis) fn is_reserved(&self) -> bool {
-        matches!(self.0.state, PositionState::Reserved)
+        self.0.state.pending().is_some()
     }
 
     pub(in crate::basis) fn cancel_reservation(&mut self) {
-        assert!(self.is_reserved());
-        self.0.state = PositionState::Vacant;
+        self.0.state.take_pending().expect("original reservation");
     }
 
     pub(in crate::basis) fn withdraw(
@@ -70,33 +65,21 @@ impl HoldingPosition {
         if self.0.generation != Some(generation) {
             return Err(Error::Receiver);
         }
-        if !matches!(self.0.state, PositionState::Held(_)) {
-            return Err(Error::Exhausted);
-        }
-        let PositionState::Held(holding) =
-            core::mem::replace(&mut self.0.state, PositionState::Vacant)
-        else {
-            unreachable!()
-        };
-        Ok(holding)
+        self.0.state.take_ready().ok_or(Error::Exhausted)
     }
 
     pub(in crate::basis) fn accept(&mut self, generation: Generation, holding: Installed) {
-        match self.0.state {
-            PositionState::Vacant => assert_eq!(self.next_generation(), Ok(generation)),
-            PositionState::Reserved => assert_eq!(self.0.generation, Some(generation)),
-            PositionState::Held(_) => unreachable!("preflighted holding position"),
+        if self.is_reserved() {
+            assert_eq!(self.0.generation, Some(generation));
+            self.0.state.resolve(holding);
+        } else {
+            assert_eq!(self.next_generation(), Ok(generation));
+            self.0.advance(generation, Outcome::Ready(holding));
         }
-        self.0.generation = Some(generation);
-        self.0.state = PositionState::Held(holding);
     }
 
     pub(in crate::basis) fn holding(&self) -> Option<&Installed> {
-        if let PositionState::Held(holding) = &self.0.state {
-            Some(holding)
-        } else {
-            None
-        }
+        self.0.state.ready()
     }
 }
 
@@ -202,35 +185,9 @@ impl<Permit: 'static> HoldingOwner for HoldingSlot<Permit> {
     }
 }
 
-/// A local key carries neither a resolver nor authority.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis) struct Position {
-    epoch: Option<Generation>,
-    index: usize,
-    generation: Generation,
-}
-
-impl Position {
-    pub(in crate::basis) fn single(generation: Generation) -> Self {
-        Self {
-            epoch: None,
-            index: 0,
-            generation,
-        }
-    }
-
-    pub(in crate::basis) fn indexed(
-        epoch: Generation,
-        index: usize,
-        generation: Generation,
-    ) -> Self {
-        Self {
-            epoch: Some(epoch),
-            index,
-            generation,
-        }
-    }
-}
+/// Only a Cage adds an epoch and an index. A singleton keeps its
+/// generation until the end of the original owner's lifetime.
+pub(in crate::basis) type Position = Key<Option<Generation>>;
 
 impl dyn HoldingOwner {
     fn resolve<'a>(
@@ -238,7 +195,7 @@ impl dyn HoldingOwner {
         held: &'a mut TurnAccess<'_>,
         key: Position,
     ) -> Result<&'a mut HoldingPosition, Error> {
-        self.resolve_position(held, key.epoch, key.index, PositionSeal(()))
+        self.resolve_position(held, key.scope(), key.slot().index(), PositionSeal(()))
     }
 
     pub(in crate::basis) fn reserved(
@@ -247,7 +204,7 @@ impl dyn HoldingOwner {
         held: &mut TurnAccess<'_>,
     ) -> Result<PreparedPosition, Error> {
         let position = self.resolve(held, key)?;
-        if position.generation() != Some(key.generation) || !position.is_reserved() {
+        if position.generation() != Some(key.generation()) || !position.is_reserved() {
             return Err(Error::Receiver);
         }
         Ok(PreparedPosition {
@@ -264,7 +221,7 @@ impl dyn HoldingOwner {
         pend: PendLocator,
     ) -> Result<(), Error> {
         let position = self.resolve(held, key)?;
-        if position.generation() != Some(key.generation) {
+        if position.generation() != Some(key.generation()) {
             return Err(Error::Receiver);
         }
         if position.holding().map(Installed::locator) != Some(pend) {
@@ -288,7 +245,7 @@ impl dyn HoldingOwner {
     pub(super) fn take(&'static self, key: Position, held: &mut TurnAccess<'_>) -> Installed {
         self.resolve(held, key)
             .expect("protected owner")
-            .withdraw(key.generation)
+            .withdraw(key.generation())
             .expect("checked holding position")
     }
 
@@ -297,7 +254,7 @@ impl dyn HoldingOwner {
         key: Position,
         held: &mut TurnAccess<'_>,
     ) -> Result<(), Error> {
-        self.check_distribution(held, key.epoch)
+        self.check_distribution(held, key.scope())
     }
 }
 
@@ -322,7 +279,7 @@ impl PreparedPosition {
             .next_generation()?;
         Ok(Self {
             owner,
-            position: Position::single(generation),
+            position: Position::single(None, generation),
             admission: PositionAdmission::Vacant,
         })
     }
@@ -334,7 +291,7 @@ impl PreparedPosition {
         if !self.owner.accepts_permit(TypeId::of::<Permit>()) {
             return Err(Error::Receiver);
         }
-        let generation = self.position.generation;
+        let generation = self.position.generation();
         let state = self.owner.resolve(held, self.position)?;
         match self.admission {
             PositionAdmission::Vacant if state.next_generation() == Ok(generation) => Ok(()),
@@ -358,7 +315,7 @@ impl PreparedPosition {
         self.owner
             .resolve(held, self.position)
             .expect("preflighted receive position")
-            .accept(self.position.generation, holding);
+            .accept(self.position.generation(), holding);
         access
     }
 }

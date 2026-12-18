@@ -319,6 +319,6 @@ fn reclaim<P: Copy + Send + Sync>(pool: &'static PendPool<P>) {
     let mut cursor = RecordCursor::default();
     assert!(matches!(
         pool.advance_detached_reclamation(&mut cursor, 64).unwrap(),
-        RetirementProgress::Reclaimed(_)
+        RetirementProgress::Found(_)
     ));
 }

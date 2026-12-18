@@ -9,25 +9,31 @@ impl<T: Send + 'static> Published<T> {
     pub fn seal(&self, mode: TurnMode) -> Result<(), Error> {
         let mut work = TurnWorkspace::<1>::new();
         let mut plan = work.plan();
-        self.origin.plan(&mut plan);
-        plan.acquire(mode, |held| Ok(self.origin.seal(held)?))?
+        let origin = self.origin();
+        origin.plan(&mut plan);
+        plan.acquire(mode, |held| Ok(origin.seal(held)?))?
     }
 
     pub fn revoke(&self, mode: TurnMode) -> Result<(), Error> {
         let mut work = TurnWorkspace::<1>::new();
         let mut plan = work.plan();
-        self.origin.plan(&mut plan);
-        plan.acquire(mode, |held| Ok(self.origin.revoke(held)?))?
+        let origin = self.origin();
+        origin.plan(&mut plan);
+        plan.acquire(mode, |held| Ok(origin.revoke(held)?))?
     }
 
     /// Advance an already revoked publication or identify the sweep awaiting a domain handoff.
     pub fn advance(&self, mode: TurnMode) -> Result<ObjectProgress, Error> {
-        if self.slot.is_returned(self.origin)? {
+        if self
+            .position
+            .storage
+            .is_returned(self.position.generation)?
+        {
             return Ok(ObjectProgress::Detached);
         }
         let entry = Entry {
-            origin: self.origin,
-            custody: self.slot,
+            storage: self.position.storage,
+            generation: self.position.generation,
         };
         entry.advance(self.home, mode)
     }
@@ -37,31 +43,35 @@ impl<T: Send + 'static> ReturnedObject<T> {
     pub fn retire(&self, mode: TurnMode) -> Result<(), Error> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
-        self.slot.plan(&mut plan);
-        self.origin.plan(&mut plan);
-        plan.acquire(mode, |held| self.slot.finish_return(held, self.origin))?
+        self.position.storage.plan(&mut plan);
+        let origin = self.position.origin();
+        origin.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            self.position.storage.finish_return(held, origin)
+        })?
     }
 }
 
 impl Entry {
     fn advance(self, home: CageLocator, mode: TurnMode) -> Result<ObjectProgress, Error> {
-        if let Some(sweep) = self.origin.advance(mode)? {
+        let origin = self.origin();
+        if let Some(sweep) = origin.advance(mode)? {
             return Ok(ObjectProgress::AwaitUse(sweep));
         }
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
         home.plan(&mut plan);
-        self.origin.plan(&mut plan);
-        self.custody.plan(&mut plan);
+        origin.plan(&mut plan);
+        self.storage.plan(&mut plan);
         plan.acquire(mode, |held| {
             let state = home.locked(held)?;
             let Some(index) = state.objects.entries.iter().position(|e| *e == Some(self)) else {
                 return Ok(ObjectProgress::Detached);
             };
-            if !self.origin.drained(held)? {
+            if !origin.drained(held)? {
                 return Ok(ObjectProgress::Pending);
             }
-            self.custody.detach(held, self.origin)?;
+            self.storage.detach(held, self.generation)?;
             home.locked(held)
                 .expect("protected directory")
                 .objects
@@ -76,21 +86,22 @@ impl CageLocator {
         self,
         mode: TurnMode,
     ) -> Result<Option<Sweep>, Error> {
-        let entry = self.storage.state.acquire(|s| {
+        let entry = self.position.storage.state.acquire(|s| {
             self.check(s)?;
-            s.lifecycle.cursor()?;
+            s.cursor()?;
             Ok::<_, Error>(s.objects.next())
         })??;
         if let Some(entry) = entry {
             let mut work = TurnWorkspace::<2>::new();
             let mut plan = work.plan();
             self.plan(&mut plan);
-            entry.origin.plan(&mut plan);
+            let origin = entry.origin();
+            origin.plan(&mut plan);
             let present = plan.acquire(mode, |held| {
                 if !self.locked(held)?.objects.entries.contains(&Some(entry)) {
                     return Ok(false);
                 }
-                entry.origin.revoke(held)?;
+                origin.revoke(held)?;
                 Ok::<_, Error>(true)
             })??;
             if present && let ObjectProgress::AwaitUse(sweep) = entry.advance(self, mode)? {

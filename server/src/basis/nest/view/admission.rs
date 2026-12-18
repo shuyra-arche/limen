@@ -2,47 +2,22 @@
 use super::{View, ViewEdit, ViewId, ViewPhase};
 use crate::{
     basis::{
-        cell::{self, AdoptedUse, Rights, UseId},
-        flat::BoundSource,
-        nest::{
-            DeckId, DeckLocator, Error, LinkId, NestLocator, NestStorage, Phase, PierId, Placement,
-            Qualification, QualificationId, State,
-        },
+        cell::{self, AdoptedUse},
+        flat::RecoveryWindow,
+        nest::{DeckId, Error, LinkId, NestLocator, Phase, PierId, Qualification, State},
         pend::{CHAIN_TURNS, HOLDING_PINS, Registration},
     },
     utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 use core::ptr;
 
-/// An independently checked original pier scope for native memo providers.
-#[derive(Clone, Copy)]
-pub(crate) struct PierAudience(cell::Audience);
-
-impl PierAudience {
-    pub(crate) fn into_audience(self) -> cell::Audience {
-        self.0
-    }
-
-    pub(crate) fn qualified(deck: DeckId, scope: QualificationId) -> Self {
-        Self(cell::Audience::qualified_sources(deck, scope))
-    }
-
-    pub(crate) fn slot(deck: DeckId, slot: PierId) -> Self {
-        Self(cell::Audience::selected_source(deck, slot))
-    }
-
-    pub(crate) fn link(original: LinkId) -> Self {
-        Self(cell::Audience::reserved_source(original))
-    }
-}
-
 // A view joins its Nest, qualification, physical Cell, and any original
 // recovery source. Stable views retain three grant chains; a protection
 // wave may retain a fourth. The recovery source owns two founding pins.
-pub(crate) const ACTIVE_VIEW_TURNS: usize = 3 + BoundSource::TURNS + 3 * CHAIN_TURNS;
-pub(crate) const ACTIVE_VIEW_PINS: usize = BoundSource::PINS + 3 * HOLDING_PINS;
-pub(crate) const VIEW_TURNS: usize = 3 + BoundSource::TURNS + 4 * CHAIN_TURNS;
-pub(crate) const VIEW_PINS: usize = BoundSource::PINS + 4 * HOLDING_PINS;
+pub(crate) const ACTIVE_VIEW_TURNS: usize = 3 + RecoveryWindow::TURNS + 3 * CHAIN_TURNS;
+pub(crate) const ACTIVE_VIEW_PINS: usize = RecoveryWindow::PINS + 3 * HOLDING_PINS;
+pub(crate) const VIEW_TURNS: usize = 3 + RecoveryWindow::TURNS + 4 * CHAIN_TURNS;
+pub(crate) const VIEW_PINS: usize = RecoveryWindow::PINS + 4 * HOLDING_PINS;
 
 impl NestLocator<'static> {
     pub(crate) fn require_deck(
@@ -65,64 +40,34 @@ impl NestLocator<'static> {
         mode: TurnMode,
         operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let original = self.view_admission(id)?;
-        let mut workspace = TurnWorkspace::<VIEW_TURNS>::new();
-        let mut pins = [const { None }; VIEW_PINS];
-        let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(self.state()).expect("original Nest");
-        qualification.plan(&mut plan)?;
-        original.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            original.with_refreshed_view(self, held, qualification, operation)
-        })?
+        self.view_admission(id)?
+            .refresh(self, qualification, mode, operation)
     }
 
     pub(crate) fn view_admission(self, id: ViewId) -> Result<ViewAdmission, Error> {
         self.state().acquire(|state| {
-            let placement = state.address.memos.original(id.memo())?.placement;
-            let record = state.view_index.original(id)?;
-            let view = &record.view;
+            let placement = state.memo(id.memo())?.placement(state, id.memo().nest());
+            let view = state.retained_view(id)?;
             let phase = view.phase();
             let grants = if phase == ViewPhase::Removing {
                 [None; 4]
             } else {
-                record.view.grants()
+                view.grants()
             };
             let recovery = match placement {
-                Placement::Reserved(span) if state.address.spans.is_recoverable(span)? => {
-                    Some(self.slot)
-                }
-                _ => None,
+                Some(span) => state.recoverable_span(span)?,
+                None => false,
             };
             Ok(ViewAdmission {
                 id,
-                slot: view.current.access.slot(),
+                slot: view.access.slot(),
                 grants,
                 recovery,
                 revision: view.revision(),
-                access: view.current.access.id(),
                 phase,
                 qualification: view.qualification,
-                target: view.protection_snapshot(),
             })
         })?
-    }
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-struct ProtectionSnapshot {
-    revision: u64,
-    rights: Rights,
-    replacement: Option<UseId>,
-}
-
-impl View {
-    fn protection_snapshot(&self) -> Option<ProtectionSnapshot> {
-        self.target().map(|target| ProtectionSnapshot {
-            revision: target.revision,
-            rights: target.rights,
-            replacement: target.replacement().map(AdoptedUse::id),
-        })
     }
 }
 
@@ -133,27 +78,45 @@ pub(crate) struct ViewAdmission {
     pub(super) id: ViewId,
     slot: &'static cell::CellStorage,
     grants: [Option<Registration>; 4],
-    recovery: Option<&'static NestStorage>,
+    recovery: bool,
     revision: u64,
-    access: UseId,
     phase: ViewPhase,
     qualification: &'static Qualification,
-    target: Option<ProtectionSnapshot>,
 }
 
 impl ViewAdmission {
+    /// Plan the exact captured positions and join them once for the
+    /// provider. A distinct hardware qualification must also be planned.
+    pub(crate) fn refresh<R>(
+        &self,
+        binding: NestLocator<'static>,
+        qualification: &'static Qualification,
+        mode: TurnMode,
+        operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let mut workspace = TurnWorkspace::<VIEW_TURNS>::new();
+        let mut pins = [const { None }; VIEW_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        self.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            self.with_refreshed_view(binding, held, qualification, operation)
+        })?
+    }
+
     pub(crate) fn qualification(&self) -> &'static Qualification {
         self.qualification
     }
 
-    // A phase transition may keep the exact material. Only admission of a
-    // stable Deck requires an Active snapshot and an Active current View.
+    // The caller resolves the exact ViewId. Only a committed protection
+    // may change its access, and that commit advances the revision. A
+    // stable Deck additionally requires Active at both observations.
     fn matches_view(&self, view: &View) -> bool {
         ptr::eq(view.qualification, self.qualification)
             && view.revision() == self.revision
-            && view.current.access.id() == self.access
-            && view.protection_snapshot() == self.target
-            && ptr::eq(view.current.access.slot(), self.slot)
+            && view.stage.retains_target(self.phase)
+            && ptr::eq(view.access.slot(), self.slot)
     }
 
     /// An Active revision has passed its provider's synchronization boundary.
@@ -165,10 +128,11 @@ impl ViewAdmission {
         revision: u64,
     ) -> Result<bool, Error> {
         self.inspect_open(binding, held, Error::Shut, |view| {
-            let current = view.current.revision == revision;
+            let current = view.revision == revision;
             let pending = view
-                .target()
-                .is_some_and(|target| target.revision == revision);
+                .stage
+                .protection(view.revision)
+                .is_some_and(|(next, _)| next == revision);
             match view.phase() {
                 ViewPhase::Active if current => Ok(true),
                 ViewPhase::Installing if current => Ok(false),
@@ -183,8 +147,8 @@ impl ViewAdmission {
         plan: &mut crate::utils::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
         self.qualification.plan(plan)?;
-        if let Some(nest) = self.recovery {
-            nest.plan_recovery_view(self.id, plan)?;
+        if self.recovery {
+            self.id.deck().owner().plan_recovery_view(self.id, plan)?;
         }
         self.slot.plan(plan);
         for grant in self.grants.into_iter().flatten() {
@@ -199,13 +163,12 @@ impl ViewAdmission {
         binding: NestLocator<'static>,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
-        source: crate::basis::nest::PierId,
-        reservation: Option<crate::basis::nest::LinkId>,
+        source: PierId,
+        reservation: Option<LinkId>,
     ) -> Result<bool, Error> {
         self.with_refreshed_view(binding, held, qualification, |edit, _| {
             if !edit
                 .view
-                .current
                 .access
                 .admits_pier(self.id.deck(), source, reservation)
             {
@@ -265,14 +228,14 @@ impl ViewAdmission {
         } = *self;
         // The actual owner supplies the original permanent scope and has
         // planned its Turn. A closed scope stops new effects, not settlement.
-        if !ptr::eq(qualification, self.qualification) {
+        if binding.id() != id.memo().nest()
+            || !binding.id().names_storage(binding.slot)
+            || !ptr::eq(qualification, self.qualification)
+        {
             return Err(Error::Scope);
         }
         let scope_open = self.qualification.is_open(held);
-        let mut grant_open = match recovery {
-            Some(_) => binding.check_recovery_view(id, held)?,
-            None => true,
-        };
+        let mut grant_open = !recovery || binding.check_recovery_view(id, held)?;
         for grant in grants.into_iter().flatten() {
             match grant.check_admission(held) {
                 Ok(()) => (),
@@ -285,9 +248,9 @@ impl ViewAdmission {
         // The original v2 address owner may continue its existing Span while
         // its Deck stays Open. General domains acquire no such permission.
         let nest_open = parent.allows_continuation();
-        let memo = state.address.memos.original(id.memo())?;
-        let (placement, range) = (memo.placement, memo.range);
-        let placement_open = match placement.check(state, binding.id(), range) {
+        let memo = state.memo(id.memo())?;
+        let (placement, range) = (memo.placement(state, id.memo().nest()), memo.range);
+        let placement_open = match state.check_placement(binding.id(), placement, range) {
             Ok(()) => true,
             Err(Error::Shut) => false,
             Err(error) => return Err(error),
@@ -295,10 +258,8 @@ impl ViewAdmission {
         let deck = state.deck(id.deck())?.observation(id.deck());
         let deck_open = deck.phase == Phase::Living;
         let current_grants = state.view_grants(id)?;
-        let current_custody = deck.custody;
         let edit = state.original_view(id)?;
-        if current_custody != Some(edit.view.effect_position().custody)
-            || edit.view.effect_position().view != id
+        if deck.custody.is_none()
             || !self.matches_view(edit.view)
             || (self.phase != ViewPhase::Removing && current_grants != self.grants)
         {
@@ -306,11 +267,10 @@ impl ViewAdmission {
         }
         let matches_scope =
             |access: &AdoptedUse| access.matches_scope(id.deck(), qualification.id());
-        if !matches_scope(&edit.view.current.access)
+        if !matches_scope(&edit.view.access)
             || edit
                 .view
-                .target()
-                .and_then(|target| target.replacement())
+                .replacement()
                 .is_some_and(|access| !matches_scope(access))
         {
             return Err(Error::Scope);
@@ -323,7 +283,6 @@ impl ViewAdmission {
             && edit.memo_open()
             && edit
                 .view
-                .current
                 .access
                 .admission_open(&cell)
                 .map_err(Error::Cell)?;
@@ -341,7 +300,7 @@ pub(crate) struct DeckViews<const N: usize> {
     qualification: &'static Qualification,
 }
 
-impl DeckLocator {
+impl DeckId {
     pub(crate) fn unit_views(
         self,
         qualification: &'static Qualification,
@@ -354,8 +313,11 @@ impl DeckLocator {
         qualification: &'static Qualification,
     ) -> Result<DeckViews<N>, Error> {
         let (count, mut next) = self.state().acquire(|state| {
-            let deck = state.deck(self.deck())?;
-            Ok::<_, Error>((deck.view_count(), deck.view_head()))
+            let deck = state.deck(self)?;
+            Ok::<_, Error>((
+                deck.view_count(),
+                state.follow_view(self.nest(), deck.views.head()),
+            ))
         })??;
         if count > N {
             return Err(Error::Capacity);
@@ -368,7 +330,7 @@ impl DeckLocator {
             let Some(id) = next else {
                 break;
             };
-            *entry = Some(self.nest.view_admission(id)?);
+            *entry = Some(self.locator().view_admission(id)?);
             next = self
                 .state()
                 .acquire(|state| state.next_deck_view_link(id))??;
@@ -384,6 +346,10 @@ impl DeckLocator {
 }
 
 impl<const N: usize> DeckViews<N> {
+    pub(crate) fn qualification(&self) -> &'static Qualification {
+        self.qualification
+    }
+
     pub(crate) fn plan(
         &self,
         plan: &mut crate::utils::sync::treaty::TurnPlan<'_, '_>,
@@ -400,21 +366,21 @@ impl<const N: usize> DeckViews<N> {
         Ok(())
     }
 
-    fn check_set(&self, binding: DeckLocator, state: &State) -> Result<(), Error> {
-        let deck = state.deck(binding.deck())?;
+    fn check_set(&self, binding: DeckId, state: &State) -> Result<(), Error> {
+        let deck = state.deck(binding)?;
         if deck.view_count() != self.views.iter().flatten().count() {
             return Err(Error::Busy);
         }
-        let mut next = deck.view_head();
+        let mut next = state.follow_view(binding.nest(), deck.views.head());
         for candidate in self.views.iter().flatten() {
             if next != Some(candidate.id) {
                 return Err(Error::Busy);
             }
-            let record = state.view_index.original(candidate.id)?;
+            let view = state.retained_view(candidate.id)?;
             if candidate.phase != ViewPhase::Active
-                || record.view.phase() != ViewPhase::Active
-                || !candidate.matches_view(&record.view)
-                || record.view.grants() != candidate.grants
+                || view.phase() != ViewPhase::Active
+                || !candidate.matches_view(view)
+                || view.grants() != candidate.grants
             {
                 return Err(Error::Busy);
             }
@@ -431,29 +397,28 @@ impl<const N: usize> DeckViews<N> {
     /// physical audiences; the original member directory is read in this Turn.
     pub(crate) fn refresh_for_shared_root(
         &self,
-        binding: DeckLocator,
+        binding: DeckId,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
         self.check_set(binding, state)?;
-        state.check_shared_dispatch(binding.deck())?;
+        state.check_shared_dispatch(binding)?;
         for candidate in self.views.iter().flatten() {
             let audiences = candidate.with_refreshed_view(
-                binding.nest,
+                binding.locator(),
                 held,
                 self.qualification,
                 |edit, _| {
                     if edit.view.phase() != ViewPhase::Active {
                         return Err(Error::Shut);
                     }
-                    Ok(edit.view.current.access.audiences())
+                    Ok(edit.view.access.audiences())
                 },
             )?;
             let state = held.access(binding.state()).expect("original Nest");
             for audience in audiences {
-                let required =
-                    state.source_audience(binding.deck(), self.qualification, audience)?;
+                let required = state.source_audience(binding, self.qualification, audience)?;
                 if !audience.covers(required) {
                     return Err(Error::Scope);
                 }
@@ -466,15 +431,15 @@ impl<const N: usize> DeckViews<N> {
     /// Bind must match the entire logical set, not just a supplied view.
     pub(crate) fn refresh_for_single_source(
         &self,
-        binding: DeckLocator,
+        binding: DeckId,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         expected: Option<ViewId>,
-        link: crate::basis::nest::LinkId,
+        link: LinkId,
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
         self.check_set(binding, state)?;
-        if state.deck(binding.deck())?.has_units() {
+        if state.deck(binding)?.has_units() {
             return Err(Error::Scope);
         }
         let mut candidates = self.views.iter().flatten();
@@ -482,7 +447,7 @@ impl<const N: usize> DeckViews<N> {
             (None, None) => Ok(()),
             (Some(id), Some(candidate)) if id == candidate.id && candidates.next().is_none() => {
                 if !candidate.refresh_for_source(
-                    binding.nest,
+                    binding.locator(),
                     held,
                     self.qualification,
                     link.source(),
@@ -501,17 +466,17 @@ impl<const N: usize> DeckViews<N> {
     /// A rejected Unit can still have propagated closure to a visited View.
     pub(crate) fn refresh_for_unit(
         &self,
-        binding: DeckLocator,
+        binding: DeckId,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         unit: crate::basis::unit::UnitId,
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
-        if state.deck(binding.deck())?.view_count() != self.views.iter().flatten().count() {
+        if state.deck(binding)?.view_count() != self.views.iter().flatten().count() {
             return Err(Error::Busy);
         }
         for view in self.views.iter().flatten() {
-            binding.nest.require_deck(held, binding.deck())?;
+            binding.locator().require_deck(held, binding)?;
             if view.phase != ViewPhase::Active {
                 // No physical path for this snapshot was planned. Under
                 // the original Nest, distinguish a stable refusal from a
@@ -524,15 +489,15 @@ impl<const N: usize> DeckViews<N> {
                     Error::Shut
                 });
             }
-            view.with_refreshed_view(binding.nest, held, self.qualification, |record, _| {
+            view.with_refreshed_view(binding.locator(), held, self.qualification, |record, _| {
                 if record.view.phase() != ViewPhase::Active {
                     return Err(Error::Shut);
                 }
-                if !record.view.current.access.admits_unit(
-                    binding.deck(),
-                    self.qualification.id(),
-                    unit,
-                ) {
+                if !record
+                    .view
+                    .access
+                    .admits_unit(binding, self.qualification.id(), unit)
+                {
                     return Err(Error::Scope);
                 }
                 Ok(())

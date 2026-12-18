@@ -6,7 +6,7 @@ use crate::{
     basis::{
         cage::{self, CageOwner, PreparedCage},
         nest::PreparedSeat,
-        unit::{ExecutionMemory, Origin, UnitId, UnitReservation},
+        unit::{Origin, UnitId, UnitReservation},
     },
     cross::{continuation::KernelBinding, custody::internal::Binding},
     utils::sync::treaty::TurnAccess,
@@ -45,7 +45,7 @@ impl Materials {
             memory: None,
         };
         match memory
-            .map(|native| native.logical.prepare_seat(held, materials.unit.id))
+            .map(|native| native.deck().prepare_seat(held, materials.unit.id()))
             .transpose()
         {
             Ok(prepared) => materials.memory = prepared,
@@ -83,8 +83,7 @@ impl Materials {
     ) -> (UnitId, Option<CageOwner>) {
         if let Some(prepared) = self.memory {
             let native = memory.expect("original Deck");
-            let reference = prepared.publish(held);
-            binding.memory = ExecutionMemory::Deck { reference, native };
+            native.publish_seat(held, prepared, &mut binding);
         }
         let unit = held
             .access(&units.state)

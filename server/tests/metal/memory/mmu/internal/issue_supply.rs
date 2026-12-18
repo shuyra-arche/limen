@@ -1,6 +1,6 @@
 //! Actual typed authorization material for the Recoverable Flat fixture.
 
-use super::{ContentEvidencePermit, PAGE, flat};
+use super::{PAGE, Spec, flat};
 use core::mem::MaybeUninit;
 #[path = "../../../../basis/pend/group.rs"]
 mod group;
@@ -18,16 +18,16 @@ type Records<P> = Stable<Pend<P>>;
 
 use group::Storage;
 static mut RECOVERY: Storage<Records<flat::RecoveryPermit>> = Storage::new();
-static mut EVIDENCE: Storage<Records<ContentEvidencePermit>> = Storage::new();
+static mut EVIDENCE: Storage<Records<Spec>> = Storage::new();
 static mut EDGES: Storage<EdgeMaterial> = Storage::new();
 static mut RECOVERY_SUPPLY: MaybeUninit<PendPool<flat::RecoveryPermit>> = MaybeUninit::uninit();
-static mut EVIDENCE_SUPPLY: MaybeUninit<PendPool<ContentEvidencePermit>> = MaybeUninit::uninit();
+static mut EVIDENCE_SUPPLY: MaybeUninit<PendPool<Spec>> = MaybeUninit::uninit();
 
 pub(super) struct Funding {
     pub recovery: &'static PendPool<flat::RecoveryPermit>,
-    pub evidence: &'static PendPool<ContentEvidencePermit>,
+    pub evidence: &'static PendPool<Spec>,
     records: Group<Records<flat::RecoveryPermit>>,
-    proofs: Group<Records<ContentEvidencePermit>>,
+    proofs: Group<Records<Spec>>,
     edges: Group<EdgeMaterial>,
 }
 
@@ -39,7 +39,7 @@ pub(super) fn drain<P: Copy + Send + Sync>(supply: &'static PendPool<P>) -> usiz
             .advance_detached_reclamation(&mut cursor, 64)
             .unwrap()
         {
-            RetirementProgress::Reclaimed(_) => count += 1,
+            RetirementProgress::Found(_) => count += 1,
             RetirementProgress::More => {}
             RetirementProgress::End => return count,
         }

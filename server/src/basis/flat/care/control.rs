@@ -10,38 +10,25 @@ use super::super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, HeldAt, RecoveryHolding, RecoveryReference,
     RecoveryRole,
 };
-use super::{Admission, CareRequestId};
+use super::CareRequestId;
 
-/// Acting grants and their observations have the same shape. Only the
-/// held form can enter a new operation or authorize a controlled exit.
+// The same two origins can be used with an observation or actual
+// operating credentials. Neither reference can reinstall a holding.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis::flat) enum Authority<Ordinary, Grouped> {
+pub(super) enum Authority<Ordinary, Recovery> {
     Ordinary(Ordinary),
-    Recovery(Grouped, IssueId, HoldingIdentity),
+    Recovery(Recovery),
 }
 
-pub(in crate::basis::flat) type ControlObservation =
-    Authority<HoldingAccess<FlatPermit, Observe>, RecoveryReference>;
+/// A consent must still find the original successor after proposer exit.
+pub(super) type Successor = Authority<HoldingAccess<FlatPermit, Observe>, RecoveryReference>;
 
-impl ControlObservation {
-    pub(in crate::basis::flat) fn physical(self) -> HoldingIdentity {
-        match self {
-            Self::Ordinary(holding) => holding.identity(),
-            Self::Recovery(_, _, identity) => identity,
-        }
-    }
-
-    pub(super) fn same_authority(self, other: Self) -> bool {
-        match (self, other) {
-            (Self::Ordinary(left), Self::Ordinary(right)) => left.pend_id() == right.pend_id(),
-            _ => self == other,
-        }
-    }
-}
-
-/// An actual held ordinary grant or a grouped holding in its original issue.
+/// Only an actual holder can offer, accept, take over or authorize an
+/// effect. Recovery also checks its founding issue and installation.
 #[derive(Clone, Copy)]
-pub struct CareControl(Authority<HoldingAccess<FlatPermit>, RecoveryHolding>);
+pub struct CareControl(
+    Authority<HoldingAccess<FlatPermit>, (RecoveryHolding, IssueId, HoldingIdentity)>,
+);
 
 impl From<HoldingAccess<FlatPermit>> for CareControl {
     fn from(holding: HoldingAccess<FlatPermit>) -> Self {
@@ -51,7 +38,7 @@ impl From<HoldingAccess<FlatPermit>> for CareControl {
 
 impl PartialEq for CareControl {
     fn eq(&self, other: &Self) -> bool {
-        self.reference() == other.reference()
+        self.identity() == other.identity()
     }
 }
 
@@ -65,49 +52,38 @@ impl CareControl {
         issue: IssueId,
     ) -> Result<Self, Error> {
         let identity = holding.holding_identity(held, issue, flat)?;
-        Ok(Self(Authority::Recovery(holding, issue, identity)))
+        Ok(Self(Authority::Recovery((holding, issue, identity))))
     }
 
-    pub(in crate::basis::flat) fn reference(self) -> ControlObservation {
+    pub(in crate::basis::flat) fn identity(self) -> HoldingIdentity {
         match self.0 {
-            Authority::Ordinary(holding) => ordinary(holding.reference()),
-            Authority::Recovery(holding, issue, identity) => {
-                ControlObservation::Recovery(holding.reference(), issue, identity)
-            }
+            Authority::Ordinary(holding) => holding.identity(),
+            Authority::Recovery((_, _, identity)) => identity,
+        }
+    }
+
+    pub(super) fn successor(self) -> Successor {
+        match self.0 {
+            Authority::Ordinary(holding) => Successor::Ordinary(holding.reference()),
+            Authority::Recovery((holding, ..)) => Successor::Recovery(holding.reference()),
         }
     }
 
     pub fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         match self.0 {
             Authority::Ordinary(holding) => holding.plan(plan)?,
-            Authority::Recovery(holding, ..) => holding.plan(plan)?,
+            Authority::Recovery((holding, ..)) => holding.plan(plan)?,
         }
         Ok(())
     }
-}
-
-pub(in crate::basis::flat) fn ordinary(
-    reference: HoldingAccess<FlatPermit, Observe>,
-) -> ControlObservation {
-    ControlObservation::Ordinary(reference)
-}
-
-pub(super) fn recovery(
-    held: &mut TurnAccess<'_>,
-    flat: FlatId,
-    reference: RecoveryReference,
-    issue: IssueId,
-) -> Result<ControlObservation, Error> {
-    let identity = reference.holding_identity(held, issue, flat)?;
-    Ok(ControlObservation::Recovery(reference, issue, identity))
 }
 
 pub(crate) fn maintenance_successor(
     ticket: CareRequestId,
 ) -> Result<HoldingAccess<FlatPermit, Observe>, Error> {
     match ticket.control_successor()? {
-        ControlObservation::Ordinary(reference) => Ok(reference),
-        ControlObservation::Recovery(..) => Err(Error::Scope),
+        Successor::Ordinary(reference) => Ok(reference),
+        Successor::Recovery(..) => Err(Error::Scope),
     }
 }
 
@@ -123,7 +99,7 @@ impl Flat {
         let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state).expect("original Flat");
+        self.id.storage().plan(&mut plan);
         holder.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             let issue = self.recovery_issue_locked(held)?;
@@ -145,7 +121,7 @@ impl Flat {
         control: CareControl,
     ) -> Result<(), Error> {
         if matches!(control.0, Authority::Ordinary(_)) {
-            self.locked(held)?.admit_ordinary(Admission::Open)?;
+            self.locked(held)?.admit_ordinary()?;
         }
         self.check_maintenance_control(held, expected, control)
     }
@@ -162,7 +138,7 @@ impl Flat {
             Authority::Ordinary(holding) => {
                 self.check_right(held, expected, holding.reference(), FlatRight::Maintain)
             }
-            Authority::Recovery(holding, issue, _) => {
+            Authority::Recovery((holding, issue, _)) => {
                 self.check_recovery_maintenance_access_locked(held, expected, &holding, issue)
             }
         }

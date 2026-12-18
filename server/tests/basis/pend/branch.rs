@@ -237,13 +237,13 @@ fn storage_saturation_preserves_share_transfer_derivation_and_release() {
 #[test]
 fn shut_preflight_pins_until_cancel_or_publication_and_only_exact_retirement_settles() {
     use crate::basis::{
-        cage::{CageBind, CageStorage, ObjectSlot},
+        cage::{CageId, CageStorage, ObjectSlot},
         pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply, ShutPermit},
     };
     use crate::utils::{allocator::fund_pend_pool, sync::local};
 
     local::supply::<8>();
-    let targets = fund_pend_pool::<CageBind>();
+    let targets = fund_pend_pool::<CageId>();
     let observers = fund_pend_pool::<ShutPermit>();
     let original = Box::leak(Box::new(HoldingSlot::new()));
     let observer = Box::leak(Box::new(HoldingSlot::new()));
@@ -452,8 +452,8 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
             .next(&mut 0, super::index::EdgeState::Registered)
             .unwrap();
         assert_eq!(first.ordinal, 2);
-        assert!(index.contains(2, first.value));
-        assert!(!index.contains(1, first.value));
+        assert!(index.lookup(2) == Some((first.value, super::index::EdgeState::Registered)));
+        assert!(index.lookup(1).is_none());
         Ok(())
     })
     .unwrap();
@@ -677,6 +677,9 @@ fn same_target_uses_unregister_only_the_original_registration() {
         assert_eq!(second.unregister(held), Err(Error::Receiver));
         let replacement = first.prepare_use(held, target)?.publish(held);
         assert_eq!(second.unregister(held), Err(Error::Receiver));
+        assert_eq!(second.target(held), Ok(None));
+        assert_eq!(first.target(held), Ok(Some(target)));
+        assert_eq!(replacement.locator().target(held), Ok(Some(target)));
         assert_eq!(replacement.locator().check_admission(held), Ok(()));
         Ok(replacement)
     })
@@ -745,7 +748,8 @@ fn handed_off_child_use_keeps_the_parent_edge_until_exact_unregister() {
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
     let pool = funding.supply;
-    let (parent, revoker) = issue(pool, place()).unwrap();
+    let parent_slot = place();
+    let (parent, revoker) = issue(pool, parent_slot).unwrap();
     let receiver = place();
     let (child, child_revoker) = change(pool, parent, receiver, |held| {
         derive(pool, receiver, held, parent, 3)
@@ -762,6 +766,24 @@ fn handed_off_child_use_keeps_the_parent_edge_until_exact_unregister() {
     })
     .unwrap();
     let registration = owner.locator();
+    // Child #1 and Use #1 coexist on the parent. The child's own Use
+    // #1 has the same target. Only the exact original index may lose it.
+    change(pool, child, parent_slot, |held| {
+        let local = parent.prepare_use(held, target)?.publish(held);
+        let key = local.locator();
+        assert!(key != registration);
+        assert_eq!(key.target(held)?, Some(target));
+        assert_eq!(registration.target(held)?, Some(target));
+        key.unregister(held)?;
+        assert_eq!(key.target(held)?, None);
+        assert!(
+            parent.pend.get(held)?.children().lookup(1)
+                == Some((child.pend, super::index::EdgeState::Registered))
+        );
+        assert_eq!(registration.target(held)?, Some(target));
+        Ok(())
+    })
+    .unwrap();
     let borrow = change(pool, child, receiver, |held| {
         StorageBorrow::retain(child.pend, held)
     })
@@ -912,20 +934,24 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         panic!("live use missing after concurrent removal");
     };
     assert!(delayed == registrations[1]);
-    for expected in [registrations[2], replacement, delayed] {
+    for (expected, target) in [
+        (registrations[2], make_use(2)),
+        (replacement, extra),
+        (delayed, make_use(1)),
+    ] {
         let Discovery::Use(candidate) = resumed.discover(TurnMode::Fast).unwrap() else {
             panic!("skipped the original next use");
         };
         assert!(candidate == expected);
-        assert_eq!(candidate.target(), expected.target());
         let mut work = TurnWorkspace::<1>::new();
         let mut pins = [const { None }; 1];
         let mut plan = work.plan_with_pins(&mut pins);
         candidate.plan_branch(&mut plan).unwrap();
         plan.acquire(TurnMode::Fast, |held| {
-            assert_eq!(candidate.check_handoff(held), Ok(true));
+            assert_eq!(candidate.handoff_target(held), Ok(Some(target)));
             candidate.acknowledge_handoff(held);
-            assert_eq!(candidate.check_handoff(held), Ok(false));
+            assert_eq!(candidate.handoff_target(held), Ok(None));
+            assert_eq!(candidate.target(held), Ok(Some(target)));
         })
         .unwrap();
     }
@@ -1205,7 +1231,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
         .unwrap();
     assert_eq!(
         pool.advance_child_reclamation(&mut RecordCursor::default(), 64, TurnMode::Fast),
-        Ok(RetirementProgress::Reclaimed(child.pend_id()))
+        Ok(RetirementProgress::Found(child.pend_id()))
     );
     let (replacement, _) = issue(pool, child_slot).unwrap();
     assert_ne!(replacement.pend_id(), child.pend_id());
@@ -1278,6 +1304,74 @@ fn derivation_settles_once_only_after_successful_publication() {
 }
 
 #[test]
+fn check_group_refuses_a_missing_repeated_reversed_or_spent_prefix_without_an_edge() {
+    local::supply::<16>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
+    let edges = pool.scope().edge_pool();
+    let available = edges.capacity().unwrap().free;
+    let (left, _) = issue(pool, place()).unwrap();
+    let (right, _) = issue(pool, place()).unwrap();
+    let target = |index: usize| {
+        UseTarget::new::<u8>(
+            ptr::from_ref(pool).addr(),
+            Generation::FIRST,
+            index,
+            Generation::FIRST,
+        )
+    };
+    let mut workspace = TurnWorkspace::<{ 2 * (CHAIN_TURNS + 1) }>::new();
+    let mut pins = [const { None }; 2 * MAX_DEPTH];
+    let mut plan = workspace.plan_with_pins(&mut pins);
+    left.plan(&mut plan).unwrap();
+    right.plan(&mut plan).unwrap();
+    plan.acquire(TurnMode::Fast, |held| {
+        let a = left.prepare_use(held, target(0)).unwrap();
+        let peer = right.prepare_use(held, target(1)).unwrap();
+        let b = left
+            .prepare_use_after(held, target(1), [&a, &peer].into_iter())
+            .unwrap();
+        let repeated = left.prepare_use(held, target(1)).unwrap();
+        // A different branch on the same pool cannot supply the missing prefix.
+        for bad in [[&peer, &b], [&a, &repeated], [&b, &a]] {
+            assert_eq!(
+                PreparedUse::check_group(held, bad.into_iter()),
+                Err(Error::Receiver)
+            );
+        }
+        for holding in [left, right] {
+            let mut node = holding.pend.get(held).unwrap();
+            assert!(node.uses().is_empty());
+            assert_eq!(node.uses().next_ordinal(0), Ok(1));
+        }
+        PreparedUse::check_group(held, [&a, &peer, &b].into_iter()).unwrap();
+        // Only the relative order on one branch matters.
+        let owners = [peer, a, b].map(|entry| entry.publish(held));
+        let [other, first, second] = owners.each_ref().map(RegisteredUse::locator);
+        assert_eq!(first.target(held), Ok(Some(target(0))));
+        assert_eq!(second.target(held), Ok(Some(target(1))));
+        assert_eq!(other.target(held), Ok(Some(target(1))));
+        for registration in [first, other, second] {
+            registration.unregister(held).unwrap();
+        }
+        // Even a completely drained index cannot reuse an earlier preparation.
+        assert_eq!(
+            PreparedUse::check_group(held, [&repeated].into_iter()),
+            Err(Error::Receiver)
+        );
+        assert_eq!(left.pend.get(held).unwrap().uses().next_ordinal(0), Ok(3));
+        assert_eq!(right.pend.get(held).unwrap().uses().next_ordinal(0), Ok(2));
+    })
+    .unwrap();
+    assert_eq!(edges.capacity().unwrap().free, available);
+    for holding in [left, right] {
+        holding.release().unwrap();
+        reclaim(pool, holding.pend_id(), TurnMode::Slow).unwrap();
+    }
+    funding.finish();
+}
+
+#[test]
 fn paired_uses_share_capacity_and_check_both_branches_before_discovery() {
     local::supply::<16>();
     paired_uses(0);
@@ -1289,13 +1383,21 @@ fn paired_uses(first_cut: usize) {
 
     let first = fund_pend_pool::<u8>();
     let second = fund_pend_pool::<u16>();
-    let edges = first.supply.scope.edge_pool();
+    let edges = first.supply.scope().edge_pool();
     // Different typed record supplies still draw from the same edge pool.
     let peer = &*Box::leak(Box::new(PendPool::new(second.records, edges)));
+    assert!(ptr::eq(first.supply.records(), first.records));
+    assert!(ptr::eq(peer.records(), second.records));
+    assert!(ptr::eq(peer.scope().edge_pool(), edges));
     let (left, revoke_left) = issue(first.supply, place()).unwrap();
     let (right, revoke_right) = peer
         .test_issue(Box::leak(Box::new(HoldingSlot::new())), 9)
         .unwrap();
+    assert!(left.pend.has_permit::<u8>());
+    assert!(!left.pend.has_permit::<u16>());
+    assert!(right.pend.has_permit::<u16>());
+    assert!(!right.pend.has_permit::<u8>());
+    assert_ne!(left.pend_id(), right.pend_id());
     let target = UseTarget::new::<u8>(
         ptr::from_ref(first.supply).addr(),
         Generation::FIRST,
@@ -1333,6 +1435,7 @@ fn paired_uses(first_cut: usize) {
     reserved.pop().unwrap().cancel().ok().unwrap();
     let owners = publish().unwrap();
     let keys = owners.each_ref().map(RegisteredUse::locator);
+    assert!(keys[0] != keys[1]);
     left.release().unwrap();
     right.release().unwrap();
 
@@ -1346,9 +1449,12 @@ fn paired_uses(first_cut: usize) {
         plan.acquire(TurnMode::Fast, |held| {
             assert_eq!(keys.map(|key| key.check_admission(held)), expected);
             if retire {
-                for key in keys {
-                    key.unregister(held).unwrap();
-                }
+                let [first, second] = keys;
+                first.unregister(held).unwrap();
+                assert_eq!(first.target(held), Ok(None));
+                assert_eq!(second.target(held), Ok(Some(target)));
+                second.unregister(held).unwrap();
+                assert_eq!(second.target(held), Ok(None));
             }
         })
         .unwrap();

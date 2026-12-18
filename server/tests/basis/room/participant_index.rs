@@ -26,9 +26,9 @@ fn processor_index_reuses_slots_without_reusing_participation_rounds() {
             .participation(processors[i])
             .expect("indexed participant")
     });
-    assert_eq!(state.participants.tree.len(), 4);
-    let root = state.participants.tree.root().unwrap();
-    let link = state.participants.tree.link(root);
+    assert_eq!(state.participants.entries.records().len(), 4);
+    let root = state.participants.entries.tree().root().unwrap();
+    let link = state.participants.entries.tree().link(root);
     assert!(link.left.is_some() && link.right.is_some());
     let root_processor = state.participants.get(root).processor;
     assert!(processors.contains(&root_processor));
@@ -49,7 +49,7 @@ fn processor_index_reuses_slots_without_reusing_participation_rounds() {
         state.commit_detach(id);
         assert_eq!(state.participation(processor), None);
     }
-    assert!(state.participants.tree.is_empty());
+    assert!(state.participants.entries.tree().is_empty());
 
     for processor in [processors[1], processors[3], processors[0], processors[2]] {
         state.attach(processor).unwrap();
@@ -58,12 +58,12 @@ fn processor_index_reuses_slots_without_reusing_participation_rounds() {
         assert_ne!(replacement, previous);
         assert_eq!(state.check_detach(previous, processor), Err(Error::Gone));
     }
-    assert_eq!(state.participants.tree.len(), 4);
+    assert_eq!(state.participants.entries.records().len(), 4);
 
     let mut maximum = 0;
     for processor in processors {
         let mut checks = 0;
-        let found = state.participants.tree.find(|slot| {
+        let found = state.participants.entries.tree().find(|slot| {
             checks += 1;
             processor
                 .get()
@@ -88,20 +88,20 @@ fn final_participation_round_can_detach_without_reusing_identity() {
         Box::leak(Box::new(Admissions::<1>::new())),
         Box::leak(Box::new(Participants::<2>::new())),
     );
-    *state.participants.next_round = Some(NonZeroU64::MAX);
+    state.participants.next_round = Some(NonZeroU64::MAX);
     state.attach(processor).unwrap();
     let original = state.participation(processor).unwrap();
     assert_eq!(original.round, NonZeroU64::MAX);
-    let free = state.participants.free;
+    let free = state.participants.entries.records().vacant();
     assert_eq!(state.attach(processor), Err(Error::Busy));
     assert_eq!(state.attach(peer), Err(Error::IdentityExhausted));
-    assert_eq!(state.participants.free, free);
-    assert_eq!(state.participants.tree.len(), 1);
+    assert_eq!(state.participants.entries.records().vacant(), free);
+    assert_eq!(state.participants.entries.records().len(), 1);
 
     assert_eq!(state.begin_detach(original), Ok(None));
     state.check_detach(original, processor).unwrap();
     state.commit_detach(original);
-    assert!(state.participants.tree.is_empty());
+    assert!(state.participants.entries.tree().is_empty());
     assert_eq!(state.check_detach(original, processor), Err(Error::Gone));
     assert_eq!(state.attach(processor), Err(Error::IdentityExhausted));
     assert_eq!(state.participation(processor), None);

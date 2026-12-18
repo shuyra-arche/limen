@@ -138,7 +138,7 @@ pub(super) fn distinct_nest(
     firmware: core::ops::Range<usize>,
     test: super::distinct::Peer,
     reserve_supply: &'static PendPool<NestReserve>,
-    management_supply: &'static PendPool<super::nest::NestManagement>,
+    management_supply: &'static PendPool<super::nest::NestId>,
     deck_supply: &'static PendPool<super::nest::DeckPermit>,
     inspect: impl FnOnce(),
 ) {
@@ -1164,9 +1164,11 @@ pub(super) fn check_unit_commit(
     }
     for holding in chain.into_iter().rev() {
         holding.release().unwrap();
-        reserve_authority::child(supply, holding.pend_id())
-            .reclaim(Fast)
-            .unwrap();
+        reserve_authority::record(holding.pend_id(), |cursor| {
+            supply.discover_child(cursor, 64)
+        })
+        .reclaim(Fast)
+        .unwrap();
     }
     root.release().unwrap();
     reserve_authority::root(owner, supply, root.pend_id())

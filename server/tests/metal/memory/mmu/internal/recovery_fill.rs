@@ -2,7 +2,7 @@
 use super::*;
 
 pub(super) struct Fill<'a> {
-    pub evidence_supply: &'static PendPool<ContentEvidencePermit>,
+    pub evidence_supply: &'static PendPool<Spec>,
     pub cell_supply: &'static PendPool<CellPermit>,
     pub flat: &'a Flat,
     pub stage: &'a Flat,

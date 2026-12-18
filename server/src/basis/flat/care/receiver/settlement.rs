@@ -1,23 +1,25 @@
 //! Exact cancel, completion and recovery of the original receiver positions.
 use super::{
     Access, COMPLETED, CareOutcome, CareReceiver, History, Operation, Position, Receipt,
-    Settlement, Work,
+    Settlement, Use,
 };
 use crate::basis::{
     cell::{CellLocator, UseId, care::usage},
     flat::Error,
 };
 use crate::utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace};
-use core::{mem, sync::atomic::Ordering::Acquire};
+use core::sync::atomic::Ordering::Acquire;
 
-impl<const N: usize> Operation<N> {
+impl<const N: usize> Operation<N>
+where
+    CareReceiver: From<&'static Self>,
+{
     /// Settle an explicit cancel or finish using only the original
     /// receiver boundaries. Admission authority is not required to end
     /// an effect, and replay still names the exact original operation.
     pub(in crate::basis::flat::care) fn settle<const TURNS: usize>(
-        &self,
+        &'static self,
         uses: [UseId; N],
-        receiver: CareReceiver,
         outcome: CareOutcome,
         mode: TurnMode,
         matches: impl Fn([History; N]) -> bool,
@@ -27,7 +29,7 @@ impl<const N: usize> Operation<N> {
                 return Ok(None);
             }
             let original = position.pending().ok_or(Error::Gone)?.settlement();
-            if original.ids() != uses || !matches(original.history()) {
+            if original.ids() != uses || !matches(original.sides) {
                 return Err(Error::Scope);
             }
             Ok(Some(original))
@@ -35,7 +37,7 @@ impl<const N: usize> Operation<N> {
         let Some(original) = original else {
             return Ok(());
         };
-        let attempt = self.settle_observed::<TURNS>(&original, receiver, outcome, mode);
+        let attempt = self.settle_observed::<TURNS>(&original, outcome, mode);
         // The observed participants may already have retired.
         if attempt.is_err()
             && self
@@ -52,9 +54,8 @@ impl<const N: usize> Operation<N> {
     // enters this settlement frame.
     #[inline(never)]
     fn settle_observed<const TURNS: usize>(
-        &self,
+        &'static self,
         original: &Settlement<N>,
-        receiver: CareReceiver,
         outcome: CareOutcome,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -67,7 +68,7 @@ impl<const N: usize> Operation<N> {
         let mut pins = [const { None }; N];
         let mut plan = work.plan_with_pins(&mut pins);
         self.plan(&mut plan);
-        for registration in original.registrations.into_iter().flatten() {
+        for registration in original.state.into_iter().flatten() {
             registration.plan_retirement(&mut plan)?;
         }
         for candidate in candidates {
@@ -75,21 +76,20 @@ impl<const N: usize> Operation<N> {
         }
         plan.acquire(mode, |held| {
             let cells = candidates.map(|candidate| candidate.reference());
-            self.settle_locked(held, cells, original, receiver, outcome)
+            self.settle_locked(held, cells, original, outcome)
         })?
     }
 
     fn settle_locked(
-        &self,
+        &'static self,
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
         original: &Settlement<N>,
-        receiver: CareReceiver,
         outcome: CareOutcome,
     ) -> Result<(), Error> {
         let position = self.position(held);
         if let Some(receipt) = Receipt::read(position, original.ids()) {
-            return if receipt.outcome == outcome {
+            return if receipt.state == outcome {
                 Ok(())
             } else {
                 Err(Error::Conflict)
@@ -97,18 +97,18 @@ impl<const N: usize> Operation<N> {
         }
         let access = position.pending().ok_or(Error::Gone)?;
         let current = access.settlement();
-        if current.history() != original.history() {
+        if current.sides != original.sides {
             return Err(Error::Scope);
         }
-        if current.registrations != original.registrations {
+        if current.state != original.state {
             return Err(TurnAcquireError::Busy.into());
         }
-        match (access, outcome) {
-            (Access::Prepared(_), CareOutcome::Cancelled) => {}
-            (Access::Accepted(_), CareOutcome::Completed)
-                if self.effect.load(Acquire) == COMPLETED => {}
+        match (&access.state, outcome) {
+            (Use::Pending(_), CareOutcome::Cancelled) => {}
+            (Use::Ready(_), CareOutcome::Completed) if self.effect.load(Acquire) == COMPLETED => {}
             _ => return Err(Error::Conflict),
         }
+        let receiver = CareReceiver::from(self);
         for (side, cell) in current.sides.into_iter().zip(cells) {
             side.slot.check_receiver(held, cell, Some(receiver))?;
         }
@@ -121,8 +121,8 @@ impl<const N: usize> Operation<N> {
             side.slot.detach_receiver(held, receiver);
         }
         *self.position(held) = Position::Ready(Receipt {
-            sides: current.history(),
-            outcome,
+            sides: current.sides,
+            state: outcome,
         });
         Ok(())
     }
@@ -132,20 +132,24 @@ impl<const N: usize> Operation<N> {
     // exceeded its resident dispatcher stack when both were in settle.
     #[inline(never)]
     fn cancel_prepared(
-        &self,
+        &'static self,
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
     ) -> Result<(), Error> {
-        let Position::Pending(Access::Prepared(work)) =
-            mem::replace(self.position(held), Position::Vacant)
+        let Some(Access {
+            sides,
+            state: Use::Pending(uses),
+        }) = self.position(held).take_pending()
         else {
             unreachable!("preflighted prepared receiver");
         };
-        if let Err((error, uses)) = usage::cancel_all(held, cells, work.uses) {
-            *self.position(held) = Position::Pending(Access::Prepared(Work {
-                slots: work.slots,
-                uses,
-            }));
+        if let Err((error, uses)) =
+            usage::cancel_all(held, cells, CareReceiver::from(self).id(), uses)
+        {
+            *self.position(held) = Position::Pending(Access {
+                sides,
+                state: Use::Pending(uses),
+            });
             return Err(error.into());
         }
         Ok(())
@@ -156,36 +160,39 @@ impl<const N: usize> Operation<N> {
     /// Every Slot remains protected until its receiver edge is detached.
     #[inline(never)]
     unsafe fn finish_accepted(
-        &self,
+        &'static self,
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
     ) -> Result<(), Error> {
-        let Position::Pending(Access::Accepted(work)) =
-            mem::replace(self.position(held), Position::Vacant)
+        let Some(Access {
+            sides,
+            state: Use::Ready(uses),
+        }) = self.position(held).take_pending()
         else {
             unreachable!("preflighted accepted receiver");
         };
         // Cell checks every side before returning any physical mapping.
-        if let Err((error, uses)) = unsafe { usage::finish_all(held, cells, work.uses) } {
-            *self.position(held) = Position::Pending(Access::Accepted(Work {
-                slots: work.slots,
-                uses,
-            }));
+        if let Err((error, uses)) =
+            unsafe { usage::finish_all(held, cells, CareReceiver::from(self).id(), uses) }
+        {
+            *self.position(held) = Position::Pending(Access {
+                sides,
+                state: Use::Ready(uses),
+            });
             return Err(error.into());
         }
         Ok(())
     }
 
     pub(in crate::basis::flat::care) fn recover<const TURNS: usize>(
-        &self,
+        &'static self,
         access: UseId,
-        receiver: CareReceiver,
         mode: TurnMode,
     ) -> Result<CareOutcome, Error> {
         let original = self.position.acquire(|position| {
             if let Position::Ready(receipt) = position {
-                return if receipt.sides.iter().any(|side| side.access == access) {
-                    Ok(Err(receipt.outcome))
+                return if receipt.sides.iter().any(|side| side.access() == access) {
+                    Ok(Err(receipt.state))
                 } else {
                     Err(Error::Scope)
                 };
@@ -194,7 +201,7 @@ impl<const N: usize> Operation<N> {
             if !original.ids().contains(&access) {
                 return Err(Error::Scope);
             }
-            if original.registrations.is_some() && self.effect.load(Acquire) != COMPLETED {
+            if original.state.is_some() && self.effect.load(Acquire) != COMPLETED {
                 return Err(TurnAcquireError::Busy.into());
             }
             Ok(Ok(original))
@@ -203,15 +210,15 @@ impl<const N: usize> Operation<N> {
             Ok(original) => original,
             Err(outcome) => return Ok(outcome),
         };
-        let outcome = match original.registrations {
+        let outcome = match original.state {
             None => CareOutcome::Cancelled,
             Some(_) => CareOutcome::Completed,
         };
-        match self.settle_observed::<TURNS>(&original, receiver, outcome, mode) {
+        match self.settle_observed::<TURNS>(&original, outcome, mode) {
             Ok(()) => Ok(outcome),
             // Another recovery may have retired the original Slots
             // between observation and collection of the original Cells.
-            Err(error) => self.receipt(original.ids()).ok().flatten().ok_or(error),
+            Err(error) => self.outcome(original.ids()).ok().flatten().ok_or(error),
         }
     }
 }

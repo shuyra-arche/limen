@@ -74,7 +74,7 @@ impl Limit {
 }
 
 /// The resident record carries the immutable class for this exact generation.
-/// The service owner keeps its Published<Target> with the actual resource.
+/// The service owner keeps its `Published<Target>` with the actual resource.
 pub struct Target {
     class: Class,
 }

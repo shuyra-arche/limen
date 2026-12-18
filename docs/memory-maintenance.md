@@ -1,206 +1,222 @@
 # Flat and Cell maintenance
 
-Flat gives a Cell disposition a sparse logical position. Its Holding identifies
-that position and retains any active maintenance request and operation receiver.
-Cell owns the original physical instance, admission gate, drain and access
-register. Nest owns the Mapping's address range and a directory of independently
-identified Projections into Contexts. Each Projection owns its committed
-revision and accepted access, any pending replacement and continuous grant
-registration. The Context's typed custody owns the native translation effects;
-logical removal completes only after those effects and the original accesses
-settle. Metal Allocator owns physical allocation, conversion and refund.
+A Flat owns sparse page coordinates. Its Slot holds the linear Cell disposition
+and binds any active maintenance request and operation receiver. A Cell owns
+the physical instance, its gate, drain and retained mappings. A Nest owns
+byte intervals and Deck membership. A Memo retains one logical mapping.
+Each View projects it into a Deck and owns its accepted access, revision,
+pending protection and continuous grant registrations. Native custody owns
+the actual translation effects. The original allocator owns physical conversion
+and refund.
 
-These are cooperating owners with different lifetimes. Flat can finish logical
-retirement while the original Cell return owner continues physical refund. An
-operation's terminal receipt can survive both its Holdings and Cells. Neither
-condition implies that physical custody or retained history has disappeared.
+The logical contract is described in Document Limen's
+[Context and Projection model](https://github.com/shuyra-arche/document-limen/blob/99177591a3f9942386025bebd8082e97d1d7b522/server/basis/nest/context-projection.md).
+The following describes the Rust implementation.
 
-The logical contract is defined in Document Limen's
-[Context and Projection model](https://github.com/shuyra-arche/document-limen/blob/9e0e662c0d3905a30d929b884de3ee4914a87d26/server/basis/nest/context-projection.md).
-This guide describes the implementation's ownership and transition boundaries.
+## Coordinates, identity and storage
 
-## Flat modules
+- `flat/slot/index.rs`, `nest/span.rs` and `nest/memo.rs` use the same
+  `Space` for disjoint half-open intervals. It owns the generation table
+  and tree. A Flat uses pages. The two Nest layers use bytes. Each layer
+  checks overlap independently.
+- `flat/mod.rs` gets the Flat namespace from its Space. One key contains
+  the Flat, position and generation. `HeldAt::flat()` projects that namespace.
+  The start remains part of the exact input after removal. Construction
+  binds the space to the permanent FlatStorage and its issued generation.
+  That position identifies the lock. The last generation remains in the
+  space after retirement. The initial supply can move before first issue.
+- Flat, request and decision identities share the opaque `Id`. A local
+  decision keeps the content role when its enclosing Flat is implicit.
+  An ordinary Slot key alone cannot stand for a content decision.
+- `nest/mod.rs` issues the Nest generation once. `EntryId` uses a location
+  for the Nest itself and typed directory keys for Span, Memo, Deck and
+  recovery requests. A first management holding contains that exact NestId.
+  Resolve the live branch before acting on the identity. Private Span,
+  Memo, Deck and View positions are local. Validate the supplied parent
+  at the original owner before using a local key. A View retains both
+  endpoints through unlink, so their slots suffice inside the joint Turn.
+  A Link keeps its Deck.
+  Cross-Turn locators, retirement receipts and exclusions keep full keys.
+- `RegionStorage`, `TableStorage`, `Supply` and `OrderedSupply` carry the
+  actual typed records and any required links. A supplier can construct
+  empty storage. The owner controls allocation, mutation and settlement.
+  A private reservation counts as occupied through its final return.
+  A full table may still regain capacity. A nonempty table with no free
+  slot and no occupied slot has permanently exhausted every position.
 
-- `flat/mod.rs` owns the Flat identity and the resident Flat. Its original
-  Turn protects the sparse `holding/index.rs` and the DELETE cursor.
-- `flat/holding/` owns the Holding record and identity and ordinary Hold,
-  Transfer, Select and Release. `index.rs`
-  owns prepaid nodes, scoped identities, ordered intervals and replacement
-  capacity. `reference.rs` finds the original Holding and plans its joint
-  Flat and Cell Turn. `request.rs` owns ordinary Holding requests and results.
-- `flat/authority.rs` resolves real Pend grants against the original Flat and
-  logical range. The operation checks the current disposition and admission.
-- `flat/maintenance/` owns the Holding's maintenance binding, admission and
-  exit. `control.rs` and
-  `request.rs` retain control, consent and request history. `receiver.rs`
-  implements the shared operation lifetime, exact receipt and recovery.
-  `zero.rs` and `copy.rs` own their respective byte operations and entry points.
-  `resident.rs` handles maintenance rounds for Recoverable residents.
-- `flat/content/` owns Recoverable construction and roles, content decisions
-  and evidence, and Candidate construction and disposition. `index.rs` owns
-  the prepaid decision records, transitions and bounded history scan.
-- `flat/conversion.rs` commits Split and Merge. `flat/retirement/` owns the
-  accepted DELETE record, advancement and independently continued Cell return.
+## Slot operations and maintenance
 
-## Admission and exit
+`flat/slot/request.rs` and `flat/care/request/` specialize the same prepaid
+request and ticket. The owner admits the exact input and chooses its result.
+The Flat state, requests and synchronous receipts all use the same protected
+position. Conversion and confirmation each need one independently occupied
+receipt, while only the requests retain observers across cancellation.
+Hold and Transfer replace a destination coordinate with the newly issued
+HeldAt. Release adds the original Cell identity. The retained operation
+can reproduce both input and receipt after the source disappears. A reader
+retains the original position across cancellation. Acknowledgement of a
+visible result waits for the last reader.
 
-Flat records an offer and the independent successor's acceptance before
-freezing the Cell. Begin checks the live original Holding, both logical grants,
-the accepted request and the Cell's capacity in one Turn. It publishes the
-Holding binding, active request and physical drain together. A transferred or
-removed Holding invalidates the old offer even if the physical Cell survives.
+`flat/authority.rs` checks the original Flat and permitted interval.
+`flat/slot/reference.rs` discovers the original Cell for planning.
+`flat/care/` rechecks the live Slot, both grants, independent consent and
+Cell capacity in one Turn. A transfer or replacement invalidates the offer
+even if it moves the same Cell. Begin publishes the Slot binding, active
+request and physical drain together. The Cell owns the current controller.
+An unconsumed successor observation must still locate the consenting
+installation when the caller disappears. It cannot act as a holding.
 
-Takeover consumes the recorded consent and changes the Cell's control
-identity in the same Turn. It can proceed during Draining, Synchronizing
-or Quiescent. Accessing retains its original operation until settlement.
-Candidate construction and accepted DELETE use separate request variants.
-Each requires its actual independent exit.
-
-The Cell tracks Draining, Synchronizing, Quiescent and Accessing. A new byte
-access consumes a Quiescent boundary and invalidates any prepared content
-decision for that boundary in the same Turn. Open and Shut are physical gate
-exits. Flat records the logical Opened, Released or Converted result in the
-original request, including the exact boundary and whether takeover occurred.
-Candidate publication starts at Quiescent without an intervening Open gate.
-Restore, Resume, Preserve and Discard still require their original content
-decisions. The return owner continues the physical refund separately.
-
-The physical exit rechecks the exact round and `after` boundary immediately
-before changing the gate. An earlier preflight, even under the same Turn,
-does not itself prove that this boundary remains current. Logical request
-completion follows the checked physical exit under their joint protection.
+Draining, Synchronizing and Quiescent permit takeover. Accessing keeps the
+original operation through settlement. A refused physical handoff preserves
+the accepted consent. Candidate and DELETE rounds have no successor.
+Their allowed exits follow the actual disposition and the appointed owner.
+A byte access consumes a Quiescent boundary and invalidates a prepared
+decision for that boundary. Gate exit rechecks the exact round and last
+access before writing. In the same Turn the request receives the Opened,
+Released or Converted result, original boundary and takeover outcome.
 
 ## Zero, Copy and recovery
 
-Flat and Cell recheck their independent grants at Prepare and Accept.
-The Flat receiver holds a linear prepared Cell access per side. The original
-mapping remains in Cell until Accept transfers it to the receiver. Copy
-preflights both sides before either registration, transfer, cancellation or
-settlement. Each side covers at most 4096 bytes. The ranges have equal lengths
-and belong to disjoint physical Cells. Cell's batch entry points check every
-side before moving any mapping or settling any registration. A rejected batch
-returns all original linear inputs; Flat restores them to the original receiver
-before releasing the joint Turn. The single-side transfer methods stay private
-to that Cell owner.
+Both operations use `flat/care/receiver/` with one or two ordered sides.
+Prepare checks each logical and physical grant, range and prior boundary.
+Each side covers at most 4096 bytes. Copy requires equal lengths and
+disjoint physical Cells. A linear issued use carries the access specification
+to the receiver. The Cell retains the mapping and one exact receiver identity
+at its independent exception position. Accept validates the entire batch
+before moving any mapping. A rejected batch returns every original input
+to the same receiver under the Turn.
 
-The receiver claims Ready once, executes outside all ordinary Turns, and
-publishes Completed only after its last byte access. Accepted and Executing
-retain the original mappings. Finish matches actual completion and both
-original access identities, returns the mappings, clears both Holding receiver
-links and leaves each Cell at its own Synchronizing boundary.
-If the ordinary settlement fails during lookup or the joint attempt, the
-receiver can replay its exact terminal result for that Flat, ordered sides,
-original round and access identities. Recovery from either side continues
-to use the original receiver.
-
-The accepted DELETE owner can observe its original cursor through
-`retirement_maintenance`. Either Copy side can rediscover the receiver
-and the original pair. A recovery worker can cancel the exact preparation
-or settle a completed operation even after revocation. A qualified worker
-can also run a Ready effect using its original mapping and bounds.
-An Executing effect retains custody until completion. The receiver's terminal
-receipt remains readable after the Holdings and Cells retire, until acknowledged.
-
-`Accessing` records an outstanding exception, not whether an executor is
-currently touching bytes. Its relation to the receiver and physical custody is:
-
-| Cell phase | Receiver state | Original physical mapping |
+| Cell phase | Receiver state | Physical mapping owner |
 | --- | --- | --- |
-| Accessing | Prepared | Retained by Cell |
-| Accessing | Accepted, effect Ready or Executing | Retained by receiver |
-| Accessing | Accepted, effect Completed | Retained by receiver until settlement |
-| Synchronizing at this access ID | Just settled, Completed or Cancelled receipt | Returned to Cell |
+| Accessing | Prepared | Cell |
+| Accessing | Accepted, effect Ready or Executing | Receiver |
+| Accessing | Accepted, effect Completed | Receiver until settlement |
+| Synchronizing at the exact access ID | Just settled, Completed or Cancelled receipt | Cell |
 
-Completion is published with Release ordering after the last byte access;
-settlement observes it with Acquire ordering and matches every original access
-ID. A retained Settled receipt imposes no permanent Cell phase: synchronization,
-another exception, gate exit and retirement can all follow independently.
+The executor claims Ready once and runs outside ordinary Turns. It publishes
+Completed with Release ordering after its last byte access. Settlement
+observes it with Acquire ordering, matches all original sides and registrations,
+returns mappings and clears the receiver links. Either Slot can rediscover
+the whole operation. Recover may cancel an exact preparation or settle a
+completed effect after revocation. Only a qualified executor may run Ready.
+The receiver receipt retains the original Slot, round and access per side
+until acknowledgement, including after the Cells retire.
 
-DELETE discovery also yields the original maintenance request ID from the
-protected Holding. The eventual exit rechecks the exact request, maintenance
-round, content decision and cursor. Once the Cell has been transferred to
-its return position, physical refund can advance independently.
+## Replacement, content history and DELETE
 
-Cell uses the stable address of the original nonzero receiver only for equality
-with the original Cell, round and non-reused access identity. Recovery takes
-the original typed receiver reference from the checked Holding. The address
-token confers no access or recovery authority.
+`flat/conversion.rs` checks exact ordered coverage and the net position
+shortage before conversion. Each Slot issuance spends one generation of the
+Flat-wide nonrenewable budget. A position's local issue count cannot exceed
+that total. If every output still fits that budget, all removed input slots
+are reusable. Each output recomputes its insertion after the preceding tree
+edit. A retained Split result supplies its cuts through the ordered output
+starts. Cell identities retain the exact storage addresses for equality
+checks. They never allow dereferencing an integer. Merge keeps ordered input
+keys, requests, control identities and physical boundaries for exact replay.
 
-## Holding replacement and content history
+`flat/data/` owns the source, decisions and evidence. The original issuer
+offers the full `Spec`. A role alone cannot substitute for the action,
+version and boundary. A declared specification grants no access without
+the original issuance, consent and live receipt. The prepared decision
+records its original residence, including the publication identity. An equal
+version from a different decision is insufficient. Discovery examines at
+most sixteen history positions per call and uses an exact Flat generation
+and next index. Restart after concurrent publication or reuse. A matching
+terminal state and live history authority are needed for acknowledgement.
+The original decision table retains history independently of the Slot.
 
-An insertion preflight supplies the future HeldAt and current tree position
-under the owning Turn. Candidate preparation checks that identity before
-publishing the Cell and Holding. Split and Merge verify exact, ordered inputs
-and output coverage. Each slot's generation advances at most once per
-instance issuance. A successful output-generation preflight proves the
-original input slots can be reused. Replacement checks the net capacity and
-recomputes insertion positions after removing inputs. Split and Merge can
-replay the exact retained receipt after a failure anywhere in the attempt,
-including original Cell and Allocator discovery.
+Returned objects share the same Flat and DELETE storage. The permit type
+distinguishes ordinary publication from a Recoverable group. Both return
+their original parts. Only an ordinary object can start a new ordinary
+publication cycle. The group needs ten consent positions, the issuer,
+its shared Pend pool, the Flat, preparation, retirement, directory, object
+and Root. A nested directory may add one authority, for at most 19 Turns.
+Replaying a successful publication uses only preparation and issuer history.
 
-ContentHistory can scan up to sixteen prepaid ContentIndex slots per call
-under the original Flat and role Turns. The cursor identifies the Flat
-generation and next slot. A read yields the actual retained decision, which
-can be acknowledged only with matching terminal state and live history
-authority. Restart a scan after concurrent publication or reuse to observe
-new generations. Flat retirement uses the original retained count. If all
-history authority disappears while a record remains, DELETE stays Shutting.
+`flat/retirement/` binds the independently prepaid DELETE owner. For a
+Recoverable Flat, `FlatRetirement::with_recovery` claims a separate consent
+target once. Keep this owner through retries and reuse. The borrowed
+`delete_receiver()` permits consent and withdrawal.
+Acceptance checks the appointed installation and settles that grant in
+the same Turn. Ordinary Flats need no extra target. After acceptance the
+tree can only shrink. Each step discovers the current minimum and rechecks
+that exact head in the final Turn. Another valid release may already have
+removed it. A Resident needs the original Preserve decision. A Candidate
+can be withdrawn by its appointed owner. Logical retirement waits for all
+Slots, source binding and history to settle. A transferred Cell can still
+await an independent refund.
 
-## Mapping and Projection transitions
+## Mapping and projection
 
-A Mapping separately records explicit closure, `K` (Projections not yet in
-Removing) and `R` (all retained Projections). The invariant is `0 <= K <= R`.
-Project admission requires both an open Mapping and `K > 0`. Explicit closure
-can coexist with `K > 0` while removal propagates to individual Projections.
+Map checks full containment in an optional Span, or complete disjointness.
+New reservations and final Span release reject overlap with any retained
+Memo. The containing Span therefore remains derivable until the last unlink.
+A Memo stores its byte start. Equal lengths and the surviving View's Cell
+give the original target even during Removing. Every Project and Protect
+must preserve that slice.
 
-`refresh_view` makes that propagation explicit in the internal API. It can
-enter Removing, so it is not a read-only lookup. Public Projection observation
-retains this existing behavior and remains diagnostic, not authority to access
-the Cell or perform a native step. Entering Removing decrements `K` exactly
-once; settlement decrements `R`. Address retirement requires `R == 0`.
+Revocation and source settlement visit Memos using the same circular walk
+as whole-Nest retirement, restricted to the original reservation. Each
+step needs at most two lower-bound searches. Retaining the next address
+on each Span lets a blocked device keep its Memo without starving another
+one. The cursor grants no access. Before any action the original key and
+required authority must still match. Final release checks both layers.
 
-The Projection's committed revision, rights and accepted access are private
-to its transition owner. A Protecting target retains its own pending revision
-and replacement access. Removing preserves any unsettled target as well as
-the committed access until their original effects can be returned. Native
-custody remains with the Context's effect storage throughout that process.
+The Memo's membership list counts all retained Views, R. The removing subset
+gives the remaining admitted count K by subtraction. Explicit closure and
+K are independent. After the initial View, Project requires an open Memo
+and K greater than zero. `refresh_view` can propagate closure and enter
+Removing. Only the first withdrawal contributes to the subset. Unlink
+decrements both the subset and R after native settlement. Removing can
+retain the committed access and a pending replacement. Independent source
+exclusions can survive the last View and its Deck.
+
+The original Flat Slot is the live recovery publication. A bound Span and
+retained View prevent replacement of that content. Admission rechecks the
+page, publication, physical slice and both original roles. A recovery request
+keeps its own result until acknowledgement, including the two local Memo and
+View keys with generations, the original Deck, input and observed revision.
+A subsequent Protect can change the current revision. Removing the View
+cannot erase a receipt. Request reuse and the number of recovered Memos
+are separately limited by the same supplied capacity. Request allocation
+takes the first free-chain entry, including the most recently returned one.
+Retries change only the attempt and preserve the request's observers.
 
 ## Bounded storage and Turns
 
-Zero uses at most nine locks. Copy uses at most seventeen with two disjoint
-depth-four logical grants at independent positions and both physical grant
-positions. Each byte grant comes from the originating Cell construction's
-direct authorization. Effect recovery uses at most five locks and needs the
-original Flat and Cell positions and receiver. No per-access allocation is
-required.
+The following are prepaid workspace capacities. Identical protection items
+can coincide. Pins retain stable positions independently of Turn nodes.
+For the current depth limit of four, a holding reserves seven nodes and four
+pins. A consent receipt reserves four nodes and one pin.
 
-Holding lookup and updates use the prepaid sparse tree. Split checks one
-input and up to 32 outputs, and Merge checks up to 32 inputs and one output.
-Each output recomputes its insertion using the modified tree under the same
-Flat Turn. The split and merge workspaces cover up to 48 and 234 distinct
-nodes respectively, including disjoint depth-four authorization paths.
-DELETE maintenance discovery uses three nodes. Its Resident exit uses up to
-six, and the independent Cell return uses three.
-
-The following historical RV64 layout comparison was recorded from the
-compiler's type-size output. Sizes are bytes under that measurement's target
-configuration.
-
-| Type | `44d0f217` | Recorded RV64 result |
+| Operation | Turn nodes | Pins |
 | --- | ---: | ---: |
-| Holding | 200 | 232 |
-| MaintenanceRequest | 264 | 248 |
-| Zero receiver | 312 | 296 |
-| Copy receiver | 600 | 568 |
-| CellSlot | 592 | 432 |
-| AccessStore | 176 | 168 |
-| AccessRecord | 96 | 96 |
+| Ordinary pair admission or Zero preparation | 17 | 8 |
+| Copy preparation | 33 | 16 |
+| Zero / Copy settlement or effect recovery | 5 / 9 | 1 / 2 |
+| Split / Merge with up to 32 parts | 52 / 300 | 8 / 132 |
+| DELETE acceptance / maintenance discovery / ordinary handoff | 6 / 3 / 5 | 1 / 0 / 0 |
+| Controlled / DELETE Resident exit | 16 / 9 | 3 / 1 |
+| Recovery request admission | 23 | 10 |
+| Ordinary / Resident / recovered CPU mapping | 17 / 26 / 39 | 8 / 10 / 18 |
+| Content history discovery | 5 | 1 |
 
-Index encapsulation changes the RV64 FlatSlot from 224 to 232 bytes. The
-resident DELETE record and return storage together remain 960 bytes. Its
-maintenance observation grows from 128 to 144 bytes to include the original
-request ID. ContentIndex remains 72 bytes. History cursor and result values
-are 24 and 208 bytes and live in caller storage.
+Scope and generation checks and known table positions take constant work.
+Interval lookup and conflict checks use the corresponding balanced tree.
+A retained View unlinks from its two membership lists in constant work.
+Publication and final Memo removal can also visit the Span tree. Lookup by
+source on a Deck walks that Deck's links. For dispatch, check draining
+owners first, then the original source generation, then the matching Link.
+A stale source needs no list walk. One held Turn covers the parent gates,
+Link, qualification and installation. A shared offer borrows the prefix
+of caller scratch that it completely overwrote. Keep one count in the
+counted profile or the exact Unit positions in a tracked snapshot. Native
+and logical Peer positions have equal capacity but distinct return duties.
+A return between reap and a new offer still needs the original Link.
+
+Discovery by Span can scan all prepaid request positions. The bound
+on one step does not limit the number of attempts needed for a busy
+native effect, revoked grant or late reader.
 
 ## Executable RAM publication
 
@@ -294,9 +310,41 @@ and continuous grant ancestry under joint protection. Work claimed before
 closure remains covered by the original access. A late completion advances
 retirement if closure won. `unproject` checks the exact projection and current
 committed revision under the Nest Turn. Additional execution and device
-Contexts use their actual typed custody and admission qualifications. Their
-effect storage and directory generations retain each original view through
-removal; one Context's progress does not stand in for another's settlement.
+Contexts use their actual typed custody and admission qualifications. Each
+original View stays in its directory until its own removal settles. It
+stores an optional local slot. The retained Deck identifies the provider.
+
+An internal provider keeps each private translation with its exact UseId in
+the prepaid position. Failed cancellation retains the remaining native
+claims there. Joint admission replaces the request with the original ViewId.
+An idle device can instead keep the exclusive borrow from capacity check
+through joint publication, so rejection leaves its position vacant.
+The provider returns the actual slot at the handoff. A deferred
+activation must keep one. A completed idle publication also supplies one,
+while a fixed mapping completes without any leaf slot.
+
+The permanent CPU owner keeps a private position in its borrow of the
+effect table. Temporary device borrows pay for no private position.
+After cancellation stalls the provider can still be withdrawing a
+different published View. Either can finish first. New preparations
+stay blocked until both obligations end.
+
+An editor verifies the slot and ViewId and borrows the native material in
+place. The retained slot and edit direction survive a pending or failed
+poll. The slot cannot be reused while the edit is outstanding. A retry can
+recover its exact owner there. Reuse with a new ViewId rejects old evidence.
+The provider retains one editing position per independent usage. Shared
+native evidence and the logical revision still need their own checks.
+
+A device position holds the exact ViewId and an optional original leaf.
+Commands take their range from the leaf. An idle device cannot revise
+access in place. The retained first revision has the original rights and
+qualification. The Memo's byte interval and the accepted Cell access
+identify its physical extent. Recheck the owner, interval, rights and
+native address before withdrawal. On native refusal the same leaf stays
+in its position. After a successful unmap the position stays occupied
+without a leaf until logical settlement succeeds. A retry reconstructs
+the same terms under protection without removing a descriptor twice.
 
 The dedicated Cell adapter checks the original issuer, allocation layout,
 Cell slot and TableStore generation under one Turn. It publishes the
@@ -325,9 +373,10 @@ Retirement retains one pending original page and allocator receipt at a time.
 Supply retains at most two root publications and needs no new allocation to
 finish an accepted publication.
 
-The recorded RV64 compiler layout is 264 bytes per `TableStore`, 200 per node,
+The RV64 release layout for the internal Cell adapter with
+`nightly-2026-11-25` is 240 bytes per `TableStore`, 176 per node,
 40 per branch slot and 280 per retirement cursor, including its 256-byte
-pending refund position. `Usage` is 792 bytes, including the 192-byte
-two-root supply slot and 128-byte prune slot. The Cell adapter's 160-byte
-prepared page and 88-byte accepted page occupy alternative states in the node.
+pending refund position. `Usage` is 856 bytes, including the 192-byte
+two-root supply slot and 128-byte prune slot. The Cell adapter's 88-byte
+prepared page and 64-byte accepted page occupy alternative states in the node.
 The physical table pages and Cell slots remain independently supplied.

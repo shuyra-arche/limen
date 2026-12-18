@@ -3,7 +3,7 @@
 use crate::basis::room::{Occupancy, PreparedLeave};
 use metal::processor::treaty::Continuation;
 
-use super::{End, Error, Execution, Phase, Units};
+use super::{End, Error, Execution, Units};
 
 // A profile without native User entry has no intrinsic Exit supplier.
 // Do not grow its ordinary Unit material for an unreachable request.
@@ -40,10 +40,7 @@ impl<Binding: 'static> Units<Binding> {
     /// End; otherwise this handoff selects Returned on the original Unit.
     pub(crate) fn handoff_exit(&mut self, original: Occupancy) -> Result<(), Error> {
         let unit = self.unit(original.unit())?;
-        let Execution::Held {
-            material, phase, ..
-        } = &mut unit.execution
-        else {
+        let Execution::Pending((_, material, cause)) = &mut unit.execution else {
             return Err(Error::Gone);
         };
         let slot = material.exit.first_mut().ok_or(Error::Gone)?;
@@ -54,7 +51,7 @@ impl<Binding: 'static> Units<Binding> {
             return Err(Error::Gone);
         }
         let intent = slot.take().expect("original Exit intent");
-        if matches!(phase, Phase::Living) {
+        if cause.is_none() {
             unit.begin_end(End::Returned {
                 value: intent.value,
             })

@@ -46,4 +46,30 @@ for contract in receiver role mapping material grant mapping-move material-move 
         exit 1
     fi
 done
+# Each group exercises several independent substitutions. Every expression
+# must be refused for its intended reason, even if the other ones still fail.
+for group in management:E0308:5 unsealed:E0624:5 issuer-move:E0382:2 \
+    evidence-authority:E0624:2 evidence-terms:E0308:3 \
+    receipt-kinds:E0308:4 receipt-fields:E0616:2 receipt-access:E0624:4 \
+    position-roles:E0308:5 position-keys:E0616:2 position-issuers:E0624:5 \
+    nest-authority:E0308:3 entries:E0308:12 entry-keys:E0624:4 view-observation:E0616:3 \
+    discovery:E0308:3 cursor:E0624:2 ticket:E0308:2 action:E0599:2 request:E0616:4 issuer:E0624:5 wrong-storage:E0308:13 \
+    fields:E0616:7 table:E0624:2 grant:E0599:3 returned:E0308:2 republish:E0599:1 notice:E0616:3 \
+    cage-custody:E0308:6 cage-custody-move:E0382:3 \
+    cage-authority:E0308:3 cage-key:E0624:1 cage-roles:E0308:4 copy-ids:E0308:2 copy-fields:E0616:3 copy-terms:E0616:4 group-roles:E0308:4 \
+    room-roles:E0308:2 fault-roles:E0308:4 fault-move:E0382:2 native-source:E0616:2 \
+    native-issuer:E0624:3 native-position:E0308:2 \
+    peer-fields:E0616:4 peer-reuse:E0499:1 peer-length:E0308:1; do
+    IFS=: read -r contract expected count <<<"$group"
+    if "${compile[@]}" --cfg "contract=\"basis-$contract\"" 2>"$scratch/errors.jsonl"; then
+        printf 'Basis contract %s unexpectedly compiled\n' "$contract" >&2
+        exit 1
+    fi
+    if ! jq -es --arg code "$expected" --argjson count "$count" '
+        [.[] | select(.level == "error" and .code != null) | .code.code]
+        | length == $count and all(. == $code)' "$scratch/errors.jsonl" >/dev/null; then
+        cat "$scratch/errors.jsonl" >&2
+        exit 1
+    fi
+done
 printf 'Boot compiler contracts passed on %s\n' "$target"

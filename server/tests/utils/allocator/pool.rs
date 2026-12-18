@@ -1022,7 +1022,7 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
     );
     assert_eq!(
         pool.release_destroyed(&mut cursor, 1),
-        Ok(ReleaseProgress::Released)
+        Ok(ReleaseProgress::Found(()))
     );
     pool.reserve(&mut reserved).unwrap();
     reserved
@@ -1294,8 +1294,9 @@ fn reserved_turn_contribution_survives_ordinary_reference_saturation() {
 fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     use crate::utils::allocator::treaty::{
         Error as SourceError,
-        pool::{ManagedCursor, ManagedDiscovery, StablePhase},
+        pool::{SlotCursor, StablePhase},
     };
+    use crate::utils::index::Discovery;
 
     let [mut material, _] = supplies();
     let mut directory = [GroupSlot::<Stable<TurnLock<u32>>>::EMPTY];
@@ -1317,28 +1318,28 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
         .unwrap();
     let key = locator.key();
     let reference = retain(|| locator.resolve());
-    let mut cursor = ManagedCursor::default();
+    let mut cursor = SlotCursor::default();
     assert!(matches!(
         pool.discover_managed(&mut cursor, 0, |_, _| true),
-        Ok(ManagedDiscovery::More)
+        Ok(Discovery::More)
     ));
     assert!(matches!(
         pool.discover_managed(&mut cursor, 1, |_, _| true),
-        Ok(ManagedDiscovery::Found(found)) if found == key
+        Ok(Discovery::Found(found)) if found == key
     ));
     assert!(matches!(
         pool.discover_managed(&mut cursor, 1, |_, _| true),
-        Ok(ManagedDiscovery::More)
+        Ok(Discovery::More)
     ));
     let mut ended = false;
     for _ in 0..=free {
         match pool.discover_managed(&mut cursor, 1, |_, _| true).unwrap() {
-            ManagedDiscovery::More => {}
-            ManagedDiscovery::End => {
+            Discovery::More => {}
+            Discovery::End => {
                 ended = true;
                 break;
             }
-            ManagedDiscovery::Found(_) => panic!("the pass must not repeat its candidate"),
+            Discovery::Found(_) => panic!("the pass must not repeat its candidate"),
         }
     }
     assert!(ended);
@@ -1404,7 +1405,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     assert_eq!(pool.resolve_key(key).err(), Some(Error::Stale));
     assert!(matches!(
         pool.discover_managed(&mut cursor, 64, |_, phase| phase == StablePhase::Detached),
-        Ok(ManagedDiscovery::Found(found)) if found == key
+        Ok(Discovery::Found(found)) if found == key
     ));
     assert_eq!(pool.shut(group), Err(Error::Busy));
     assert_eq!(pool.capacity().unwrap().free, free - 1);
@@ -1518,7 +1519,7 @@ fn managed_detachment_requires_the_exact_pin_and_all_ordinary_borrows_returned()
         Ok(StablePhase::Detached)
     );
     assert_eq!(pool.resolve_key(key).err(), Some(Error::Stale));
-    assert_eq!(pool.take_managed(key).unwrap().into_inner(), 7);
+    assert_eq!(*pool.take_managed(key).unwrap().get_mut(), 7);
 
     let key = second.key();
     let mut plan = work.plan_with_pins(&mut pins);
@@ -1531,7 +1532,7 @@ fn managed_detachment_requires_the_exact_pin_and_all_ordinary_borrows_returned()
         pool.detach_managed_held(held, key).unwrap();
     })
     .unwrap();
-    assert_eq!(pool.take_managed(key).unwrap().into_inner(), 13);
+    assert_eq!(*pool.take_managed(key).unwrap().get_mut(), 13);
     assert_eq!(pool.capacity().unwrap().free, free);
     pool.shut(group).unwrap();
     unsafe { pool.begin_return(group, Fast) }.unwrap();
@@ -1756,7 +1757,7 @@ fn recovery_releases_an_ordinary_object_after_its_destroyer_exits() {
     assert_eq!(pool.capacity().unwrap().free, slots - 1);
     assert_eq!(
         pool.release_destroyed(&mut ReleaseCursor::default(), 1),
-        Ok(ReleaseProgress::Released)
+        Ok(ReleaseProgress::Found(()))
     );
     assert_eq!(pool.capacity().unwrap().free, slots);
     assert_eq!(drops.load(Relaxed), 1);
@@ -1808,13 +1809,27 @@ fn a_direct_completion_beyond_the_scan_budget_cannot_release_a_later_object() {
     assert_eq!(original, address);
     let mut cursor = ReleaseCursor::default();
     assert_eq!(
-        pool.release_destroyed(&mut cursor, 64),
+        pool.release_destroyed(&mut cursor, usize::MAX),
         Ok(ReleaseProgress::More)
     );
+    assert_eq!(cursor.position(), 64);
+    let mut earlier = cursor;
+    assert_eq!(
+        pool.release_destroyed(&mut cursor, 0),
+        Ok(ReleaseProgress::More)
+    );
+    assert_eq!(cursor, earlier);
     assert_eq!(
         pool.release_destroyed(&mut cursor, 1),
-        Ok(ReleaseProgress::Released)
+        Ok(ReleaseProgress::Found(()))
     );
+    // A copied scan position confers no second release of the same slot.
+    assert_eq!(
+        pool.release_destroyed(&mut earlier, 1),
+        Ok(ReleaseProgress::More)
+    );
+    assert_eq!(cursor, earlier);
+    assert_eq!(pool.capacity().unwrap().free, slots - 64);
     let (reused, current) = destroy();
     assert_eq!(reused, address);
     let (old, error) = old.release().err().unwrap();
@@ -2089,7 +2104,7 @@ fn retired_group_history_is_independent_of_runtime_directory_reuse() {
 #[test]
 fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     use crate::basis::{
-        cage::{CageBind, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
+        cage::{CageId, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
         pend::{
             self, HoldingSlot, PreparedUse, RecordCursor, RecordDiscovery, RetirementProgress,
             RootSupply, SweepProgress, UseTarget,
@@ -2099,7 +2114,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     use std::boxed::Box;
 
     crate::utils::sync::local::supply::<7>();
-    let funding = fund_pend_pool::<CageBind>();
+    let funding = fund_pend_pool::<CageId>();
     let supply = funding.supply;
     let pool = funding.edges;
     let capacity = pool.capacity().unwrap().free;
@@ -2151,7 +2166,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     derived.release().unwrap();
     assert_eq!(
         supply.advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
-        Ok(RetirementProgress::Reclaimed(original))
+        Ok(RetirementProgress::Found(original))
     );
     assert_eq!(pool.capacity().unwrap().free, 1);
 
@@ -2176,7 +2191,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
             Err(pend::Error::Pool(Error::Full))
         );
         assert!(matches!(
-            first.prepare_use_after(held, target, 1),
+            first.prepare_use_after(held, target, core::iter::once(&left)),
             Err(pend::Error::Pool(Error::Full))
         ));
     })
@@ -2240,7 +2255,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     derived.release().unwrap();
     assert_eq!(
         supply.advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
-        Ok(RetirementProgress::Reclaimed(derived.pend_id()))
+        Ok(RetirementProgress::Found(derived.pend_id()))
     );
     assert_eq!(pool.capacity().unwrap().free, 1);
 
@@ -2265,7 +2280,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
 #[test]
 fn compact_pend_and_relationship_material_have_independent_real_supply() {
     use crate::basis::{
-        cage::{CageBind, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
+        cage::{CageId, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
         cell::CellPermit,
         pend::{
             self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
@@ -2283,7 +2298,7 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     assert!(Geometry::of::<Stable<Pend<CellPermit>>>(PAGE).is_ok());
 
     let ([mut records, mut edges], _) = supply();
-    let record_directory = Box::leak(Box::new([GroupSlot::<Stable<Pend<CageBind>>>::EMPTY]));
+    let record_directory = Box::leak(Box::new([GroupSlot::<Stable<Pend<CageId>>>::EMPTY]));
     let edge_directory = Box::leak(Box::new([GroupSlot::<EdgeMaterial>::EMPTY]));
     let record_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
     let edge_page = Box::leak(Box::new(Page([MaybeUninit::uninit(); PAGE])));
@@ -2393,7 +2408,7 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     assert_eq!(discovered.pend_id(), second.pend_id());
     assert_eq!(
         supply.advance_child_reclamation(&mut pend::RecordCursor::default(), 64, Fast),
-        Ok(pend::RetirementProgress::Reclaimed(second.pend_id()))
+        Ok(pend::RetirementProgress::Found(second.pend_id()))
     );
     assert_eq!(discovered.reclaim(Fast), Err(pend::Error::Receiver));
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);

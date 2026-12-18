@@ -2,30 +2,52 @@
 use super::{AdoptedUse, UseCandidate, physical};
 use crate::basis::cell::{Error, Rights, UseConsumer};
 use core::ptr;
-use metal::model::PhysicalRange;
+use metal::model::{ByteRange, PhysicalRange};
 
 impl AdoptedUse {
+    fn original<'a>(
+        &self,
+        held: &'a mut crate::basis::cell::CellTurn<'_>,
+        owner: UseConsumer,
+    ) -> Result<(&'a super::super::UseRecord, PhysicalRange), Error> {
+        let key = self.access.position(held)?;
+        let slot = held.state.general_mut()?;
+        let base = slot.record()?.plot.physical().start();
+        let record = slot.uses.accepted(key, owner)?;
+        Ok((record, physical(base, record.range)?))
+    }
+
     fn original_locked<'a>(
         &self,
         held: &'a mut crate::basis::cell::CellTurn<'_>,
         owner: UseConsumer,
         extent: PhysicalRange,
-    ) -> Result<&'a crate::basis::cell::UseRecord<super::super::record::UseState>, Error> {
-        if !ptr::eq(held.slot, self.slot) {
-            return Err(Error::Scope);
-        }
-        let state = &mut *held.state;
-        let id = self.access.id;
-        if state.generation != Some(id.0.scope().generation) {
-            return Err(Error::Scope);
-        }
-        let slot = state.general_mut()?;
-        let base = slot.record()?.plot.physical().start();
-        let record = slot.uses.accepted(&self.access, owner)?;
-        if physical(base, record.range)? != extent {
+    ) -> Result<&'a super::super::UseRecord, Error> {
+        let (record, original) = self.original(held, owner)?;
+        if original != extent {
             return Err(Error::Scope);
         }
         Ok(record)
+    }
+
+    /// A retained consumer may recover its original physical extent from
+    /// the exact Cell, byte interval and unchanged access. Check these
+    /// before allowing any native handoff to use the recovered evidence.
+    pub(in crate::basis) fn original_extent(
+        &self,
+        held: &mut crate::basis::cell::CellTurn<'_>,
+        owner: UseConsumer,
+        bytes: ByteRange,
+        rights: Rights,
+    ) -> Result<PhysicalRange, Error> {
+        let (record, extent) = self.original(held, owner)?;
+        if record.range != bytes {
+            return Err(Error::Scope);
+        }
+        if record.rights != rights {
+            return Err(Error::Access);
+        }
+        Ok(extent)
     }
 
     /// Validate the original accepted use and, for widening, match the
@@ -44,7 +66,7 @@ impl AdoptedUse {
             return Err(Error::Access);
         }
         if let Some(input) = replacement
-            && (!ptr::eq(self.slot, input.slot)
+            && (!ptr::eq(self.slot(), input.slot)
                 || self.id().0.scope() != input.id.0.scope()
                 || self.id() == input.id
                 || record.range != input.range
@@ -63,7 +85,13 @@ impl AdoptedUse {
         extent: PhysicalRange,
     ) -> Result<(), Error> {
         self.original_locked(held, owner, extent)?;
-        held.state.general_mut()?.uses.narrow(self.id())
+        held.state
+            .general_mut()?
+            .uses
+            .entries
+            .get_mut(self.access.key)
+            .ok_or(Error::Scope)?
+            .narrow()
     }
 
     fn check_pair(
@@ -73,7 +101,7 @@ impl AdoptedUse {
         replacement: &Self,
         extent: PhysicalRange,
     ) -> Result<Rights, Error> {
-        if !ptr::eq(self.slot, replacement.slot)
+        if !ptr::eq(self.slot(), replacement.slot())
             || self.id().0.scope() != replacement.id().0.scope()
             || self.id() == replacement.id()
         {
@@ -92,12 +120,12 @@ impl AdoptedUse {
     }
 
     fn settle(&self, held: &mut crate::basis::cell::CellTurn<'_>) {
-        let id = self.access.id;
+        let key = self.access.position(held).expect("validated Cell");
         let store = held
             .state
             .general_mut()
             .expect("validated general access store");
-        store.uses.settle(id);
+        store.uses.settle(key);
     }
 
     /// Settle the old access after the consumer installs its replacement.

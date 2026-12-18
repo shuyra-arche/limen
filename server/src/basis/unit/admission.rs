@@ -1,7 +1,7 @@
 //! First-admission restrictions belong to the exact living Unit. The
 //! ordinary and delayed paths borrow the same original binding under Turn.
 use super::{Error, KernelBinding, PoolState, UnitId};
-use crate::basis::room::{AdmissionId, Class, Processors};
+use crate::basis::room::{AdmissionId, FundId, Processors};
 use core::{
     num::NonZeroU64,
     sync::atomic::{AtomicU64, Ordering},
@@ -24,13 +24,13 @@ impl FirstAdmission {
 pub(crate) struct Submission<'a> {
     unit: UnitId,
     processors: Processors,
-    class: Class,
+    fund: Option<FundId>,
     original: &'a mut Option<&'static FirstAdmission>,
 }
 
 impl Submission<'_> {
-    pub(in crate::basis) fn placement(&self) -> (UnitId, Processors, Class) {
-        (self.unit, self.processors, self.class)
+    pub(in crate::basis) fn placement(&self) -> (UnitId, Processors, Option<FundId>) {
+        (self.unit, self.processors, self.fund)
     }
     pub(in crate::basis) fn commit(self, admission: AdmissionId) {
         if let Some(first) = self.original.take() {
@@ -70,7 +70,7 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
             Submission {
                 unit,
                 processors,
-                class: binding.class,
+                fund: binding.fund,
                 original: &mut binding.first,
             },
             &mut binding.entry,

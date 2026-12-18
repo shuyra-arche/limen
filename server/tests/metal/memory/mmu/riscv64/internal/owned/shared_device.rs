@@ -53,7 +53,7 @@ pub(super) fn check(
     let access = CPU_ACCESS.prepare(cpu, bytes, request, Fast).unwrap();
     let inline = unsafe {
         owner.map(
-            Placement::Standalone,
+            None,
             InternalAddress::new(ADDRESS),
             &CPU_ACCESS,
             access,
@@ -118,12 +118,12 @@ pub(super) fn check(
             .locate(owner.id())
             .advance_revoke(&sweep, Fast)
             .unwrap();
-        if owner.nest().observe_view(projected_view).unwrap().phase == nest::ViewPhase::Removing {
+        if owner.nest().observe_view(projected_view).unwrap().phase() == nest::ViewPhase::Removing {
             break;
         }
     }
     assert_eq!(
-        owner.nest().observe_view(projected_view).unwrap().phase,
+        owner.nest().observe_view(projected_view).unwrap().phase(),
         nest::ViewPhase::Removing
     );
     // A revoked physical use still owns the descriptor and the accepted
@@ -165,7 +165,7 @@ pub(super) fn check(
         .reclaim(Fast)
         .unwrap();
     assert_eq!(
-        owner.nest().observe_view(inline).unwrap().phase,
+        owner.nest().observe_view(inline).unwrap().phase(),
         nest::ViewPhase::Active
     );
     assert_eq!(

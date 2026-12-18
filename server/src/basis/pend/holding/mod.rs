@@ -197,14 +197,18 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.pend.prepare_use(held, target)
     }
 
-    pub(crate) fn prepare_use_after(
+    /// Count only earlier edges on this exact branch. Peers on the same
+    /// physical pool have their own ordinal spaces.
+    pub(crate) fn prepare_use_after<'a>(
         self,
         held: &mut TurnAccess<'_>,
         target: UseTarget,
-        earlier: usize,
+        earlier: impl Iterator<Item = &'a PreparedUse>,
     ) -> Result<PreparedUse, Error> {
         self.resolve(held)?;
-        self.pend.prepare_use_after(held, target, earlier)
+        let branch = self.pend_id();
+        let count = earlier.filter(|edge| edge.pend_id() == branch).count();
+        self.pend.prepare_use_after(held, target, count)
     }
 }
 

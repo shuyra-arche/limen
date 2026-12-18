@@ -2,8 +2,8 @@
 
 use super::usage::GeneralUses;
 use crate::basis::cell::{
-    Admission, CellId, CellLocator, CellStorage, Error, GeneralMaterial, Generation, TurnAccess,
-    UseId, conversion::ConversionSource,
+    Admission, CellId, CellLocator, CellStorage, Error, GeneralMaterial, Generation, Key,
+    TurnAccess, UseId,
 };
 
 pub(in crate::basis) mod usage;
@@ -15,7 +15,19 @@ use crate::basis::pend::HoldingIdentity;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CareId {
     pub(in crate::basis::cell) cell: CellId,
-    round: Generation,
+    pub(super) round: Generation,
+}
+
+impl CareId {
+    // The round already identifies the Cell. An access in its history
+    // still needs its exact local position and generation.
+    pub(in crate::basis) fn position(self, access: UseId) -> Option<Key<()>> {
+        self.cell.position(access)
+    }
+
+    pub(in crate::basis) fn access(self, position: Key<()>) -> UseId {
+        self.cell.access(position)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,17 +89,18 @@ impl CareObservation {
     }
 }
 
-/// Progress between exception uses. An outstanding use is discovered from its
-/// independent prepaid exception slot and keeps its exact receiver and generation.
+/// Between exceptions only the initial boundary must be distinguished
+/// from a settled access. Exactly one access can advance the position and
+/// then hides the old boundary until it settles in this same round.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum RoundProgress {
     Draining { next: usize },
-    Synchronizing { after: Option<UseId> },
-    Quiescent { after: Option<UseId> },
+    Synchronizing { after_access: bool },
+    Quiescent { after_access: bool },
 }
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis::cell) struct Care {
-    pub(in crate::basis::cell) id: CareId,
     mode: CareMode,
     progress: RoundProgress,
     current: HoldingIdentity,
@@ -95,27 +108,31 @@ pub(in crate::basis::cell) struct Care {
 
 /// The original, validated round and the only local facts used by Care.
 struct Maintained<'a> {
+    cell: CellId,
     care: &'a mut Care,
     material: &'a mut GeneralMaterial,
     uses: &'a mut GeneralUses,
 }
 
-fn phase(care: &Care, uses: &GeneralUses) -> CarePhase {
-    if let Some(exception) = uses.exception.current() {
-        return CarePhase::Accessing {
-            access: exception.id(),
-        };
+fn phase(cell: CellId, care: &Care, uses: &GeneralUses) -> CarePhase {
+    let last = || uses.last_exception(cell);
+    if uses.exception.state.is_some() {
+        return CarePhase::Accessing { access: last() };
     }
     match care.progress {
         RoundProgress::Draining { next } => CarePhase::Draining { next },
-        RoundProgress::Synchronizing { after } => CarePhase::Synchronizing { after },
-        RoundProgress::Quiescent { after } => CarePhase::Quiescent { after },
+        RoundProgress::Synchronizing { after_access } => CarePhase::Synchronizing {
+            after: after_access.then(last),
+        },
+        RoundProgress::Quiescent { after_access } => CarePhase::Quiescent {
+            after: after_access.then(last),
+        },
     }
 }
 
 impl Maintained<'_> {
     fn phase(&self) -> CarePhase {
-        phase(self.care, self.uses)
+        phase(self.cell, self.care, self.uses)
     }
 
     fn check_control(&self, current: HoldingIdentity) -> Result<(), Error> {
@@ -134,13 +151,17 @@ impl CellStorage {
         id: CareId,
     ) -> Result<Maintained<'a>, Error> {
         let state = held.access(&self.0).expect("original Cell");
-        if state.generation != Some(id.cell.generation) {
+        if !id.cell.names_storage(self) || state.generation != Some(id.cell.generation) {
             return Err(Error::Scope);
         }
         let slot = state.general_mut()?;
         let record = slot.record.as_mut().ok_or(Error::Scope)?;
-        match &mut record.admission {
-            Admission::Maintaining(care) if care.id == id => Ok(Maintained {
+        if record.admission.generation != Some(id.round) {
+            return Err(Error::Scope);
+        }
+        match &mut record.admission.state {
+            Admission::Maintaining(care) => Ok(Maintained {
+                cell: id.cell,
                 care,
                 material: &mut record.storage,
                 uses: &mut slot.uses,
@@ -175,14 +196,12 @@ impl Care {
         Ok(())
     }
 
-    pub(in crate::basis::cell) fn initial(cell: CellId, current: HoldingIdentity) -> Self {
+    pub(super) fn initial(current: HoldingIdentity) -> Self {
         Self {
-            id: CareId {
-                cell,
-                round: Generation::FIRST,
-            },
             mode: CareMode::ReadWrite,
-            progress: RoundProgress::Quiescent { after: None },
+            progress: RoundProgress::Quiescent {
+                after_access: false,
+            },
             current,
         }
     }
@@ -206,24 +225,24 @@ impl CellLocator {
         self.check_open(held)?;
         let state = held.access(&self.slot.0).expect("original Cell");
         let slot = state.general_mut()?;
-        slot.uses.exception.next()?;
+        slot.uses.next_exception()?;
         let record = slot.record_mut()?;
         if !matches!(record.storage, GeneralMaterial::Retained(_)) {
             return Err(Error::Access);
         }
-        let round = Generation::next(record.last_care).ok_or(Error::Exhausted)?;
-        let id = CareId {
-            cell: self.id,
+        let round = record.admission.next_generation().ok_or(Error::Exhausted)?;
+        record.admission.advance(
             round,
-        };
-        record.last_care = Some(round);
-        record.admission = Admission::Maintaining(Care {
-            id,
-            mode,
-            progress: RoundProgress::Draining { next: 0 },
-            current,
-        });
-        Ok(id)
+            Admission::Maintaining(Care {
+                mode,
+                progress: RoundProgress::Draining { next: 0 },
+                current,
+            }),
+        );
+        Ok(CareId {
+            cell: self.id(),
+            round,
+        })
     }
 
     pub(in crate::basis) fn check_maintenance_control(
@@ -235,16 +254,19 @@ impl CellLocator {
         self.maintained(held, id)?.check_control(current)
     }
 
+    /// Flat consumes the original successor's consent under this same
+    /// Turn. Only this transition can change the controller of a live round.
     pub(in crate::basis) fn takeover_maintenance(
         self,
         held: &mut TurnAccess<'_>,
         id: CareId,
-        current: HoldingIdentity,
         successor: HoldingIdentity,
     ) -> Result<(), Error> {
         let state = self.maintained(held, id)?;
-        state.check_control(current)?;
-        if state.uses.exception.current().is_some() {
+        if state.care.current == successor {
+            return Err(Error::Scope);
+        }
+        if state.uses.exception.state.is_some() {
             return Err(Error::Access);
         }
         state.care.current = successor;
@@ -256,7 +278,7 @@ impl CellLocator {
         held: &'a mut TurnAccess<'_>,
         id: CareId,
     ) -> Result<Maintained<'a>, Error> {
-        if self.id != id.cell {
+        if self.id() != id.cell {
             return Err(Error::Scope);
         }
         self.slot.maintained(held, id)
@@ -293,7 +315,9 @@ impl CellLocator {
     ) -> Result<CarePhase, Error> {
         let state = self.maintained(held, id)?;
         if matches!(state.phase(), CarePhase::Draining { .. }) && state.uses.is_empty() {
-            state.care.progress = RoundProgress::Synchronizing { after: None };
+            state.care.progress = RoundProgress::Synchronizing {
+                after_access: false,
+            };
         }
         Ok(state.phase())
     }
@@ -317,7 +341,9 @@ impl CellLocator {
         }
         match state.phase() {
             CarePhase::Synchronizing { after: original } if original == after => {
-                state.care.progress = RoundProgress::Quiescent { after };
+                state.care.progress = RoundProgress::Quiescent {
+                    after_access: after.is_some(),
+                };
                 Ok(CarePhase::Quiescent { after })
             }
             CarePhase::Quiescent { after: original } if original == after => {
@@ -334,13 +360,21 @@ impl CellLocator {
         held: &mut TurnAccess<'_>,
     ) -> Result<Option<(CareId, CarePhase)>, Error> {
         let state = held.access(&self.slot.0).expect("original Cell");
-        if state.generation != Some(self.id.generation) {
+        if state.generation != Some(self.generation) {
             return Err(Error::Scope);
         }
         let slot = state.general()?;
-        match slot.record()?.admission {
+        let gate = &slot.record()?.admission;
+        match &gate.state {
             Admission::Maintaining(maintenance) => {
-                Ok(Some((maintenance.id, phase(&maintenance, &slot.uses))))
+                let round = gate.generation.expect("active maintenance round");
+                Ok(Some((
+                    CareId {
+                        cell: self.id(),
+                        round,
+                    },
+                    phase(self.id(), maintenance, &slot.uses),
+                )))
             }
             Admission::Open | Admission::Shut => Ok(None),
         }
@@ -378,28 +412,10 @@ impl CellLocator {
             .general_mut()
             .and_then(|slot| slot.record_mut())
             .expect("preflighted physical exit");
-        record.admission = match exit {
+        record.admission.state = match exit {
             CareExit::Open => Admission::Open,
             CareExit::Shut => Admission::Shut,
         };
         Ok(())
-    }
-
-    pub(in crate::basis::cell) fn check_conversion(
-        self,
-        held: &mut TurnAccess<'_>,
-        source: ConversionSource,
-    ) -> Result<(), Error> {
-        self.check_maintenance_control(held, source.round, source.control)?;
-        self.check_maintenance_exit(held, source.round, source.after)
-    }
-
-    pub(in crate::basis::cell) fn finish_conversion(
-        self,
-        held: &mut TurnAccess<'_>,
-        source: ConversionSource,
-    ) {
-        self.finish_maintenance_exit(held, source.round, source.after, CareExit::Shut)
-            .expect("preflighted conversion boundary remains protected");
     }
 }

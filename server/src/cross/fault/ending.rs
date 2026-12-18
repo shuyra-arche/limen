@@ -4,7 +4,7 @@ use crate::cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers};
 use {
     crate::{
         basis::{
-            nest::{self, DeckLocator, RecoveryAddress, SpanId, SpanPhase},
+            nest::{self, DeckId, RecoveryAddress, SpanId, SpanPhase},
             room::LeaveDestination,
             sign::{Sign, SignId},
             unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
@@ -30,16 +30,15 @@ pub(super) fn fault_end(report: PageFaultReport, reason: FaultReason) -> End {
 
 pub(super) fn source_shut(
     held: &mut TurnAccess<'_>,
-    binding: DeckLocator,
+    binding: DeckId,
     span: SpanId,
 ) -> Result<bool, Error> {
-    if span.0.scope() != binding.id() {
+    if span.nest() != binding.nest() {
         return Ok(false);
     }
     match held
         .access(binding.state())
         .expect("original Nest")
-        .address()
         .span_observation(span)
     {
         Ok(original) => Ok(original.phase == SpanPhase::Shutting),
@@ -103,14 +102,7 @@ fn end_stopped(
     let report = receipt.page_fault().ok_or(Error::State)?;
     let origin = units.state.acquire(|u| {
         let binding = u.binding(occupancy.unit())?.ok_or(Error::Gone)?;
-        Ok::<_, Error>(
-            binding.fault().zip(
-                binding
-                    .memory
-                    .reference()
-                    .map(|reference| reference.binding()),
-            ),
-        )
+        Ok::<_, Error>(binding.fault().zip(binding.deck()))
     })??;
     let mut space = TurnWorkspace::<4>::new();
     let mut plan = space.plan();
@@ -154,36 +146,38 @@ fn end_stopped(
                         return Err(Error::Busy);
                     }
                 }
+                let span = state.span();
+                let deadline = state.deadline();
+                let request = state.notice().map(|notice| notice.attempt().request);
                 let end = if phase != Lifecycle::Living {
                     End::Cancelled
-                } else if source_shut(held, binding, state.span)? {
+                } else if source_shut(held, binding, span)? {
                     fault_end(report, FaultReason::SourceShut)
                 } else if let Some(last) = rejected {
                     // Delivery may have failed before the final Turn. A
                     // concurrent View or replacement cannot be omitted
                     // when selecting a permanent reason for this access.
                     let terms = RecoveryAddress {
-                        deck: binding.deck(),
-                        span: state.span,
+                        deck: binding,
+                        span,
                         address: limen_treaty::model::NestAddress::new(report.address.get()),
-                        access: super::qualification::access(report.cause),
+                        access: nest::recovery::fault::access(report.cause),
                     };
                     let nest = held.access(binding.state()).expect("original Nest");
-                    let (_, extent) = nest.checked_recovery_extent(terms)?;
+                    let (_, extent, _) = nest.checked_recovery_extent(terms)?;
                     nest.check_fault_position(terms, extent.range)?;
-                    let reason =
-                        if last.clock.sample().ok_or(Error::Timing)?.count() >= state.deadline {
-                            FaultReason::TimedOut
-                        } else if last.error == Error::Timing {
-                            return Err(Error::Timing);
-                        } else {
-                            FaultReason::DeliveryUnavailable
-                        };
+                    let reason = if last.clock.sample().ok_or(Error::Timing)?.count() >= deadline {
+                        FaultReason::TimedOut
+                    } else if last.error == Error::Timing {
+                        return Err(Error::Timing);
+                    } else {
+                        FaultReason::DeliveryUnavailable
+                    };
                     fault_end(report, reason)
                 } else {
                     End::Cancelled
                 };
-                (end, state.notice().map(|notice| notice.attempt.request))
+                (end, request)
             }
         };
         let (units, room) = held

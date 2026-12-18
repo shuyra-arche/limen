@@ -1711,7 +1711,7 @@ pub(super) fn check_timer(
     use core::time::Duration;
     use {
         metal::processor::treaty::{UserTimedReturn, UserTimerError},
-        metal_riscv64::interrupt::timer::State,
+        metal_riscv64::interrupt::timer::{Failure, State},
     };
 
     let occupied = current.occupancy().unwrap();
@@ -1726,8 +1726,32 @@ pub(super) fn check_timer(
             trap.enter_user_until(prepare(), timer, clock.deadline(0))
         })
         .unwrap();
-    assert!(matches!(rejected, Err(UserTimerError::Timer(_))));
+    assert!(matches!(
+        rejected,
+        Err(UserTimerError::Timer(Failure::Range))
+    ));
     assert_eq!(timer.state(), State::Idle);
+
+    // Even an originally future target can expire before entry. The
+    // caller may not silently move that deadline or consume a comparison.
+    let window = Duration::from_millis(20);
+    let stale = clock.sample().unwrap().after(window).unwrap();
+    let count = clock.count_for(stale).unwrap();
+    while clock.sample().unwrap().count() < count {
+        core::hint::spin_loop();
+    }
+    let expired = current
+        .enter_user_step(current.user_step().unwrap(), || unsafe {
+            trap.enter_user_until(prepare(), timer, stale)
+        })
+        .unwrap();
+    assert!(matches!(
+        expired,
+        Err(UserTimerError::Timer(Failure::Range))
+    ));
+    assert_eq!(timer.state(), State::Idle);
+    assert!(!timer.pending().unwrap());
+    assert_eq!(current.occupancy(), Ok(occupied));
 
     let initial = current
         .enter_user_step(current.user_step().unwrap(), || unsafe {
@@ -1742,15 +1766,25 @@ pub(super) fn check_timer(
         (8, start - 4)
     );
     let original = initial.after_call().ok().unwrap();
-    let before = clock.sample().unwrap();
-    let deadline = before.after(Duration::from_millis(20)).unwrap();
-    let captured = current
-        .enter_user_step(current.user_step().unwrap(), || unsafe {
-            trap.enter_user_until(original, timer, deadline)
+    // This window tests the original native comparison. Appoint it
+    // once, after Current revalidates the Unit and Room and immediately
+    // before the timed call. No retry can replace an appointed target.
+    let (before, deadline, captured) = current
+        .enter_user_step(current.user_step().unwrap(), || {
+            let before = clock.sample().unwrap();
+            let deadline = before.after(window).unwrap();
+            let captured = unsafe { trap.enter_user_until(original, timer, deadline) };
+            (before, deadline, captured)
         })
-        .unwrap()
-        .ok()
         .unwrap();
+    let captured = captured.unwrap_or_else(|error| {
+        let count = clock.sample().map(|sample| sample.count());
+        panic!(
+            "User timer entry failed {error:?}, start {}, deadline {:?}, observed {count:?}",
+            before.count(),
+            clock.count_for(deadline),
+        );
+    });
     let report = captured.report();
     assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 5);
     assert!(waits.contains(&report.pc));
@@ -1762,6 +1796,7 @@ pub(super) fn check_timer(
         UserTimedReturn::Trap(_) => panic!("actual timer was not accepted"),
     };
     assert_eq!(accepted.report(), report);
+    assert_eq!(Some(accepted.comparison()), clock.count_for(deadline));
     assert!(accepted.comparison() > before.count());
     assert!(clock.sample().unwrap().count() >= accepted.comparison());
     assert_eq!(timer.state(), State::Idle);
@@ -1778,8 +1813,7 @@ pub(super) fn check_timer(
             trap.enter_user_until(accepted.resume().unwrap(), timer, deadline)
         })
         .unwrap()
-        .ok()
-        .unwrap();
+        .expect("resume User before the second comparison");
     let captured = match returned.settle().ok().unwrap() {
         UserTimedReturn::Trap(capture) => capture,
         UserTimedReturn::Timer(_) => panic!("earlier real ECALL is not a timer"),
@@ -1794,6 +1828,7 @@ pub(super) fn check_timer(
     assert!(!timer.pending().unwrap());
     assert_eq!(current.occupancy(), Ok(occupied));
     assert_eq!(Context::current(), Some(root));
+    write("PASS user-timer-window expired-entry-denied=1 exact-comparison=1 no-retry=1\n");
     write(
         "PASS actual User Sstc capture, original comparator drained and exact occupied frame resumed\n",
     );

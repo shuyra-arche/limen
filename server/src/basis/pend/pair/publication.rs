@@ -1,5 +1,5 @@
 //! Both roots use one protected origin and the same original binding.
-use super::{Grant, Owner, ReceiptRights, Reference, Relation, Role, Slot};
+use super::{Grant, Owner, ReceiptRights, Relation, Role, Slot};
 use crate::{
     basis::{
         cage::{self, CageOwner, InitialDelivery, InitialReceive, ObjectSlot},
@@ -111,85 +111,75 @@ impl<'a, S: Send> Prepared<'a, S> {
     ) -> Result<Founded<S, R>, E> {
         let [route, receipt] = self.pair;
         let roots = 2 + usize::from(self.observer.is_some());
-        let (publication, (reference, route, receipt, observer, result)) =
-            self.position.publish_group(
-                self.issuer.directory(),
-                held,
-                roots,
-                |held, _| {
-                    route.check(held)?;
-                    receipt.check(held)?;
-                    if let Some((observer, audience, _)) = self.observer {
-                        if audience == binding {
-                            return Err(cage::Error::WrongAudience.into());
-                        }
-                        observer.check(held)?;
+        let (publication, (route, receipt, observer, result)) = self.position.publish_group(
+            self.issuer.directory(),
+            held,
+            roots,
+            |held, _| {
+                route.check(held)?;
+                receipt.check(held)?;
+                if let Some((observer, audience, _)) = self.observer {
+                    if audience == binding {
+                        return Err(cage::Error::WrongAudience.into());
                     }
-                    self.records.check_publications(held, roots)?;
-                    prepare()
-                },
-                |held, group, origin, (state, result)| {
-                    let reference = Reference {
-                        storage: self.position,
-                        origin,
-                    };
-                    let (_, route_revoker) = route.issue_root(
-                        held,
-                        self.records,
-                        Grant {
-                            reference,
-                            role: Role::Route,
-                        },
-                        group,
-                    );
-                    let (_, receipt_revoker) = receipt.issue_root(
-                        held,
-                        self.records,
-                        Grant {
-                            reference,
-                            role: Role::Receipt {
-                                rights: self.rights,
-                                audience: binding,
-                            },
-                        },
-                        group,
-                    );
-                    let observer_revoker = self.observer.map(|(observer, audience, rights)| {
-                        let (_, revoker) = observer.issue_root(
-                            held,
-                            self.records,
-                            Grant {
-                                reference,
-                                role: Role::Receipt { rights, audience },
-                            },
-                            group,
-                        );
-                        observer.publish_receipt(held, group);
-                        revoker
-                    });
-                    receipt.publish_receipt(held, group);
-
-                    (
-                        Relation {
-                            original: binding,
-                            state,
-                        },
-                        (
-                            reference,
-                            route_revoker,
-                            receipt_revoker,
-                            observer_revoker,
-                            result,
-                        ),
-                    )
-                },
-                FoundingSeal(()),
-            )?;
-        Ok(Founded {
-            owner: Owner {
-                publication,
-                reference,
+                    observer.check(held)?;
+                }
+                self.records.check_publications(held, roots)?;
+                prepare()
             },
+            |held, group, origin, (state, result)| {
+                let reference = self
+                    .position
+                    .object_key(origin)
+                    .expect("original group position");
+                let (_, route_revoker) = route.issue_root(
+                    held,
+                    self.records,
+                    Grant {
+                        reference,
+                        role: Role::Route,
+                    },
+                    group,
+                );
+                let (_, receipt_revoker) = receipt.issue_root(
+                    held,
+                    self.records,
+                    Grant {
+                        reference,
+                        role: Role::Receipt {
+                            rights: self.rights,
+                            audience: binding,
+                        },
+                    },
+                    group,
+                );
+                let observer_revoker = self.observer.map(|(observer, audience, rights)| {
+                    let (_, revoker) = observer.issue_root(
+                        held,
+                        self.records,
+                        Grant {
+                            reference,
+                            role: Role::Receipt { rights, audience },
+                        },
+                        group,
+                    );
+                    observer.publish_receipt(held, group);
+                    revoker
+                });
+                receipt.publish_receipt(held, group);
+
+                (
+                    Relation {
+                        original: binding,
+                        state,
+                    },
+                    (route_revoker, receipt_revoker, observer_revoker, result),
+                )
+            },
+            FoundingSeal(()),
+        )?;
+        Ok(Founded {
+            owner: publication,
             route,
             receipt,
             observer,

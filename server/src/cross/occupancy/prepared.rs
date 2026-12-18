@@ -55,10 +55,7 @@ pub fn prepare(
         if binding.affinity.paired() {
             return Err(Error::Unsupported);
         }
-        Ok(Some((
-            candidate,
-            binding.memory.native().ok_or(Error::State)?,
-        )))
+        Ok(Some((candidate, binding.native().ok_or(Error::State)?)))
     })?
     else {
         return Ok(None);
@@ -135,11 +132,7 @@ pub fn withdraw(
 type Records = crate::basis::unit::Units<crate::cross::continuation::KernelBinding>;
 
 pub(super) fn source(units: &mut Records, unit: UnitId) -> Result<Binding, Error> {
-    units
-        .live_binding(unit)?
-        .memory
-        .native()
-        .ok_or(Error::State)
+    units.live_binding(unit)?.native().ok_or(Error::State)
 }
 
 pub(super) fn original(
@@ -154,8 +147,8 @@ pub(super) fn original(
     Error,
 > {
     let (binding, continuation) = units.live(unit)?;
-    let actual = binding.memory.native().ok_or(Error::State)?;
-    if actual.original.id != target.original.id || actual.deck() != target.deck() {
+    let actual = binding.native().ok_or(Error::State)?;
+    if actual != target {
         return Err(Error::State);
     }
     if binding.span.is_some() || binding.extension.is_some() || unsafe { continuation.suspended() }

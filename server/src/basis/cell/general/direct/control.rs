@@ -28,10 +28,7 @@ pub struct ControlOwner {
     control: &'static Control,
 }
 
-pub struct PublishedControl {
-    control: &'static Control,
-    object: Published<ControlOwner>,
-}
+pub type PublishedControl = crate::basis::cage::Issuer<Published<ControlOwner>, Permit, Permit>;
 
 /// Permission to submit to one exact original consumer.
 #[derive(Clone, Copy)]
@@ -95,10 +92,7 @@ impl Control {
             *held
                 .access(&self.0)
                 .expect("original direct submission gate") = Admission::Open;
-            Ok(PublishedControl {
-                control: self,
-                object,
-            })
+            Ok(object.into_issuer(Permit(self), IssueSeal(())))
         })?
     }
 }
@@ -111,26 +105,23 @@ impl ControlOwner {
 }
 
 impl PublishedControl {
-    pub fn publication(&self) -> &Published<ControlOwner> {
-        &self.object
-    }
-
     pub fn issue(
         &self,
         supply: RootSupply<Permit>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let origin = self.object.origin();
+        let permit = self.source(IssueSeal(()));
+        let origin = self.publication().origin();
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
-        self.control.plan(&mut plan);
+        permit.0.plan(&mut plan);
         origin.plan(&mut plan);
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
-            if !self.control.open_held(held) {
+            if !permit.0.open_held(held) {
                 return Err(Error::Shut);
             }
-            Ok(supply.issue(held, origin, Permit(self.control), IssueSeal(()), |_, _| {})?)
+            Ok(supply.issue(held, origin, permit, IssueSeal(()), |_, _| {})?)
         })?
     }
 }

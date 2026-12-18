@@ -1,80 +1,124 @@
 //! Prepaid discovery of the exact Unit generations admitted to one Deck.
 
 use super::super::Phase;
-use super::{DeckId, DeckLocator, NestStorage};
+use super::{DeckId, NestStorage};
 use crate::{
     basis::{nest::Error, unit::UnitId},
-    utils::identity::treaty::{Entry, GenerationTable, Key, Reservation, ReserveError},
+    utils::identity::treaty::{
+        GenerationTable, Key, Reservation, ReserveError, Slot, TableStorage,
+    },
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Member {
-    deck: DeckId,
+pub struct Member {
+    // The published Seat keeps this exact Deck until Unit Ended.
+    deck: Slot,
     unit: UnitId,
 }
 
 /// One record per simultaneous Unit link. Records are retired by the
 /// original Unit publication rollback or Ended commit.
-pub struct MemberStorage<const N: usize>([Entry<Member>; N]);
+pub type MemberStorage<const N: usize> = TableStorage<Member, N>;
 
-impl<const N: usize> MemberStorage<N> {
-    pub const fn new() -> Self {
-        Self([const { Entry::EMPTY }; N])
-    }
+type Members = GenerationTable<'static, (), Member>;
+
+/// Every prepared or published Seat retains this Nest. With a supplied
+/// directory the original reservation already owns that contribution.
+/// The same choice applies to a read-only snapshot. A tracked set
+/// carries its members, so it needs no second cardinality there.
+#[derive(Eq, PartialEq)]
+pub(crate) enum Seats<Directory = Members> {
+    Counted(usize),
+    Tracked(Directory),
 }
 
-impl<const N: usize> Default for MemberStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-pub(crate) struct Members {
-    records: GenerationTable<'static, usize, Member>,
-}
-
-impl Members {
-    pub(crate) fn reserve(&mut self) -> Result<Reservation<usize>, Error> {
-        self.records.reserve().map_err(|error| match error {
-            ReserveError::IdentityExhausted => Error::Exhausted,
-            _ => Error::Capacity,
-        })
+impl Seats {
+    fn members(&self) -> Option<&Members> {
+        match self {
+            Self::Counted(_) => None,
+            Self::Tracked(members) => Some(members),
+        }
     }
 
-    pub(crate) fn publish(
+    fn reserve(&mut self) -> Result<Option<Reservation<()>>, Error> {
+        match self {
+            Self::Counted(count) => {
+                *count = count.checked_add(1).ok_or(Error::Exhausted)?;
+                Ok(None)
+            }
+            Self::Tracked(members) => members.reserve().map(Some).map_err(|error| match error {
+                ReserveError::IdentityExhausted => Error::Exhausted,
+                _ => Error::Capacity,
+            }),
+        }
+    }
+
+    fn publish(
         &mut self,
-        reservation: Reservation<usize>,
+        position: Option<Reservation<()>>,
         deck: DeckId,
         unit: UnitId,
-    ) -> Key<usize> {
-        let key = reservation.key();
-        self.records
-            .publish(reservation, Member { deck, unit })
-            .expect("original reserved member");
-        key
+    ) -> Option<Key<()>> {
+        match (self, position) {
+            (Self::Counted(_), None) => None,
+            (Self::Tracked(members), Some(reservation)) => {
+                let member = Member {
+                    deck: deck.local().slot(),
+                    unit,
+                };
+                Some(
+                    members
+                        .publish(reservation, member)
+                        .expect("reserved member"),
+                )
+            }
+            _ => unreachable!("original Seat profile"),
+        }
     }
 
-    pub(crate) fn cancel(&mut self, reservation: Reservation<usize>) {
-        let returned = self
-            .records
-            .cancel(reservation)
-            .expect("original private member");
-        self.records.release(returned).expect("cancelled member");
+    fn cancel(&mut self, position: Option<Reservation<()>>) {
+        match (self, position) {
+            (Self::Counted(count), None) => *count = count.checked_sub(1).expect("prepared Seat"),
+            (Self::Tracked(members), Some(reservation)) => {
+                let duty = members
+                    .cancel(reservation)
+                    .expect("original private member");
+                members.release(duty).expect("cancelled member");
+            }
+            _ => unreachable!("original Seat profile"),
+        }
     }
 
-    pub(crate) fn remove(
+    fn release(
         &mut self,
-        key: Key<usize>,
+        position: Option<Key<()>>,
         deck: DeckId,
         unit: UnitId,
     ) -> Result<(), Error> {
-        if self.records.get(key) != Some(&Member { deck, unit }) {
-            return Err(Error::Gone);
+        match (self, position) {
+            (Self::Counted(count), None) => *count = count.checked_sub(1).ok_or(Error::State)?,
+            (Self::Tracked(members), Some(key)) => {
+                let member = Member {
+                    deck: deck.local().slot(),
+                    unit,
+                };
+                if members.get(key) != Some(&member) {
+                    return Err(Error::Gone);
+                }
+                members.remove_settled(key).expect("completed member");
+            }
+            _ => return Err(Error::State),
         }
-        self.records.detach(key).expect("original member");
-        let (done, _) = self.records.reclaim(key).expect("detached member");
-        self.records.release(done).expect("completed member");
         Ok(())
+    }
+}
+
+impl super::Decks {
+    pub(in crate::basis::nest) fn seat_count(&self) -> usize {
+        match &self.seats {
+            Seats::Counted(count) => *count,
+            Seats::Tracked(members) => members.occupied(),
+        }
     }
 }
 
@@ -88,14 +132,11 @@ impl NestStorage {
         if N == 0 {
             return Err(Error::Capacity);
         }
-        let scope = core::ptr::from_ref(storage).addr();
         let state = self.state.get_mut();
-        if !state.entry.is_fresh() || state.decks.members.is_some() {
+        if state.entry.generation.is_some() || !matches!(state.decks.seats, Seats::Counted(0)) {
             return Err(Error::State);
         }
-        state.decks.members = Some(Members {
-            records: GenerationTable::new(scope, &mut storage.0).map_err(|_| Error::Capacity)?,
-        });
+        state.decks.seats = Seats::Tracked(storage.table(()).map_err(|_| Error::Capacity)?);
         Ok(())
     }
 }
@@ -105,30 +146,30 @@ impl super::super::State {
     /// supplied. The counted profile is only usable with an open subject
     /// selection; source_audience still rejects an unprovable closed selection.
     pub(crate) fn shared_members<const N: usize>(
-        &mut self,
+        &self,
         deck: DeckId,
-    ) -> Result<(usize, Option<[Option<UnitId>; N]>), Error> {
-        let count = self.deck(deck)?.gate.published;
-        let Some(members) = self.decks.members.as_ref() else {
-            return Ok((count, None));
+    ) -> Result<Seats<[Option<UnitId>; N]>, Error> {
+        let count = self.deck(deck)?.published;
+        let Some(members) = self.decks.seats.members() else {
+            return Ok(Seats::Counted(count));
         };
-        if members.records.capacity() > N || count > N {
+        if members.capacity() > N || count > N {
             return Err(Error::Capacity);
         }
         let mut snapshot = [None; N];
         let mut retained = 0;
-        for position in 0..members.records.capacity() {
-            if let Some((_, member)) = members.records.published_at(position)
-                && member.deck == deck
+        for (position, entry) in snapshot.iter_mut().take(members.capacity()).enumerate() {
+            if let Some((_, member)) = members.published_at(position)
+                && member.deck == deck.local().slot()
             {
-                snapshot[position] = Some(member.unit);
+                *entry = Some(member.unit);
                 retained += 1;
             }
         }
         if retained != count {
             return Err(Error::Busy);
         }
-        Ok((count, Some(snapshot)))
+        Ok(Seats::Tracked(snapshot))
     }
 
     /// All Units, including Ending and in-flight links, remain in the
@@ -145,16 +186,16 @@ impl super::super::State {
         let Some(allowed) = audience.selected_units(id, qualification) else {
             return Ok(Audience::admitted(id, qualification));
         };
-        let count = self.deck(id)?.gate.published;
+        let count = self.deck(id)?.published;
         if count != 0 {
-            let members = self.decks.members.as_ref().ok_or(Error::Scope)?;
-            if members.records.capacity() > UseRequest::MAX_RESERVATIONS {
+            let members = self.decks.seats.members().ok_or(Error::Scope)?;
+            if members.capacity() > UseRequest::MAX_RESERVATIONS {
                 return Err(Error::Capacity);
             }
             let mut admitted = 0;
-            for slot in 0..members.records.capacity() {
-                if let Some((_, m)) = members.records.published_at(slot)
-                    && m.deck == id
+            for slot in 0..members.capacity() {
+                if let Some((_, m)) = members.published_at(slot)
+                    && m.deck == id.local().slot()
                 {
                     if !allowed.contains(&m.unit) {
                         return Err(Error::Cell(crate::basis::cell::Error::Scope));
@@ -176,117 +217,95 @@ impl NestStorage {
         self.state.acquire(|state| {
             state.nest(deck.nest())?;
             state.deck(deck)?;
-            let members = state.decks.members.as_ref().ok_or(Error::Scope)?;
-            if slot >= members.records.capacity() {
+            let members = state.decks.seats.members().ok_or(Error::Scope)?;
+            if slot >= members.capacity() {
                 return Err(Error::Scope);
             }
-            Ok(members
-                .records
-                .published_at(slot)
-                .and_then(|(_, member)| (member.deck == deck).then_some(member.unit)))
+            Ok(members.published_at(slot).and_then(|(_, member)| {
+                (member.deck == deck.local().slot()).then_some(member.unit)
+            }))
         })?
     }
 }
 
 use crate::utils::sync::treaty::TurnAccess;
-impl DeckLocator {
+impl DeckId {
     pub(crate) fn prepare_seat(
         self,
         held: &mut TurnAccess<'_>,
         unit: UnitId,
     ) -> Result<PreparedSeat, Error> {
         let state = held.access(self.state()).expect("original Nest");
-        let nest = state.entry.get_mut(self.id())?;
-        if nest.phase != Phase::Living {
+        if state.nest(self.nest())?.phase != Phase::Living {
             return Err(Error::Shut);
         }
-        let count = nest.seats.checked_add(1).ok_or(Error::Exhausted)?;
-        let index = &mut state.decks.index;
-        let deck = index
+        let deck = state
+            .decks
             .records
-            .get_mut(index.key(self.deck()))
+            .get_mut(self.local())
             .ok_or(Error::Gone)?;
         if deck.phase() != Phase::Living {
             return Err(Error::Shut);
         }
-        let position = state
-            .decks
-            .members
-            .as_mut()
-            .map(Members::reserve)
-            .transpose()?;
-        nest.seats = count;
-        deck.gate.prepare();
+        let position = state.decks.seats.reserve()?;
+        // This Deck's total is bounded by the successful Nest reservation.
+        deck.prepared += 1;
         Ok(PreparedSeat {
-            binding: self,
+            deck: self,
             unit,
             position,
         })
     }
 }
+impl super::Deck {
+    fn end_preparation(&mut self) {
+        self.prepared = self
+            .prepared
+            .checked_sub(1)
+            .expect("original prepared Seat");
+    }
+}
+
 impl PreparedSeat {
+    pub(crate) fn deck(&self) -> DeckId {
+        self.deck
+    }
+
     /// Publish only in the joint Unit commit after rechecking native admission.
     pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> Seat {
         let Self {
-            binding,
+            deck: id,
             unit,
             position,
         } = self;
-        let state = held.access(binding.state()).expect("original Nest");
-        state
-            .deck_mut(binding.deck())
-            .expect("prepared Deck")
-            .gate
-            .publish();
-        let position = position.map(|reservation| {
-            state
-                .decks
-                .members
-                .as_mut()
-                .expect("prepared member directory")
-                .publish(reservation, binding.deck(), unit)
-        });
-        Seat { binding, position }
+        let state = held.access(id.state()).expect("original Nest");
+        let deck = state.deck_mut(id).expect("prepared Deck");
+        assert_eq!(deck.phase, Phase::Living, "original Seat admission");
+        deck.end_preparation();
+        deck.published += 1;
+        let position = state.decks.seats.publish(position, id, unit);
+        Seat { deck: id, position }
     }
     pub(crate) fn cancel(self, held: &mut TurnAccess<'_>) {
         let Self {
-            binding, position, ..
+            deck: id, position, ..
         } = self;
-        let state = held.access(binding.state()).expect("original Nest");
-        if let Some(position) = position {
-            state
-                .decks
-                .members
-                .as_mut()
-                .expect("prepared member directory")
-                .cancel(position);
-        }
-        state
-            .deck_mut(binding.deck())
-            .expect("prepared Deck")
-            .gate
-            .cancel();
-        state.nest_mut(binding.id()).expect("prepared Nest").seats -= 1;
+        let state = held.access(id.state()).expect("original Nest");
+        state.deck_mut(id).expect("prepared Deck").end_preparation();
+        state.decks.seats.cancel(position);
     }
 }
 impl Seat {
     pub(crate) fn release(self, held: &mut TurnAccess<'_>, unit: UnitId) -> Result<(), Error> {
-        let state = held.access(self.binding.state()).expect("original Nest");
+        let state = held.access(self.deck.state()).expect("original Nest");
         let id = self.deck();
-        let nest = state.entry.get_mut(id.nest())?;
-        let count = nest.seats.checked_sub(1).ok_or(Error::State)?;
-        let index = &mut state.decks.index;
-        let deck = index.records.get_mut(index.key(id)).ok_or(Error::Gone)?;
+        state.nest(id.nest())?;
+        let deck = state.decks.records.get_mut(id.local()).ok_or(Error::Gone)?;
         if !deck.has_units() {
             return Err(Error::State);
         }
-        match (&mut state.decks.members, self.position) {
-            (Some(members), Some(position)) => members.remove(position, id, unit)?,
-            (None, None) => {}
-            _ => return Err(Error::State),
-        }
-        deck.gate.consume();
-        nest.seats = count;
+        state.decks.seats.release(self.position, id, unit)?;
+        deck.published -= 1;
         Ok(())
     }
 }
@@ -294,25 +313,25 @@ impl Seat {
 /// A non-cloneable execution-lifetime relation. Only Unit publication can
 /// commit it; the original Ended commit explicitly consumes its count.
 pub(crate) struct Seat {
-    binding: DeckLocator,
-    position: Option<Key<usize>>,
+    deck: DeckId,
+    position: Option<Key<()>>,
 }
 
 /// Owns a private member slot (if supplied) and one Nest/Deck retention.
 /// The reservation stays outside the live member index until publication.
 #[must_use]
 pub(crate) struct PreparedSeat {
-    binding: DeckLocator,
+    deck: DeckId,
     unit: UnitId,
-    position: Option<Reservation<usize>>,
+    position: Option<Reservation<()>>,
 }
 
 impl Seat {
     pub(crate) fn deck(&self) -> DeckId {
-        self.binding.deck()
-    }
-
-    pub(crate) fn binding(&self) -> DeckLocator {
-        self.binding
+        self.deck
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/nest/seat.rs"]
+mod tests;

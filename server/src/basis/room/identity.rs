@@ -20,7 +20,7 @@ impl AdmissionId {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct ParticipationId {
+pub(super) struct ParticipationId {
     pub(super) slot: Slot,
     pub(super) round: NonZeroU64,
 }
@@ -65,25 +65,22 @@ impl Occupancy {
     }
 }
 
-/// Identifies one attachment, including its original Room and non-reused round.
+/// The original Room and its non-reused attachment. Observing participation
+/// does not issue the identity required to charge a particular Fund.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Participation {
+pub struct Attachment<const FUNDED_ONLY: bool> {
     pub(super) room: UnitScope,
-    pub(super) id: ParticipationId,
+    pub(super) participant: ParticipationId,
 }
+
+pub type Participation = Attachment<false>;
+pub type FundId = Attachment<true>;
 
 impl Occupancy {
     pub fn participation(self) -> Participation {
         Participation {
             room: self.unit.scope(),
-            id: self.participation,
+            participant: self.participation,
         }
     }
-}
-
-/// The actual Room and its non-reused funded participation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FundId {
-    pub(super) room: UnitScope,
-    pub(super) participant: ParticipationId,
 }

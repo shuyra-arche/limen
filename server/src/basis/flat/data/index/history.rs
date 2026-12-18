@@ -4,22 +4,11 @@ use super::{
 };
 use core::num::NonZeroUsize;
 
-/// A bounded scan position in one exact Recoverable Flat generation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContentHistoryCursor {
-    flat: FlatId,
-    next: usize,
-}
+use crate::utils::index::{Cursor, Discovery};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ContentHistoryDiscovery {
-    Found {
-        decision: Decision,
-        next: ContentHistoryCursor,
-    },
-    Continue(ContentHistoryCursor),
-    Complete,
-}
+/// A bounded scan position in one exact Recoverable Flat generation.
+pub type ContentHistoryCursor = Cursor<FlatId>;
+pub type ContentHistoryDiscovery = Discovery<Decision>;
 
 impl ContentIndex {
     /// Observe the original history with the caller's independently
@@ -34,42 +23,30 @@ impl ContentIndex {
 
     pub(in crate::basis::flat::data) fn discover(
         &self,
-        cursor: Option<ContentHistoryCursor>,
+        cursor: &mut Option<ContentHistoryCursor>,
         budget: NonZeroUsize,
         phase: Phase,
     ) -> Result<ContentHistoryDiscovery, ContentError> {
         const MAX_SLOTS: usize = 16;
-        let capacity = self.records.capacity();
-        let cursor = cursor.unwrap_or(ContentHistoryCursor {
-            flat: self.records.scope(),
-            next: 0,
-        });
-        if cursor.flat != self.records.scope() || cursor.next > capacity {
+        let capacity = self.capacity();
+        let scan = cursor.get_or_insert_with(|| Cursor::start(self.scope()));
+        if scan.scope() != self.scope() || scan.position() > capacity {
             return Err(ContentError::Scope);
         }
-        let end = cursor
-            .next
-            .saturating_add(budget.get().min(MAX_SLOTS))
-            .min(capacity);
-        for index in cursor.next..end {
-            if let Some((key, record)) = self.records.published_at(index) {
-                return Ok(ContentHistoryDiscovery::Found {
-                    decision: record.observed(DecisionId(key), phase),
-                    next: ContentHistoryCursor {
-                        next: index + 1,
-                        ..cursor
-                    },
-                });
+        let remaining = capacity - scan.position();
+        for _ in 0..remaining.min(budget.get()).min(MAX_SLOTS) {
+            if let Some((key, record)) = self.published_at(scan.advance()) {
+                return Ok(Discovery::Found(
+                    record.observed(DecisionId::issued(key), phase),
+                ));
             }
         }
-        Ok(if end == capacity {
-            ContentHistoryDiscovery::Complete
+        if scan.position() == capacity {
+            *cursor = None;
+            Ok(Discovery::End)
         } else {
-            ContentHistoryDiscovery::Continue(ContentHistoryCursor {
-                next: end,
-                ..cursor
-            })
-        })
+            Ok(Discovery::More)
+        }
     }
 
     /// Only a preparation cancelled by the Flat gate can still have a
@@ -86,17 +63,9 @@ impl ContentIndex {
         if original != expected {
             return Err(ContentError::Scope);
         }
-        self.records
-            .detach(expected.id.0)
+        let record = self
+            .remove_settled(expected.id.key())
             .expect("validated content history");
-        let (reclamation, record) = self
-            .records
-            .reclaim(expected.id.0)
-            .expect("detached content history");
-        self.records
-            .release(reclamation)
-            .expect("settled content history");
-        self.retained -= 1;
-        Ok(record.pending_slot())
+        Ok(record.pending_slot(self.scope()))
     }
 }

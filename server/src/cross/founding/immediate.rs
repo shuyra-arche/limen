@@ -5,14 +5,12 @@ use crate::cross::continuation::{
 };
 use core::ops::Range;
 
-use crate::basis::room::Class;
-
 use super::{Error, UNIT_VIEW_PINS, UNIT_VIEW_TURNS, materials::Materials};
 use {
     crate::{
         basis::{
             cage::{CageLocator, CageOwner, CageTarget},
-            nest::{DeckId, DeckPermit, Placement, SpanId, SpanPhase},
+            nest::{DeckId, DeckPermit, SpanId, SpanPhase},
             pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
             room::{Occupancy, Room},
             sign::{Sign, SignId},
@@ -490,7 +488,7 @@ fn publish_user_local(
         binding.defer_first(first);
     }
     match admission {
-        DeckAdmission::FundedUser(_, _, fund) => binding.class = Class::Funded(fund),
+        DeckAdmission::FundedUser(_, _, fund) => binding.fund = Some(fund),
         _ => binding.stoppable = true,
     }
     let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS + UNIT_VIEW_TURNS }>::new();
@@ -750,7 +748,7 @@ fn publish_deck<'a, const N: usize>(
     if units.profile != KernelProfile::Deck {
         return Err(Error::Unsupported);
     }
-    let views = memory.logical.unit_views(memory.qualification())?;
+    let views = memory.deck().unit_views(memory.qualification())?;
     let mut pins = [const { None }; UNIT_VIEW_PINS + HOLDING_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     views.plan(&mut plan)?;
@@ -806,7 +804,7 @@ fn publish_deck<'a, const N: usize>(
                 return Err(Error::Unsupported);
             }
             let room = held.access(&room.state).expect("original Fund");
-            if room.fund(affinity, fund)?.link != Some(memory.original.id) {
+            if room.fund(affinity, fund)?.link != Some(memory.link()) {
                 return Err(Error::Protection);
             }
             room.check_funded_admission(fund)?;
@@ -818,7 +816,7 @@ fn publish_deck<'a, const N: usize>(
                 return Err(Error::Protection);
             }
             let room = held.access(&fund.room.state).expect("original Fund");
-            if room.fund(affinity, fund.fund)?.link != Some(fund.home.original.id) {
+            if room.fund(affinity, fund.fund)?.link != Some(fund.home.link()) {
                 return Err(Error::Protection);
             }
             room.check_funded_admission(fund.fund)?;
@@ -826,7 +824,7 @@ fn publish_deck<'a, const N: usize>(
         if native.processor() != affinity.get() {
             return Err(crate::basis::nest::Error::Scope.into());
         }
-        views.refresh_for_unit(memory.logical, held, unit)?;
+        views.refresh_for_unit(memory.deck(), held, unit)?;
         let created = commit_binding(held, units, unit, binding, space, Some(memory), origin)?;
         bind_user_recovery(held, units, unit, &admission);
         Ok(created)
@@ -862,12 +860,12 @@ fn qualify_deck_grant(
         if recovery.clock.sample().ok_or(Error::State)?.count() >= recovery.deadline {
             return Err(Error::State);
         }
-        let state = held.access(memory.logical.state()).expect("original Nest");
-        let source = state
-            .placement_source(Placement::Reserved(recovery.span))?
+        let state = held.access(memory.deck().state()).expect("original Nest");
+        let (_, privilege) = state
+            .projection_source(Some(recovery.span), memory.deck())?
             .ok_or(crate::basis::nest::Error::Scope)?;
-        if state.address().span_observation(recovery.span)?.phase != SpanPhase::Open
-            || source.privilege(memory.deck())? != Privilege::User
+        if state.span_observation(recovery.span)?.phase != SpanPhase::Open
+            || privilege != Privilege::User
         {
             return Err(crate::basis::nest::Error::Scope.into());
         }
@@ -922,7 +920,7 @@ fn commit_binding(
             return Err(error.into());
         }
     };
-    assert_eq!(reservation.id, unit);
+    assert_eq!(reservation.id(), unit);
     let materials = Materials::prepare(held, units, reservation, Ok(cage), memory)?;
     binding.cage = match materials.bind_cage(held) {
         Ok(cage) => cage,

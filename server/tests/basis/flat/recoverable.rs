@@ -9,10 +9,16 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
     std::thread::spawn(|| {
         crate::utils::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
         let mode = TurnMode::Fast;
-        let owner = Box::leak(Box::new(FlatRetirement::new()));
-        let wrong_owner = Box::leak(Box::new(FlatRetirement::new()));
-        let recovery_delete = owner.claim_recoverable().unwrap();
-        let wrong_delete = wrong_owner.claim_recoverable().unwrap();
+        let target = Box::leak(Box::new(RecoveryReceiver::new()));
+        let owner = FlatRetirement::with_recovery(target).unwrap();
+        let owner = Box::leak(Box::new(owner));
+        let recovery_delete = owner.delete_receiver().unwrap();
+        assert!(target.claim().is_err());
+        assert!(FlatRetirement::with_recovery(target).is_err());
+        let wrong_owner =
+            FlatRetirement::with_recovery(Box::leak(Box::new(RecoveryReceiver::new()))).unwrap();
+        let wrong_owner = Box::leak(Box::new(wrong_owner));
+        let wrong_delete = wrong_owner.delete_receiver().unwrap();
         let storage = Box::leak(Box::new(SlotStorage::<2>::new()));
         let slot = Box::leak(Box::new(FlatStorage::new(storage).unwrap()));
         let content = Box::leak(Box::new(ContentStorage::<2>::new()));
@@ -52,8 +58,15 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
             pending.publish(&issuer, offer, consents, owner, mode),
             Err(Error::Scope)
         ));
+        let ordinary = Box::leak(Box::new(FlatRetirement::new()));
+        assert!(ordinary.delete_receiver().is_none());
+        assert!(matches!(
+            pending.publish(&issuer, offer, consents, ordinary, mode),
+            Err(Error::Scope)
+        ));
         assert_eq!(offer.receipt(), Ok(None));
         assert!(owner.resume().unwrap().is_none());
+        assert!(ordinary.resume().unwrap().is_none());
         wrong_delete.withdraw(wrong).unwrap();
 
         let spare = Box::leak(Box::new(ContentStorage::<2>::new()));
@@ -230,10 +243,13 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let right = PageRange::new(PageOffset::new(1), PageOffset::new(2)).unwrap();
         let window = flat.recovery_window(right, binding, select, mode).unwrap();
         let length = metal::model::ByteLength::new;
-        let source = window.for_extent(length(4096)).unwrap();
-        assert_eq!(source.coordinates.pages, right);
-        assert_eq!(source.flat_id(), flat.id());
-        assert!(matches!(window.for_extent(length(8192)), Err(Error::Scope)));
+        window.check_extent(length(4096)).unwrap();
+        assert_eq!(window.coordinates().pages, right);
+        assert_eq!(window.flat_id(), flat.id());
+        assert!(matches!(
+            window.check_extent(length(8192)),
+            Err(Error::Scope)
+        ));
         assert!(matches!(
             flat.recovery_window(right, select, binding, mode),
             Err(Error::Scope)
@@ -320,6 +336,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         assert_eq!(recovered.id(), flat.id());
         assert!(returned.retire(mode).is_err());
         recovered.begin_delete(delete, mode).unwrap();
+        recovered.begin_delete(delete, mode).unwrap();
         assert_eq!(
             recovered.advance_retirement(delete, mode),
             Ok(crate::basis::flat::RetirementProgress::Retired)
@@ -341,7 +358,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
                 .advance_detached_reclamation(&mut cursor, 64)
                 .unwrap()
             {
-                crate::basis::pend::RetirementProgress::Reclaimed(_) => reclaimed += 1,
+                crate::basis::pend::RetirementProgress::Found(_) => reclaimed += 1,
                 crate::basis::pend::RetirementProgress::More => {}
                 crate::basis::pend::RetirementProgress::End => break,
             }
@@ -353,6 +370,8 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
             .unwrap()
             .into_parts();
         assert_ne!(later.id(), flat.id());
+        assert_eq!(recovered.begin_delete(delete, mode), Err(Error::Gone));
+        assert_eq!(later.phase(), Ok(Phase::Living));
         // The original resource and its DELETE receiver have both been reused.
         // Replay needs only constructor and issuer history, even after revocation.
         std::thread::scope(|scope| {
@@ -413,8 +432,10 @@ fn a_short_original_root_preserves_the_entire_private_group() {
             .unwrap();
         let free = funding.records.capacity().unwrap().free;
         let offer = construction.offer(&issuer).unwrap();
-        let retirement = Box::leak(Box::new(FlatRetirement::new()));
-        let delete = retirement.claim_recoverable().unwrap();
+        let retirement =
+            FlatRetirement::with_recovery(Box::leak(Box::new(RecoveryReceiver::new()))).unwrap();
+        let retirement = Box::leak(Box::new(retirement));
+        let delete = retirement.delete_receiver().unwrap();
         let receivers: [_; DELETE_POSITION] = core::array::from_fn(|_| {
             Box::leak(Box::new(RecoveryReceiver::new()))
                 .claim()

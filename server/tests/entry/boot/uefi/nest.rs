@@ -397,7 +397,7 @@ fn check_open_receipt_retirement(
     assert_eq!(owner.cancel(receiving), Ok(Cancel::Cancelled));
     owner.forget(receiving).unwrap();
     child.release().unwrap();
-    mapping::reserve_authority::child(supply, child.pend_id())
+    mapping::reserve_authority::record(child.pend_id(), |cursor| supply.discover_child(cursor, 64))
         .reclaim(Fast)
         .unwrap();
     assert_eq!(sweep.pend_id(), holding.pend_id());

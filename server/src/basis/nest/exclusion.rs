@@ -11,41 +11,31 @@ pub struct Exclusion {
     pub source: PierId,
 }
 
-pub struct ExclusionStorage<const N: usize>([Option<Exclusion>; N]);
-
-impl<const N: usize> ExclusionStorage<N> {
-    pub const fn new() -> Self {
-        Self([None; N])
-    }
-}
-
-impl<const N: usize> Default for ExclusionStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl NestStorage {
-    /// Paid before publication. Conflict checks visit at most this many positions.
-    pub fn track_exclusions<const N: usize>(
+    /// Supply empty positions before publication. Only the original owner
+    /// may create a duty. Each conflict check visits at most this slice.
+    pub fn track_exclusions(
         &mut self,
-        storage: &'static mut ExclusionStorage<N>,
+        storage: &'static mut [Option<Exclusion>],
     ) -> Result<(), Error> {
         let state = self.state.get_mut();
-        if N == 0 {
+        if storage.is_empty() {
             return Err(Error::Capacity);
         }
-        if !state.entry.is_fresh() || !state.address.exclusions.is_empty() {
+        if state.entry.generation.is_some()
+            || !state.exclusions.is_empty()
+            || storage.iter().any(Option::is_some)
+        {
             return Err(Error::State);
         }
-        state.address.exclusions = &mut storage.0;
+        state.exclusions = storage;
         Ok(())
     }
 }
 
 impl State {
     pub(crate) fn publish_exclusion(&mut self, position: usize, duty: Exclusion) {
-        assert!(self.address.exclusions[position].replace(duty).is_none());
+        assert!(self.exclusions[position].replace(duty).is_none());
     }
 
     /// Admit a disjoint address exclusion. The caller has already checked
@@ -61,12 +51,12 @@ impl State {
         {
             return Err(Error::Shut);
         }
-        let position = self.address.vacant_exclusion()?;
+        let position = self.vacant_exclusion()?;
         if !self.view_retained(view)? {
             return Err(Error::Gone);
         }
-        let range = self.address.memo_range(view.memo())?;
-        self.address.allows_new_effect(range)?;
+        let range = self.memo_range(view.memo())?;
+        self.allows_new_effect(range)?;
         let duty = Exclusion {
             view,
             range,
@@ -81,7 +71,6 @@ impl State {
     pub(crate) fn settle_exclusion(&mut self, duty: Exclusion) -> Result<(), Error> {
         self.nest(duty.view.memo().nest())?;
         let position = self
-            .address
             .exclusions
             .iter()
             .position(|entry| *entry == Some(duty))
@@ -89,7 +78,7 @@ impl State {
         if self.view_retained(duty.view)? {
             return Err(Error::Busy);
         }
-        self.address.exclusions[position] = None;
+        self.exclusions[position] = None;
         Ok(())
     }
 }
@@ -100,7 +89,6 @@ impl crate::basis::nest::NestLocator<'_> {
         self.slot.state.acquire(|state| {
             state.nest(nest)?;
             state
-                .address
                 .exclusions
                 .get(position)
                 .copied()

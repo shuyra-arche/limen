@@ -4,8 +4,8 @@ pub(in crate::basis) struct IssueSeal(());
 
 use crate::basis::cell::{
     ByteRange, CareId, Cell, CellId, CellLocator, CellPermit, CellReturn, CellStorage, Error,
-    Handle, InitializedCell, MappedStorage, Rights, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
-    UseRequest, care::Care,
+    Generation, Handle, InitializedCell, MappedStorage, Rights, TurnAccess, TurnMode, TurnPlan,
+    TurnWorkspace, UseRequest,
 };
 use crate::basis::pend::HoldingIdentity;
 use crate::basis::{
@@ -70,7 +70,7 @@ impl CellStorage {
             let publication = self.preflight_general(held)?;
             let input = material.take().expect("preflighted allocation");
             let rights = input.rights();
-            let (cell, permit) = input.install(self, held, publication, None, rights);
+            let (cell, permit) = input.install(held, publication, None, rights);
             Ok(PrivateCell::new(cell, permit))
         });
         result
@@ -106,18 +106,14 @@ impl CellStorage {
                 .check_spending(issuer, held)?;
             let publication = self.preflight_general(held)?;
             returning.check_empty(held)?;
-            let maintenance = Care::initial(publication.id, control);
-            let round = maintenance.id;
             let (mut cell, permit) = material
                 .take()
                 .expect("preflighted candidate bytes")
-                .install(
-                    self,
-                    held,
-                    publication,
-                    Some(maintenance),
-                    Rights::READ_WRITE,
-                );
+                .install(held, publication, Some(control), Rights::READ_WRITE);
+            let round = CareId {
+                cell: cell.id(),
+                round: Generation::FIRST,
+            };
             cell.prepay_return(held, returning)
                 .expect("preflighted original return");
             Ok((
@@ -552,13 +548,8 @@ impl CellStorage {
             }
             let publication = self.preflight_general(held)?;
             let (allocation, _mapping) = original.take().unwrap().into_parts();
-            let cell = self.install_general(
-                held,
-                publication,
-                allocation,
-                GeneralMaterial::Unmapped,
-                None,
-            );
+            let cell =
+                publication.install_general(held, allocation, GeneralMaterial::Unmapped, None);
             let permit = CellPermit {
                 cell: cell.reference(),
                 range: full_range(cell.physical()),

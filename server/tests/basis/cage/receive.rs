@@ -89,6 +89,9 @@ fn resumed_close_preserves_the_cursor_and_cannot_act_on_the_next_generation() {
     let successor = storage.create().unwrap();
     let fresh = successor.reserve().unwrap();
     assert_eq!(resumed.advance_close(Slow), Err(Error::Gone));
+    assert_eq!(owner.begin_close(), Err(Error::Gone));
+    assert_eq!(receipts.result(first), Err(Error::Gone));
+    assert_eq!(receipts.forget(fresh), Err(Error::StaleReceive));
     assert_eq!(successor.receipts().result(fresh), Ok(None));
     assert_eq!(successor.receipts().result(first), Err(Error::StaleReceive));
     successor.receipts().cancel(fresh).unwrap();
@@ -104,7 +107,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     use crate::utils::sync::treaty::TurnWorkspace;
 
     crate::utils::sync::local::supply::<8>();
-    let funding = crate::utils::allocator::fund_pend_pool::<super::CageBind>();
+    let funding = crate::utils::allocator::fund_pend_pool::<super::CageId>();
     let supply = funding.supply;
     let owner = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let peer = Box::leak(Box::new(CageStorage::new())).create().unwrap();
@@ -124,13 +127,25 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     let old = owner.reserve_grant(super::GrantModes::TRANSFER).unwrap();
     let stale = owner.delivery(old).unwrap();
     owner.receipts().cancel(old).unwrap();
-    owner.receipts().forget(old).unwrap();
-    let receive = owner.reserve_grant(super::GrantModes::SHARE).unwrap();
-    assert_eq!(old.slot, receive.slot);
-    assert_ne!(old, receive);
-    let local = owner.delivery(receive).unwrap();
     let mut work = TurnWorkspace::<5>::new();
     let mut pins = [const { None }; 4];
+    let mut plan = work.plan_with_pins(&mut pins);
+    grant.plan(&mut plan).unwrap();
+    stale.plan(&mut plan);
+    assert_eq!(
+        plan.acquire(Slow, |held| stale.deliver(
+            held,
+            grant,
+            DeliveryMode::Transfer
+        ))
+        .unwrap(),
+        Err(Error::Cancelled)
+    );
+    owner.receipts().forget(old).unwrap();
+    let receive = owner.reserve_grant(super::GrantModes::SHARE).unwrap();
+    assert_eq!(old.slot(), receive.slot());
+    assert_ne!(old, receive);
+    let local = owner.delivery(receive).unwrap();
     let mut plan = work.plan_with_pins(&mut pins);
     grant.plan(&mut plan).unwrap();
     local.plan(&mut plan);
@@ -153,7 +168,12 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
                 local.derive(proof, supply),
                 Err(Error::TypeMismatch)
             ));
-            local.deliver(held, grant, DeliveryMode::Share).unwrap()
+            let handle = local.deliver(held, grant, DeliveryMode::Share).unwrap();
+            assert_eq!(
+                local.deliver(held, grant, DeliveryMode::Share),
+                Err(Error::Delivered)
+            );
+            handle
         })
         .unwrap();
 
@@ -164,7 +184,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
         .acquire(Slow, |held| {
             owner
                 .reference()
-                .holding::<super::CageBind>(held, handle, None)
+                .holding::<super::CageId>(held, handle, None)
                 .unwrap()
         })
         .unwrap();
@@ -181,7 +201,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     let subject = published.reference().unwrap();
     plan.acquire(Slow, |held| {
         let permit = source.resolve(held).unwrap();
-        assert!(permit.reference() == subject);
+        assert_eq!(permit, subject.id());
         for mode in [DeliveryMode::Share, DeliveryMode::Transfer] {
             assert_eq!(
                 target.deliver(held, source, mode),
@@ -223,7 +243,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     let mut cursor = RecordCursor::default();
     assert!(matches!(
         supply.advance_child_reclamation(&mut cursor, 64, Slow),
-        Ok(RetirementProgress::Reclaimed(_))
+        Ok(RetirementProgress::Found(_))
     ));
     grant.release().unwrap();
     let RecordDiscovery::Found(record) = published
@@ -245,7 +265,7 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
     use crate::utils::sync::treaty::TurnWorkspace;
 
     crate::utils::sync::local::supply::<8>();
-    let funding = crate::utils::allocator::fund_pend_pool::<super::CageBind>();
+    let funding = crate::utils::allocator::fund_pend_pool::<super::CageId>();
     let supply = funding.supply;
     let storage = Box::leak(Box::new(CageStorage::new()));
     let slot = Box::leak(Box::new(super::ObjectSlot::new()));
@@ -261,6 +281,12 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
     let (root, _) = published
         .issue_bind(RootSupply::new(supply, root_slot), Slow)
         .unwrap();
+    // The publisher has a different Cage with the same first generation.
+    // A failed delegation must preserve both the source and receiver.
+    assert!(matches!(
+        home.reference().derive_bind(root, supply, leaf_slot, Slow),
+        Err(Error::WrongAudience)
+    ));
     let (leaf, _) = subject.derive_bind(root, supply, leaf_slot, Slow).unwrap();
     let unused = Box::leak(Box::new(HoldingSlot::new()));
     let receiver = Box::leak(Box::new(CageStorage::new())).create().unwrap();
@@ -283,7 +309,7 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
         .unwrap()
         .unwrap();
     plan.acquire(Slow, |held| {
-        assert!(leaf.resolve(held).unwrap().reference() == subject);
+        assert_eq!(leaf.resolve(held).unwrap(), subject.id());
         for mode in [DeliveryMode::Share, DeliveryMode::Transfer] {
             assert_eq!(
                 target.deliver(held, leaf, mode),
@@ -305,7 +331,7 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
     // Seal still admits ordinary use. The domain keeps its exact registration.
     let mut plan = work.plan_with_pins(&mut pins);
     leaf.plan(&mut plan).unwrap();
-    let use_target = pend::UseTarget::new::<super::CageBind>(
+    let use_target = pend::UseTarget::new::<super::CageId>(
         0,
         super::Generation::FIRST,
         0usize,
@@ -473,6 +499,92 @@ fn nested_publication_requires_the_current_directory_owner_and_fresh_child_stora
 }
 
 #[test]
+fn one_local_generation_cannot_identify_another_object_or_a_later_return() {
+    use super::{ObjectProgress, ObjectSlot};
+    use crate::utils::sync::treaty::TurnWorkspace;
+
+    let space = || &*Box::leak(Box::new(CageStorage::new()));
+    let slot = || &*Box::leak(Box::new(ObjectSlot::new()));
+    let owner = space().create().unwrap();
+    let first = slot();
+    let second = slot();
+    let left = owner
+        .directory()
+        .publish_cage(space(), first, Slow)
+        .unwrap();
+    let right = owner
+        .directory()
+        .publish_cage(space(), second, Slow)
+        .unwrap();
+    let right_id = right.reference().unwrap();
+    let left_key = first.object_key(left.origin()).unwrap();
+    assert!(left_key == left.object_key());
+    assert!(left_key != right.object_key());
+    let mut work = TurnWorkspace::<2>::new();
+    let mut plan = work.plan();
+    left.plan_custody(&mut plan);
+    right.plan_custody(&mut plan);
+    plan.acquire(Slow, |held| {
+        assert!(matches!(first.object_key(right.origin()), Err(Error::Gone)));
+        assert!(matches!(second.object_key(left.origin()), Err(Error::Gone)));
+        assert!(right.resident(held).unwrap().reference() == right_id);
+    })
+    .unwrap();
+
+    left.revoke(Slow).unwrap();
+    assert_eq!(left.advance(Slow), Ok(ObjectProgress::Detached));
+    assert!(second.returned().unwrap().is_none());
+    assert!(right.reference().unwrap() == right_id);
+    let stale = first.returned().unwrap().unwrap();
+    let mut plan = work.plan();
+    left_key.plan(&mut plan);
+    plan.acquire(Slow, |held| {
+        assert!(matches!(left_key.resident_mut(held), Err(Error::Gone)));
+        assert!(left.retained_mut(held).is_ok());
+    })
+    .unwrap();
+    assert!(matches!(
+        left.take_returned_if(|_| false),
+        Err(Error::Pending)
+    ));
+    let returned = stale.take().unwrap();
+    stale.retire(Slow).unwrap();
+    let replacement = owner
+        .directory()
+        .publish_cage(space(), first, Slow)
+        .unwrap();
+    let fresh_id = replacement.reference().unwrap();
+    assert!(fresh_id != returned.reference());
+    let mut plan = work.plan();
+    left_key.plan(&mut plan);
+    plan.acquire(Slow, |held| {
+        assert!(matches!(left_key.resident_mut(held), Err(Error::Gone)));
+        assert!(matches!(left.retained_mut(held), Err(Error::Gone)));
+        assert!(replacement.resident(held).unwrap().reference() == fresh_id);
+    })
+    .unwrap();
+    assert!(left.revoke(Slow).is_err());
+    assert_eq!(left.advance(Slow), Err(Error::Gone));
+    replacement.revoke(Slow).unwrap();
+    assert_eq!(replacement.advance(Slow), Ok(ObjectProgress::Detached));
+    assert!(matches!(
+        left.take_returned_if(|_| panic!("later return")),
+        Err(Error::Gone)
+    ));
+    assert!(matches!(stale.take(), Err(Error::Gone)));
+    assert_eq!(stale.retire(Slow), Err(Error::Gone));
+    let fresh = first.returned().unwrap().unwrap();
+    assert!(fresh.take().unwrap().reference() == fresh_id);
+    assert_eq!(stale.retire(Slow), Err(Error::Gone));
+    fresh.retire(Slow).unwrap();
+    right.revoke(Slow).unwrap();
+    assert_eq!(right.advance(Slow), Ok(ObjectProgress::Detached));
+    let original = second.returned().unwrap().unwrap();
+    assert!(original.take().unwrap().reference() == right_id);
+    original.retire(Slow).unwrap();
+}
+
+#[test]
 fn an_exhausted_handle_group_is_not_a_temporary_capacity_failure() {
     use crate::basis::pend::HoldingPosition;
 
@@ -513,7 +625,7 @@ fn an_exhausted_handle_group_is_not_a_temporary_capacity_failure() {
 
 #[test]
 fn the_original_segment_changes_capacity_but_not_retired_generations() {
-    use super::{Generation, binding::BindingPosition};
+    use super::Generation;
     use crate::basis::pend::HoldingPosition;
     use crate::utils::allocator::with_cage_segment_pool;
 
@@ -555,7 +667,7 @@ fn the_original_segment_changes_capacity_but_not_retired_generations() {
                     receive.generation = Some(Generation::LAST);
                 }
                 for binding in state.binding_positions() {
-                    *binding = BindingPosition::Vacant(Some(Generation::LAST));
+                    *binding = Some(Generation::LAST);
                 }
                 assert_eq!(
                     cage.allocate_binding(state).err(),
@@ -582,7 +694,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     use crate::utils::sync::treaty::TurnWorkspace;
 
     crate::utils::sync::local::supply::<8>();
-    let funding = crate::utils::allocator::fund_pend_pool::<super::CageBind>();
+    let funding = crate::utils::allocator::fund_pend_pool::<super::CageId>();
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let published = home
         .directory()
@@ -600,7 +712,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     let owner = original_storage.create().unwrap();
     let other = Box::leak(Box::new(CageStorage::new())).create().unwrap();
 
-    let install = |owner: &super::CageOwner| {
+    let install = |owner: &super::CageOwner, stale: Option<super::Delivery>| {
         let receive = owner.reserve().unwrap();
         let target = owner.delivery(receive).unwrap();
         let mut work = TurnWorkspace::<5>::new();
@@ -610,13 +722,28 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         target.plan(&mut plan);
         let handle = plan
             .acquire(Slow, |held| {
+                if let Some(previous) = stale {
+                    assert_eq!(
+                        previous.deliver(held, grant, DeliveryMode::Transfer),
+                        Err(Error::Gone)
+                    );
+                }
                 target.deliver(held, grant, DeliveryMode::Share).unwrap()
             })
             .unwrap();
-        (receive, handle)
+        (receive, handle, target)
     };
 
-    let (original_receipt, original) = install(&owner);
+    let identity = |owner: &super::CageOwner, handle| {
+        let (access, _) = CageSource::from_owner(owner)
+            .discover_holding::<super::CageId>(handle)
+            .unwrap();
+        assert_eq!(access.pend_id(), grant.pend_id());
+        access.identity()
+    };
+    let (original_receipt, original, old_destination) = install(&owner, None);
+    let initial = identity(&owner, original);
+    assert!(initial == identity(&owner, original));
     let first = owner.expose_handle(original).unwrap();
     assert_eq!(owner.expose_handle(original), Ok(first));
     assert_eq!(
@@ -627,8 +754,9 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         CageSource::from_owner(&other).resolve_wire(first),
         Err(SourceError::Cage(Error::StaleHandle))
     );
-    let (other_receipt, other_handle) = install(&other);
+    let (other_receipt, other_handle, _) = install(&other, None);
     assert_eq!(other.expose_handle(other_handle), Ok(first));
+    assert!(initial != identity(&other, other_handle));
     assert_eq!(
         CageSource::from_owner(&other).resolve_wire(first),
         Ok(other_handle)
@@ -638,15 +766,26 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     CageSource::from_owner(&owner)
         .release(original, Slow)
         .unwrap();
-    owner.receipts().forget(original_receipt).unwrap();
+    assert_eq!(
+        owner.receipts().result(original_receipt),
+        Ok(Some(original))
+    );
     assert_eq!(
         CageSource::from_owner(&owner).resolve_wire(first),
         Err(SourceError::Cage(Error::StaleHandle))
     );
-    let (next_receipt, next) = install(&owner);
-    assert_eq!(next.slot, original.slot);
-    assert_ne!(next.generation, original.generation);
+    let (next_receipt, next, _) = install(&owner, None);
+    assert_eq!(next.0.slot(), original.0.slot());
+    assert_ne!(next.0.generation(), original.0.generation());
     // The same Pend is back at the same index, with a new generation.
+    assert!(initial != identity(&owner, next));
+    // The local key in the receipt must not be resolved as a live handle.
+    assert_eq!(
+        owner.receipts().result(original_receipt),
+        Ok(Some(original))
+    );
+    assert_eq!(owner.expose_handle(original), Err(Error::StaleHandle));
+    owner.receipts().forget(original_receipt).unwrap();
     let mut work = TurnWorkspace::<3>::new();
     let mut pins = [const { None }; 1];
     let mut plan = work.plan_with_pins(&mut pins);
@@ -676,7 +815,11 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     assert!((0..16).any(|_| owner.advance_close(Slow).unwrap() == CloseProgress::Retired));
 
     let replacement = original_storage.create().unwrap();
-    let (receipt, newest) = install(&replacement);
+    let (receipt, newest, _) = install(&replacement, Some(old_destination));
+    // Only the Cage epoch distinguishes these two installations.
+    assert_eq!(newest.0.slot(), original.0.slot());
+    assert_eq!(newest.0.generation(), original.0.generation());
+    assert!(initial != identity(&replacement, newest));
     let third = replacement.expose_handle(newest).unwrap();
     assert_ne!(third, second);
     assert_eq!(
@@ -693,7 +836,10 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         .state
         .acquire(|state| state.wire_last = u64::MAX)
         .unwrap();
-    let (exhausted_receipt, exhausted) = install(&replacement);
+    let (exhausted_receipt, exhausted, _) = install(&replacement, None);
+    assert_ne!(newest.0.slot(), exhausted.0.slot());
+    assert_eq!(newest.0.generation(), exhausted.0.generation());
+    assert!(identity(&replacement, newest) != identity(&replacement, exhausted));
     assert_eq!(
         replacement.expose_handle(exhausted),
         Err(Error::IdentityExhausted)

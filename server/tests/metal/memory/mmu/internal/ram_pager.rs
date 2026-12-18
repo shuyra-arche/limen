@@ -30,7 +30,8 @@ use metal::model::InternalRange;
 
 #[path = "recovery_wait.rs"]
 pub(crate) mod waits;
-use waits::{Arm, Step as WaitStep, Subject};
+use limen_server::cross::park::NestCondition;
+use waits::{Arm, Step as WaitStep};
 
 type Permit = pend::HoldingAccess<DeckPermit>;
 static PRIMARY: UseReceiver = UseReceiver::new();
@@ -75,7 +76,7 @@ pub(super) fn start(
     observer: Permit,
     peer: (DeckId, Permit),
     reserve: pend::HoldingAccess<NestReserve>,
-    window: &flat::RecoveryWindow<'_>,
+    window: &flat::RecoveryWindow,
     fill: &recovery_fill::Fill<'_>,
     held: HeldAt,
     publication: Publication,
@@ -127,7 +128,7 @@ pub(super) fn start(
     smp::fault_work(Step::EndSourceShut);
     let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_eq!(queue.receive(claim), Ok(notice));
-    assert_eq!(notice.attempt, original);
+    assert_eq!(notice.attempt(), original);
     nest.acknowledge_recovery(original, RecoveryDecision::Cancelled)
         .unwrap();
     assert_eq!(owner.finish_release_span(closing), Err(nest::Error::Busy));
@@ -196,7 +197,6 @@ pub(super) fn start(
     };
     let arm = |subject, expected, permit| {
         smp::wait_work(WaitStep::Arm(Arm {
-            nest,
             execution: peer,
             permit,
             subject,
@@ -209,7 +209,11 @@ pub(super) fn start(
         smp::wait_work(WaitStep::Finish);
     };
     let original = nest.request_recovery(terms, pager, Fast).unwrap();
-    arm(Subject::Recovery(original), WaitOutcome::Event, observer);
+    arm(
+        NestCondition::Recovery(original),
+        WaitOutcome::Event,
+        observer,
+    );
     let mapped_view = unsafe {
         owner.publish_recovery(
             original,
@@ -225,7 +229,7 @@ pub(super) fn start(
     }
     .unwrap();
     assert_eq!(
-        nest.observe_view(mapped_view).unwrap().phase,
+        nest.observe_view(mapped_view).unwrap().phase(),
         nest::ViewPhase::Installing
     );
     let decision = nest.recovery_decision(original).unwrap();
@@ -238,7 +242,7 @@ pub(super) fn start(
     );
     finish();
     arm(
-        Subject::Projection(mapped_view, 1),
+        NestCondition::Accessible(mapped_view, 1),
         WaitOutcome::Event,
         observer,
     );
@@ -252,7 +256,7 @@ pub(super) fn start(
         .begin_protect(mapped_view, 1, Rights::READ, None, Fast)
         .unwrap();
     arm(
-        Subject::Projection(mapped_view, narrowed),
+        NestCondition::Accessible(mapped_view, narrowed),
         WaitOutcome::Event,
         observer,
     );
@@ -270,7 +274,7 @@ pub(super) fn start(
         )
         .unwrap();
     arm(
-        Subject::Projection(mapped_view, narrowed),
+        NestCondition::Accessible(mapped_view, narrowed),
         WaitOutcome::SourceShut,
         observer,
     );
@@ -280,13 +284,13 @@ pub(super) fn start(
     // leaves the replacement active on the same Memo.
     assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((1, 1)));
     let current = nest.observe_view(mapped_view).unwrap();
-    assert_eq!(current.phase, nest::ViewPhase::Active);
-    assert_eq!(current.revision, widened);
-    assert_eq!(current.access, access);
+    assert_eq!(current.phase(), nest::ViewPhase::Active);
+    assert_eq!(current.revision(), widened);
+    assert_eq!(current.access(), access);
 
     let previous = nest.request_recovery(terms, pager, Fast).unwrap();
     arm(
-        Subject::Recovery(previous),
+        NestCondition::Recovery(previous),
         WaitOutcome::SourceShut,
         observer,
     );
@@ -304,7 +308,11 @@ pub(super) fn start(
             Fast,
         )
         .unwrap();
-    arm(Subject::Recovery(retry), WaitOutcome::Cancelled, inspect);
+    arm(
+        NestCondition::Recovery(retry),
+        WaitOutcome::Cancelled,
+        inspect,
+    );
     revoke.revoke().unwrap();
     finish();
     assert_eq!(nest.recovery_decision(retry), Ok(RecoveryDecision::Waiting));
@@ -313,7 +321,7 @@ pub(super) fn start(
         .reclaim(Fast)
         .unwrap();
 
-    arm(Subject::Recovery(retry), WaitOutcome::Event, observer);
+    arm(NestCondition::Recovery(retry), WaitOutcome::Event, observer);
     let decision = nest.cancel_recovery(retry, Fast).unwrap();
     assert_eq!(decision, RecoveryDecision::Cancelled);
     assert_eq!(
@@ -381,7 +389,11 @@ fn finish_protection(owner: &mut Custody<'_, '_>, projected_view: ViewId, revisi
         match unsafe { owner.advance_view(projected_view, Fast) }.unwrap() {
             ViewProgress::Active => {
                 assert_eq!(
-                    owner.nest().observe_view(projected_view).unwrap().revision,
+                    owner
+                        .nest()
+                        .observe_view(projected_view)
+                        .unwrap()
+                        .revision(),
                     revision,
                 );
                 return;
@@ -405,7 +417,7 @@ fn check_cancelled_wait(route: Route) {
     smp::fault_work(Step::Park);
     smp::fault_work(Step::Cancel);
     let (claim, notice) = route.queue.claim(route.pull, Fast).unwrap().unwrap();
-    assert_eq!(notice.attempt, attempt);
+    assert_eq!(notice.attempt(), attempt);
     assert_eq!(route.queue.receive(claim), Ok(notice));
     route
         .nest
@@ -482,7 +494,7 @@ fn claim(current: &Current, route: Route) -> RecoveryAttempt {
     assert_eq!(incoming, notice);
     assert_ne!(notice.occupancy.unit(), current.occupancy().unwrap().unit());
     assert_eq!(
-        notice.target,
+        notice.target(),
         RecoveryAddress {
             deck: route.deck,
             span: route.span,
@@ -493,10 +505,10 @@ fn claim(current: &Current, route: Route) -> RecoveryAttempt {
         }
     );
     assert_eq!(
-        route.nest.recovery_decision(notice.attempt),
+        route.nest.recovery_decision(notice.attempt()),
         Ok(RecoveryDecision::Waiting)
     );
-    notice.attempt
+    notice.attempt()
 }
 
 #[inline(never)]

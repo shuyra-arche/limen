@@ -4,12 +4,10 @@ use crate::basis::flat::TurnScope;
 use metal::model::ByteRange;
 
 use crate::basis::flat::data::{
-    Boundary, DecisionId, Evidence, Publication, RecoveryHolding, RecoveryRole, Residence,
+    Boundary, DecisionId, Evidence, Publication, RecoveryHolding, RecoveryRole,
     decision::ContentCancellation,
 };
-use crate::basis::flat::{
-    CareRequestId, CareResult, Error, Flat, HeldAt, TurnAccess, TurnMode, TurnWorkspace,
-};
+use crate::basis::flat::{CareRequestId, Error, Flat, HeldAt, TurnAccess, TurnMode, TurnWorkspace};
 use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
     cell::{CellLocator, CellPermit, UseId, UseReceiver, UseRequest},
@@ -25,7 +23,7 @@ impl Flat {
         let turn = TurnScope::new(held);
         let state = self.locked(held)?;
         let slot = state.original(boundary.held)?;
-        if slot.residence().is_none() {
+        if !state.recoverable()? {
             return Ok(None);
         }
         let data = slot.data().ok_or(Error::Scope)?;
@@ -46,7 +44,7 @@ impl Flat {
                 .expect("preflighted original Flat")
                 .decisions_and_data_mut(boundary.held)
                 .expect("preflighted original content");
-            data.publish_cancel(index, turn, boundary.held, cancellation);
+            data.publish_cancel(index, turn, boundary, cancellation);
         }
     }
 
@@ -67,7 +65,7 @@ impl Flat {
         let mut workspace = TurnWorkspace::<{ 3 + RECEIPT_TURNS + HOLDING_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS + HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state).expect("original Flat");
+        self.id.storage().plan(&mut plan);
         select.plan(&mut plan)?;
         receiver.plan_shared(&mut plan, cell, physical)?;
         plan.acquire(mode, |held| {
@@ -87,8 +85,7 @@ impl Flat {
         let state = self.locked(held)?;
         state.check_open()?;
         let slot = state.original(at)?;
-        if slot.cell.id() != cell.id() || slot.residence() != Some(Residence::Resident(publication))
-        {
+        if slot.cell.id() != cell.id() || slot.publication(at.flat()) != Some(publication) {
             return Err(Error::Scope);
         }
         let extent = slot.range;
@@ -123,13 +120,11 @@ impl Flat {
                     self.plan_content_exit(held, cell, boundary, decision, evidence, None)?;
                 let exit = self.check_controlled_exit(
                     held,
-                    boundary.held,
                     cell,
-                    boundary.maintenance,
-                    boundary.after,
+                    boundary,
                     ticket,
                     control,
-                    CareResult::Opened,
+                    commit.result(),
                 )?;
                 Self::commit_cell_exit(held, cell, &exit)?;
                 let turn = TurnScope::new(held);
@@ -137,7 +132,7 @@ impl Flat {
                 let (index, data) = state
                     .decisions_and_data_mut(boundary.held)
                     .expect("preflighted original content");
-                data.publish_commit(index, turn, boundary.held, commit);
+                data.publish_commit(index, turn, boundary, commit);
                 self.finish_open(held, exit);
                 Ok(())
             },

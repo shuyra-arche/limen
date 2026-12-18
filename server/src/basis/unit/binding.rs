@@ -5,41 +5,10 @@ use {
     crate::basis::{
         cage::{self, CageLocator},
         nest::{DeckId, NestId, Seat},
-        room::Class,
+        room::FundId,
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},
 };
-
-/// One admitted execution environment. Direct execution relies on the trusted
-/// entry's resident code, stack and machine-profile contract. A Deck keeps
-/// its logical reference and the exact native association together; neither
-/// half can be published or replaced independently during the Unit's lifetime.
-pub(crate) enum ExecutionMemory<Native> {
-    Direct,
-    Deck { reference: Seat, native: Native },
-}
-
-impl<Native> ExecutionMemory<Native> {
-    pub(crate) fn reference(&self) -> Option<&Seat> {
-        match self {
-            Self::Direct => None,
-            Self::Deck { reference, .. } => Some(reference),
-        }
-    }
-
-    pub(crate) fn deck(&self) -> Option<DeckId> {
-        self.reference().map(Seat::deck)
-    }
-}
-
-impl<Native: Copy> ExecutionMemory<Native> {
-    pub(crate) fn native(&self) -> Option<Native> {
-        match self {
-            Self::Direct => None,
-            Self::Deck { native, .. } => Some(*native),
-        }
-    }
-}
 
 /// Which processors may nominate this Unit. This permits nomination, not
 /// native entry or use of a Deck on another processor.
@@ -81,8 +50,12 @@ pub struct KernelBinding<Entry, Native> {
     pub(crate) entry: Entry,
     pub(crate) stoppable: bool,
     pub(crate) affinity: Affinity,
-    pub(crate) class: Class,
-    pub(crate) memory: ExecutionMemory<Native>,
+    // The optional Fund is fixed at creation. Room owns admission and accounting.
+    pub(crate) fund: Option<FundId>,
+    // None uses the trusted entry's resident direct environment. Only
+    // the original Seat carries the Deck. The native source position
+    // belongs to that seat from publication through the Ended commit.
+    memory: Option<(Seat, Native)>,
     pub(crate) cage: Option<cage::Binding>,
     pub(crate) span: Option<(usize, usize)>,
     pub(crate) extension: Option<Lease>,
@@ -100,13 +73,25 @@ pub(crate) struct Release {
 impl<Entry, Native> KernelBinding<Entry, Native> {
     pub(super) fn into_release(self) -> Release {
         Release {
-            seat: match self.memory {
-                ExecutionMemory::Direct => None,
-                ExecutionMemory::Deck { reference, .. } => Some(reference),
-            },
+            seat: self.memory.map(|(seat, _)| seat),
             cage: self.cage,
             extension: self.extension,
         }
+    }
+
+    pub(crate) fn deck(&self) -> Option<DeckId> {
+        self.memory.as_ref().map(|(seat, _)| seat.deck())
+    }
+
+    pub(crate) fn retained_seat(&self) -> Option<(DeckId, &Native)> {
+        self.memory
+            .as_ref()
+            .map(|(seat, position)| (seat.deck(), position))
+    }
+
+    pub(crate) fn retain_seat(&mut self, seat: Seat, position: Native) {
+        assert!(self.memory.is_none());
+        self.memory = Some((seat, position));
     }
 
     /// An unpublished ordinary direct binding.
@@ -117,8 +102,8 @@ impl<Entry, Native> KernelBinding<Entry, Native> {
             entry: entry_point,
             stoppable: false,
             affinity: affinity.map_or(Affinity::Any, Affinity::Fixed),
-            class: Class::Ordinary,
-            memory: ExecutionMemory::Direct,
+            fund: None,
+            memory: None,
             cage: None,
             span: None,
             extension: None,
@@ -150,11 +135,8 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
 
     /// Logical access environment retained until the Unit's original Ended commit.
     pub fn deck(&self, unit: UnitId) -> Result<Option<DeckId>, Error> {
-        self.state.acquire(|units| {
-            Ok(units
-                .binding(unit)?
-                .and_then(|binding| binding.memory.deck()))
-        })?
+        self.state
+            .acquire(|units| Ok(units.binding(unit)?.and_then(KernelBinding::deck)))?
     }
 
     /// Observe the original Cage while the exact Unit retains its binding.

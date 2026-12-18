@@ -1,20 +1,17 @@
 //! Independent prepaid source and request records, delivery and fault resolution.
 pub mod delivery;
 pub(crate) mod fault;
-pub(crate) mod request;
+mod request;
 mod view;
-use super::{
-    Error, NestStorage, Phase, SpanId, SpanPhase,
-    bond::{Binding, Bond},
+use super::{Error, NestStorage, Phase, SpanId, SpanPhase, bond::Bond};
+use crate::basis::{cell::Rights, correspondence::MappedPage, flat::FlatId};
+use crate::utils::{
+    identity::treaty::{GenerationTable, Slot},
+    index::slots::{Slots, Supply},
 };
-use crate::basis::{
-    cell::Rights,
-    correspondence::MappedPage,
-    flat::{BoundSource, FlatId, HeldAt, Publication, SlotId},
-};
-use crate::utils::identity::treaty::Slot;
 pub use delivery::FaultNotice;
 use limen_treaty::model::PageRange;
+use metal::memory::mmu::treaty::Privilege;
 pub use request::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryRequestId,
     RecoveryRequests,
@@ -23,98 +20,40 @@ pub use request::{
 /// Fixed source bindings and request/result records occupy independent
 /// prepaid storage. Neither is an address reservation or a native effect.
 pub(crate) struct RecoveryState {
-    pub(super) sources: &'static mut [Option<Binding>],
-    requests: &'static mut [request::Position],
-    origins: &'static mut [Option<Origin>],
+    pub(super) sources: Slots<Bond>,
+    requests: GenerationTable<'static, (), request::Request>,
+    // The supplier limits concurrent recovered Memos independently of
+    // request reuse. Each Memo is charged once through its last View.
+    recovered_memos: usize,
 }
 
 impl RecoveryState {
     pub(super) fn new() -> Self {
         Self {
-            sources: &mut [],
-            requests: &mut [],
-            origins: &mut [],
+            sources: Slots::embedded(),
+            requests: GenerationTable::new((), &mut []).expect("empty request table"),
+            recovered_memos: 0,
         }
     }
-}
 
-/// Only the original Memo owns this position. Keeping the slot private
-/// and linear ties every read and release to an exact live Memo generation.
-pub(super) struct OriginSlot(Slot);
-
-#[derive(Clone, Copy)]
-struct Origin {
-    slot: SlotId,
-    publication: Publication,
-}
-
-impl RecoveryState {
-    pub(crate) fn has_memo_origin_capacity(&self) -> bool {
-        self.origins.iter().any(Option::is_none)
+    pub(crate) fn has_memo_capacity(&self) -> bool {
+        self.recovered_memos < self.requests.capacity()
     }
 
-    pub(super) fn release_origin(&mut self, slot: OriginSlot) {
-        self.origins[slot.0.index()]
-            .take()
-            .expect("retained Memo origin");
+    pub(super) fn charge_memo(&mut self) {
+        assert!(self.has_memo_capacity());
+        self.recovered_memos += 1;
+    }
+
+    pub(super) fn release_memo(&mut self) {
+        self.recovered_memos = self
+            .recovered_memos
+            .checked_sub(1)
+            .expect("retained recovered Memo");
     }
 }
 
-impl super::State {
-    fn bind_origin(&mut self, memo: super::MemoId, input: RecoveryInput) {
-        let owner = self.address.memos.original_mut(memo).expect("new Memo");
-        assert!(owner.origin.is_none());
-        let (index, slot) = self
-            .recovery
-            .origins
-            .iter_mut()
-            .enumerate()
-            .find(|(_, slot)| slot.is_none())
-            .expect("prepaid Memo origin");
-        *slot = Some(Origin {
-            slot: input.held.slot,
-            publication: input.publication,
-        });
-        owner.origin = Some(OriginSlot(Slot::new(index).expect("prepaid origin")));
-    }
-
-    /// The original Span fixes both the Flat and the page offset for this
-    /// Memo. Keep the exact Slot generation and publication across reuse of
-    /// the creating request. The Flat rechecks the entire HeldAt on admission.
-    pub(crate) fn content_origin(
-        &self,
-        memo: super::MemoId,
-        source: &BoundSource,
-        extent: &MappedPage,
-    ) -> Option<(HeldAt, Publication)> {
-        let map = self.address.memos.original(memo).ok()?;
-        if map.range != extent.range {
-            return None;
-        }
-        let slot = map.origin.as_ref()?;
-        let origin = self.recovery.origins[slot.0.index()].expect("retained Memo origin");
-        Some((
-            HeldAt {
-                flat: source.flat_id(),
-                start: extent.offset,
-                slot: origin.slot,
-            },
-            origin.publication,
-        ))
-    }
-}
-
-pub struct RecoveryStorage<const N: usize>([Option<Binding>; N]);
-impl<const N: usize> RecoveryStorage<N> {
-    pub const fn new() -> Self {
-        Self([const { None }; N])
-    }
-}
-impl<const N: usize> Default for RecoveryStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type RecoveryStorage<const N: usize> = Supply<Bond, N>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryObservation {
@@ -133,26 +72,26 @@ impl NestStorage {
             return Err(Error::Capacity);
         }
         let state = self.state.get_mut();
-        if !state.entry.is_fresh() || !state.recovery.sources.is_empty() {
+        if state.entry.generation.is_some() || state.recovery.sources.capacity() != 0 {
             return Err(Error::State);
         }
-        state.recovery.sources = &mut storage.0;
+        state.recovery.sources = storage.slots();
         Ok(())
     }
 }
 
 impl super::State {
-    pub(super) fn check_recovery_address(&self, terms: RecoveryAddress) -> Result<Bond, Error> {
+    pub(super) fn check_recovery_address(&self, terms: RecoveryAddress) -> Result<&Bond, Error> {
         self.checked_recovery_extent(terms)
-            .map(|(source, _)| source)
+            .map(|(source, _, _)| source)
     }
 
     pub(crate) fn checked_recovery_extent(
         &self,
         terms: RecoveryAddress,
-    ) -> Result<(Bond, MappedPage), Error> {
+    ) -> Result<(&Bond, MappedPage, Privilege), Error> {
         let nest = terms.deck.nest();
-        if terms.span.0.scope() != nest {
+        if terms.span.nest() != nest {
             return Err(Error::Scope);
         }
         if self.nest(nest)?.phase != Phase::Living
@@ -160,12 +99,11 @@ impl super::State {
         {
             return Err(Error::Shut);
         }
-        let span = self.address.spans.observe(terms.span)?;
+        let span = self.span_observation(terms.span)?;
         if span.phase != SpanPhase::Open {
             return Err(Error::Shut);
         }
-        let source = self.recovery_for(terms.span)?;
-        source.privilege(terms.deck)?;
+        let (source, privilege) = self.source_for_deck(terms.span, terms.deck)?;
         if source.draining {
             return Err(Error::Shut);
         }
@@ -174,10 +112,10 @@ impl super::State {
         }
         let extent = source
             .source
-            .coordinates
+            .coordinates()
             .locate(span.range, terms.address)
             .ok_or(Error::Scope)?;
-        Ok((source, extent))
+        Ok((source, extent, privilege))
     }
 }
 
@@ -186,18 +124,33 @@ impl crate::basis::nest::NestLocator<'_> {
         let nest = self.id();
         self.slot.state.acquire(|state| {
             state.nest(nest)?;
-            Ok(state
-                .recovery
-                .sources
-                .get(position)
-                .ok_or(Error::Capacity)?
-                .as_ref()
-                .map(|r| RecoveryObservation {
-                    span: r.id,
-                    flat: r.bond.source.flat_id(),
-                    pages: r.bond.source.coordinates.pages,
-                    ceiling: r.bond.ceiling,
-                }))
+            let sources = &state.recovery.sources;
+            if position >= sources.capacity() {
+                return Err(Error::Capacity);
+            }
+            // One Bond per published Span. A position beyond the Span
+            // namespace can never be occupied, even if supplied.
+            let Some(at) = Slot::new(position) else {
+                return Ok(None);
+            };
+            let Some(bond) = sources.at(at) else {
+                return Ok(None);
+            };
+            let (key, _) = state
+                .spans
+                .records()
+                .published_at(bond.span.index())
+                .ok_or(Error::Gone)?;
+            let span = SpanId::at(nest, key);
+            if state.recovery_position(span)? != at {
+                return Err(Error::Gone);
+            }
+            Ok(Some(RecoveryObservation {
+                span,
+                flat: bond.source.flat_id(),
+                pages: bond.source.coordinates().pages,
+                ceiling: bond.ceiling,
+            }))
         })?
     }
 }

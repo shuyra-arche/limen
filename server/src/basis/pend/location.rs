@@ -1,10 +1,6 @@
 //! Exact branch discovery through the original stable pool.
 
-use core::{
-    any::{Any, TypeId},
-    num::NonZeroU64,
-    ptr,
-};
+use core::{any::Any, marker::PhantomData, num::NonZeroU64, ptr};
 
 use crate::utils::{
     allocator::treaty::pool::{self, Pool, Stable, StableKey},
@@ -18,26 +14,40 @@ use super::{
     reference::PendRef,
 };
 
-/// A typed shared supply, borrowed once by all its published branches.
+type Records<Permit> = Pool<'static, Stable<Pend<Permit>>>;
+
+/// One actual records pool serves both typed publication and weak discovery.
+/// The constructor fixes the invariant permit type. The shared lookup is
+/// the only reference, including when a permit itself names another pool.
 pub struct PendPool<Permit: 'static> {
-    pub(super) records: &'static Pool<'static, Stable<Pend<Permit>>>,
-    pub(super) scope: PoolScope,
+    scope: PoolScope,
+    permit: PhantomData<fn(Permit) -> Permit>,
 }
 
 impl<Permit: Copy + Send + Sync + 'static> PendPool<Permit> {
+    pub(super) fn scope(&self) -> &PoolScope {
+        &self.scope
+    }
+
+    pub(super) fn records(&self) -> &'static Records<Permit> {
+        self.scope
+            .records_for::<Permit>()
+            .expect("constructor fixed the permit type")
+    }
+
     /// Snapshot only. The sole boot issuer preflights its private supplies
     /// before exposing any bindings or releasing another processor.
     pub(crate) fn free_records(
         &self,
     ) -> Result<usize, crate::utils::allocator::treaty::pool::Error> {
-        Ok(self.records.capacity()?.free)
+        Ok(self.records().capacity()?.free)
     }
     pub const fn new(
-        records: &'static Pool<'static, Stable<Pend<Permit>>>,
+        records: &'static Records<Permit>,
         edges: &'static Pool<'static, EdgeMaterial>,
     ) -> Self {
         Self {
-            records,
+            permit: PhantomData,
             scope: PoolScope { records, edges },
         }
     }
@@ -47,31 +57,28 @@ impl<Permit: Copy + Send + Sync + 'static> PendPool<Permit> {
 /// an instance directory: no record or per-instance forwarding state lives here.
 pub(super) struct PoolScope {
     records: &'static dyn PoolLookup,
-    edges: &'static dyn EdgeSupply,
+    edges: &'static (dyn Any + Sync),
 }
 
 impl PoolScope {
+    fn identity_scope(&self) -> usize {
+        ptr::from_ref(self.records).addr()
+    }
+
+    fn records_for<Permit: 'static>(&self) -> Option<&'static Records<Permit>> {
+        (self.records as &dyn Any).downcast_ref()
+    }
+
     pub(super) fn edge_pool(&self) -> &'static Pool<'static, EdgeMaterial> {
-        self.edges.pool()
+        // Keep the weak location independent of the recursive
+        // EdgeMaterial -> PendLocator -> PoolScope type expansion.
+        (self.edges as &dyn Any)
+            .downcast_ref()
+            .expect("original edge supply")
     }
 }
 
-// A weak branch location must stop at the actual supply interface.
-// Following the concrete edge pool's type would recursively expand
-// EdgeMaterial -> PendLocator -> PoolScope -> EdgeMaterial.
-trait EdgeSupply: Sync {
-    fn pool(&'static self) -> &'static Pool<'static, EdgeMaterial>;
-}
-
-impl EdgeSupply for Pool<'static, EdgeMaterial> {
-    fn pool(&'static self) -> &'static Pool<'static, EdgeMaterial> {
-        self
-    }
-}
-
-trait PoolLookup: Sync {
-    fn identity_scope(&self) -> usize;
-    fn permit_type(&self) -> TypeId;
+trait PoolLookup: Any + Sync {
     fn plan_directory(&'static self, plan: &mut TurnPlan<'_, '_>);
     fn detach(&'static self, original: PendLocator, held: &mut TurnAccess<'_>)
     -> Result<(), Error>;
@@ -107,15 +114,7 @@ pub(super) fn lookup_error(error: pool::Error) -> Error {
     }
 }
 
-impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<Pend<Permit>>> {
-    fn identity_scope(&self) -> usize {
-        ptr::from_ref(self).addr()
-    }
-
-    fn permit_type(&self) -> TypeId {
-        TypeId::of::<Permit>()
-    }
-
+impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Records<Permit> {
     fn plan_directory(&'static self, plan: &mut TurnPlan<'_, '_>) {
         let _ = Pool::plan(self, plan);
     }
@@ -210,7 +209,7 @@ pub(in crate::basis) struct PendLocator {
 
 impl PendLocator {
     pub(super) fn pooled(scope: &'static PoolScope, key: StableKey<'static>) -> Self {
-        assert_eq!(key.scope(), scope.records.identity_scope());
+        assert_eq!(key.scope(), scope.identity_scope());
         Self {
             scope,
             coordinates: key.coordinates(),
@@ -224,7 +223,7 @@ impl PendLocator {
 
     pub(super) fn id(self) -> PendId {
         PendId {
-            scope: self.scope.records.identity_scope(),
+            scope: self.scope.identity_scope(),
             sequence: self.sequence,
         }
     }
@@ -321,9 +320,8 @@ impl PendLocator {
         self.inspect(|node| Ok(node.check_open().is_err()))
     }
 
-    pub(super) fn ancestry(self, probe: Probe) -> Result<Source<PendLocator>, Error> {
+    pub(super) fn grant_source(self, require_holding: bool) -> Result<Source<PendLocator>, Error> {
         self.inspect(|node| {
-            let Probe::Grant { require_holding } = probe;
             node.check_open()?;
             if require_holding && node.holding_count() == 0 {
                 return Err(Error::Exhausted);
@@ -342,7 +340,7 @@ impl PendLocator {
     }
 
     pub(super) fn has_permit<Permit: 'static>(self) -> bool {
-        self.scope.records.permit_type() == TypeId::of::<Permit>()
+        self.scope.records_for::<Permit>().is_some()
     }
 
     pub(super) fn authority<Permit: Copy + 'static>(
@@ -364,7 +362,3 @@ impl PartialEq for PendLocator {
 }
 
 impl Eq for PendLocator {}
-
-pub(super) enum Probe {
-    Grant { require_holding: bool },
-}

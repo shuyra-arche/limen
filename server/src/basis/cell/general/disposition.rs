@@ -29,28 +29,35 @@ mod general {
         Admission, Cell, CellId, CellLocator, CellStorage, Error, TurnAccess, TurnLock, TurnMode,
         TurnPlan, TurnWorkspace, UseCursor,
     };
+    use crate::utils::identity::treaty::Outcome;
 
     impl CellLocator {
         pub(in crate::basis) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
             let state = held.access(&self.slot.0).expect("original Cell");
-            if state.generation != Some(self.id.generation) {
+            if state.generation != Some(self.generation) {
                 return Err(Error::Scope);
             }
             let record = state.general()?.record()?;
-            if record.admission != Admission::Open {
+            if record.admission.state != Admission::Open {
                 return Err(Error::Shut);
             }
             Ok(())
         }
+    }
 
+    impl CellStorage {
         /// Confirm that the original generation no longer owns physical
         /// material. A later instance in the same slot is not this Cell.
         pub(in crate::basis) fn check_retired(
-            self,
+            &self,
             held: &mut TurnAccess<'_>,
+            id: CellId,
         ) -> Result<(), Error> {
-            let state = held.access(&self.slot.0).ok_or(Error::Scope)?;
-            if state.generation == Some(self.id.generation) && state.is_live() {
+            if !id.names_storage(self) {
+                return Err(Error::Scope);
+            }
+            let state = held.access(&self.0).ok_or(Error::Scope)?;
+            if state.generation == Some(id.generation) && state.is_live() {
                 return Err(Error::Access);
             }
             Ok(())
@@ -106,7 +113,7 @@ mod general {
         ) -> Result<(), Error> {
             self.reference.check_open(held)?;
             let state = held.access(&self.slot().0).expect("original Cell");
-            state.general_mut()?.record_mut()?.admission = Admission::Shut;
+            state.general_mut()?.record_mut()?.admission.state = Admission::Shut;
             Ok(())
         }
     }
@@ -116,20 +123,7 @@ mod general {
     /// It owns the disposition, not the source grant or an allocator policy.
     pub struct CellReturn(TurnLock<ReturnState>);
 
-    enum ReturnState {
-        Vacant,
-        Reserved(CellId),
-        Received(Cell),
-    }
-
-    impl ReturnState {
-        fn received(&self) -> Option<&Cell> {
-            match self {
-                Self::Received(cell) => Some(cell),
-                _ => None,
-            }
-        }
-    }
+    type ReturnState = Outcome<CellId, Cell>;
 
     impl CellReturn {
         pub const fn new() -> Self {
@@ -137,13 +131,13 @@ mod general {
         }
 
         pub fn observe(&self) -> Result<Option<CellId>, Error> {
-            Ok(self.0.acquire(|state| state.received().map(Cell::id))?)
+            Ok(self.0.acquire(|state| state.ready().map(Cell::id))?)
         }
 
         pub(in crate::basis) fn observe_locked(&self, held: &mut TurnAccess<'_>) -> Option<CellId> {
             held.access(&self.0)
                 .expect("original Cell return receiver")
-                .received()
+                .ready()
                 .map(Cell::id)
         }
 
@@ -159,7 +153,7 @@ mod general {
         }
 
         /// Check the receiver against the actual linear disposition's return
-        /// relation. An general receiver cannot substitute for a prepaid one.
+        /// relation. A general receiver cannot substitute for a prepaid one.
         pub(in crate::basis) fn check_disposition(
             &self,
             held: &mut TurnAccess<'_>,
@@ -184,10 +178,7 @@ mod general {
 
         /// Observe prepaid capacity, not a received disposition or authority.
         pub fn reservation(&self) -> Result<Option<CellId>, Error> {
-            Ok(self.0.acquire(|state| match state {
-                ReturnState::Reserved(cell) => Some(*cell),
-                _ => None,
-            })?)
+            Ok(self.0.acquire(|state| state.pending().copied())?)
         }
 
         /// Fund the exact original Cell's return position during publication.
@@ -197,7 +188,7 @@ mod general {
             id: CellId,
         ) -> Result<(), Error> {
             self.check_empty(held)?;
-            *held.access(&self.0).expect("preflighted return receiver") = ReturnState::Reserved(id);
+            *held.access(&self.0).expect("preflighted return receiver") = ReturnState::Pending(id);
             Ok(())
         }
 
@@ -207,7 +198,7 @@ mod general {
             id: CellId,
         ) -> Result<(), Error> {
             match held.access(&self.0).expect("original Cell return receiver") {
-                ReturnState::Reserved(original) if *original == id => Ok(()),
+                ReturnState::Pending(original) if *original == id => Ok(()),
                 _ => Err(Error::Scope),
             }
         }
@@ -235,7 +226,9 @@ mod general {
             self.check_reserved(held, cell.id())
                 .expect("preflighted original return reservation");
             cell.returning = None;
-            *held.access(&self.0).expect("original return receiver") = ReturnState::Received(cell);
+            held.access(&self.0)
+                .expect("original return receiver")
+                .resolve(cell);
         }
 
         pub(in crate::basis) fn receive(&self, held: &mut TurnAccess<'_>, cell: Cell) {
@@ -245,13 +238,13 @@ mod general {
             );
             let receiver = held.access(&self.0).expect("original Cell return receiver");
             assert!(matches!(receiver, ReturnState::Vacant));
-            *receiver = ReturnState::Received(cell);
+            *receiver = ReturnState::Ready(cell);
         }
 
         pub(in crate::basis) fn slot(&self, id: CellId) -> Result<&'static CellStorage, Error> {
             self.0.acquire(|state| {
                 state
-                    .received()
+                    .ready()
                     .filter(|cell| cell.id() == id)
                     .map(Cell::slot)
                     .ok_or(Error::Scope)
@@ -304,7 +297,7 @@ mod general {
             }
             let (state, mut locked) = slot.together(held, &self.0);
             let cell = state
-                .received()
+                .ready()
                 .filter(|cell| cell.id() == id)
                 .ok_or(Error::Scope)?;
             let retired = unsafe { cell.retire_general(&mut locked) }?;

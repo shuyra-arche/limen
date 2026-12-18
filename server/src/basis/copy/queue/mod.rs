@@ -4,27 +4,24 @@ pub(in crate::basis::copy) mod authority;
 pub(super) mod claim;
 mod entries;
 mod grants;
-mod index;
 pub(in crate::basis::copy) mod observation;
 mod retirement;
 
 pub use grants::QueueGrants;
-pub use retirement::CloseProgress;
 pub(crate) use retirement::CloseStep;
 
 use core::{num::NonZeroUsize, ptr};
 
 use crate::{
-    basis::pend::HoldingAccess,
+    basis::pend::{HoldingAccess, WeakGrant},
     utils::{
-        identity::treaty::{Generation, Slot},
+        identity::treaty::{Generation, InlineTable, LocalPosition, Location, Outcome, Slot},
+        index::{list::Fifo, slots},
         sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode},
     },
 };
 
 use super::{Error, MessageId, Payload, Permit, PullKey, Rights, message::Message};
-use grants::Grants;
-use index::Positions;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QueueId {
@@ -38,45 +35,35 @@ pub struct Limits {
     pub queued_bytes: usize,
 }
 
-#[derive(Clone, Copy)]
-enum Phase {
-    Vacant {
-        previous: Option<Generation>,
-    },
-    Occupied {
-        generation: Generation,
-        lifecycle: Lifecycle,
-    },
-    Retired,
-}
-
-#[derive(Clone, Copy)]
-enum Lifecycle {
-    Private(Limits),
-    Living(Limits),
-    Retiring,
-}
-
 struct Observers {
     owner: usize,
     retained: NonZeroUsize,
 }
 
 pub(super) struct State<const N: usize> {
-    phase: Phase,
-    positions: Positions<N>,
-    grants: Grants,
+    // The original limits follow first publication. Closing retains
+    // the generation until the last message and observer leave.
+    instance: LocalPosition<Outcome<Limits, Limits, ()>, Option<Observers>>,
+    positions: InlineTable<entries::Entry, N>,
+    order: Fifo<Slot>,
+    grants: slots::Slots<WeakGrant<Permit>, 4>,
+    grant_scan: usize,
     bytes: usize,
     scan: usize,
-    observers: Option<Observers>,
 }
 
 pub struct Queue<const N: usize>(TurnLock<State<N>>);
 
 /// Trusted lifecycle authority for the original resident queue.
-pub struct QueueOwner<const N: usize> {
-    pub(super) queue: &'static Queue<N>,
-    pub(super) id: QueueId,
+pub struct QueueOwner<const N: usize>(Location<Queue<N>>);
+
+impl QueueId {
+    fn original<const N: usize>(location: Location<Queue<N>>) -> Self {
+        Self {
+            position: ptr::from_ref(location.storage).addr(),
+            generation: location.generation,
+        }
+    }
 }
 
 impl<const N: usize> Queue<N> {
@@ -85,21 +72,26 @@ impl<const N: usize> Queue<N> {
     }
 
     pub const fn new() -> Self {
-        Self::with_index(Grants::inline())
+        Self::with_index(slots::Slots::embedded())
     }
 
     pub const fn with_grants<const G: usize>(storage: &'static mut QueueGrants<G>) -> Self {
-        Self::with_index(Grants::supplied(storage))
+        Self::with_index(storage.slots())
     }
 
-    const fn with_index(grants: Grants) -> Self {
+    const fn with_index(grants: slots::Slots<WeakGrant<Permit>, 4>) -> Self {
         Self(TurnLock::new(State {
-            phase: Phase::Vacant { previous: None },
-            positions: Positions::new(),
+            instance: LocalPosition {
+                generation: None,
+                audience: None,
+                state: Outcome::Vacant,
+            },
+            positions: InlineTable::inline(),
+            order: Fifo::new(),
             grants,
+            grant_scan: 0,
             bytes: 0,
             scan: 0,
-            observers: None,
         }))
     }
 
@@ -112,28 +104,24 @@ impl<const N: usize> Queue<N> {
             return Err(Error::Capacity);
         }
         self.0.acquire(|state| {
-            let previous = match state.phase {
-                Phase::Vacant { previous } => previous,
-                Phase::Retired => return Err(Error::IdentityExhausted),
-                Phase::Occupied { .. } => return Err(Error::Conflict),
-            };
-            let generation = Generation::next(previous).ok_or(Error::IdentityExhausted)?;
-            if previous.is_none() {
-                state.positions.initialize();
+            if !state.instance.state.is_vacant() {
+                return Err(Error::Conflict);
             }
-            state.grants.initialize();
-            state.phase = Phase::Occupied {
-                generation,
-                lifecycle: Lifecycle::Private(limits),
-            };
+            let generation = state
+                .instance
+                .next_generation()
+                .ok_or(Error::IdentityExhausted)?;
+            if state.instance.generation.is_some() {
+                // Explicit Delete can leave old weak locators after retirement.
+                state.grants.clear();
+            }
+            state.grant_scan = 0;
+            state.instance.advance(generation, Outcome::Pending(limits));
             state.scan = 0;
-            Ok(QueueOwner {
-                queue: self,
-                id: QueueId {
-                    position: ptr::from_ref(self).addr(),
-                    generation,
-                },
-            })
+            Ok(QueueOwner(Location {
+                storage: self,
+                generation,
+            }))
         })?
     }
 
@@ -191,122 +179,73 @@ impl<const N: usize> Default for Queue<N> {
 
 impl<const N: usize> State<N> {
     fn generation(&self) -> Option<Generation> {
-        match self.phase {
-            Phase::Occupied { generation, .. } => Some(generation),
-            Phase::Vacant { .. } | Phase::Retired => None,
-        }
+        self.instance.occupied_generation()
     }
 
     /// The first installed root is part of publication, not a later opening
     /// of an already externally reachable queue.
     pub(super) fn check_publication(&self) -> Result<(), Error> {
-        match self.phase {
-            Phase::Occupied {
-                lifecycle: Lifecycle::Private(_),
-                ..
-            } => self.grants.check_capacity(),
-            Phase::Occupied {
-                lifecycle: Lifecycle::Retiring,
-                ..
-            } => Err(Error::Shutting),
+        match self.instance.state {
+            Outcome::Pending(_) => self.grants.vacant().map(|_| ()).ok_or(Error::Capacity),
+            Outcome::Closing(()) => Err(Error::Shutting),
             _ => Err(Error::Conflict),
         }
     }
 
     pub(super) fn publish_first(&mut self, holding: HoldingAccess<Permit>) {
-        let Phase::Occupied {
-            generation,
-            lifecycle: Lifecycle::Private(limits),
-        } = self.phase
-        else {
+        let Outcome::Pending(limits) = self.instance.state else {
             unreachable!("preflighted private queue");
         };
         assert!(self.grants.is_empty());
-        self.grants.track(holding);
-        self.phase = Phase::Occupied {
-            generation,
-            lifecycle: Lifecycle::Living(limits),
-        };
+        self.record_grant(holding);
+        self.instance.state.resolve(limits);
     }
 
     pub(super) fn check_grant_capacity(&self) -> Result<(), Error> {
         self.open()?;
-        self.grants.check_capacity()
+        self.grants.vacant().map(|_| ()).ok_or(Error::Capacity)
     }
 
     pub(super) fn track_grant(&mut self, holding: HoldingAccess<Permit>) {
         assert!(self.open().is_ok());
-        self.grants.track(holding);
+        self.record_grant(holding);
     }
 
     pub(super) fn open(&self) -> Result<Limits, Error> {
-        match self.phase {
-            Phase::Occupied {
-                lifecycle: Lifecycle::Living(limits),
-                ..
-            } => Ok(limits),
-            Phase::Occupied {
-                lifecycle: Lifecycle::Private(_),
-                ..
-            } => Err(Error::Scope),
-            Phase::Occupied {
-                lifecycle: Lifecycle::Retiring,
-                ..
-            } => Err(Error::Shutting),
-            Phase::Vacant { .. } | Phase::Retired => Err(Error::Gone),
+        match self.instance.state {
+            Outcome::Ready(limits) => Ok(limits),
+            Outcome::Pending(_) => Err(Error::Scope),
+            Outcome::Closing(()) => Err(Error::Shutting),
+            Outcome::Vacant => Err(Error::Gone),
         }
     }
 
     pub(super) fn closing(&self) -> bool {
-        matches!(
-            self.phase,
-            Phase::Occupied {
-                lifecycle: Lifecycle::Retiring,
-                ..
-            }
-        )
+        matches!(self.instance.state, Outcome::Closing(()))
     }
 
     fn close(&mut self) {
-        match self.phase {
-            Phase::Occupied { generation, .. } => {
-                self.phase = Phase::Occupied {
-                    generation,
-                    lifecycle: Lifecycle::Retiring,
-                };
-            }
-            Phase::Vacant { .. } | Phase::Retired => unreachable!("live queue"),
-        }
+        assert!(!self.instance.state.is_vacant());
+        self.instance.state = Outcome::Closing(());
     }
 
     fn has_observations(&self) -> bool {
-        self.observers.is_some()
+        self.instance.audience.is_some()
     }
 
     fn retire(&mut self) {
-        let Phase::Occupied {
-            generation,
-            lifecycle: Lifecycle::Retiring,
-        } = self.phase
-        else {
-            unreachable!("closing queue");
-        };
-        assert!(self.positions.is_empty() && self.bytes == 0 && !self.has_observations());
-        // Weak grants are only discovery of this original open queue.
-        // Explicit Delete may leave old Pend holdings; their original
-        // generation can no longer authorize an effect on this storage.
-        self.phase = if Generation::next(Some(generation)).is_some() {
-            Phase::Vacant {
-                previous: Some(generation),
-            }
-        } else {
-            Phase::Retired
-        };
+        assert!(self.closing());
+        assert!(self.positions.is_empty() && self.order.is_empty());
+        assert!(self.bytes == 0 && !self.has_observations());
+        // Weak branches may outlive explicit Delete. The last generation
+        // survives here; neither messages nor old grants can cross it.
+        self.instance.state.finish_closing();
     }
 
     pub(super) fn check_observer(&self, owner: usize) -> Result<(), Error> {
         if self
-            .observers
+            .instance
+            .audience
             .as_ref()
             .is_some_and(|observers| observers.owner != owner)
         {
@@ -316,7 +255,7 @@ impl<const N: usize> State<N> {
     }
 
     pub(super) fn retain_observer(&mut self, owner: usize) {
-        match &mut self.observers {
+        match &mut self.instance.audience {
             Some(observers) => {
                 assert_eq!(observers.owner, owner);
                 observers.retained = observers
@@ -334,11 +273,15 @@ impl<const N: usize> State<N> {
     }
 
     pub(super) fn release_observer(&mut self, owner: usize) {
-        let observers = self.observers.as_mut().expect("original observations");
+        let observers = self
+            .instance
+            .audience
+            .as_mut()
+            .expect("original observations");
         assert_eq!(observers.owner, owner);
         match NonZeroUsize::new(observers.retained.get() - 1) {
             Some(retained) => observers.retained = retained,
-            None => self.observers = None,
+            None => self.instance.audience = None,
         }
     }
 }

@@ -158,10 +158,6 @@ impl Command {
             .map_err(|_| Error::Access)
     }
 
-    fn target(id: UseId) -> UseConsumer {
-        id.consumer::<Self>()
-    }
-
     pub fn original(&self) -> Result<Option<UseId>, Error> {
         Ok(self
             .controller()?
@@ -223,8 +219,8 @@ impl Command {
             if !authority.resolve(held)?.admits(&self.control) {
                 return Err(Error::Scope);
             }
-            let target = Self::target(id);
-            let registration = authority.prepare_use(held, target.0)?;
+            let target = id.consumer::<Self>();
+            let registration = authority.prepare_use(held, target)?;
             let access = input.accept_direct(held, target, self, &registration)?;
             state.position = Position::Pending(Active {
                 access,
@@ -283,7 +279,7 @@ impl Command {
             let mut cell = slot.locked(held);
             work.access.finish_locked(
                 &mut cell,
-                Self::target(id),
+                id.consumer::<Self>(),
                 work.extent,
                 work.rights,
                 None,
@@ -346,7 +342,7 @@ impl Command {
         id: UseId,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        if consumer != Self::target(id) {
+        if consumer != id.consumer::<Self>() {
             return Err(Error::Scope);
         }
         let state = self.controller()?;

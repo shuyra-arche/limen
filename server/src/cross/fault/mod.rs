@@ -8,14 +8,17 @@ pub use ending::end_page_fault;
 pub use parked::Parked;
 
 use crate::cross::continuation::{Current, UnitPool, check_dispatchers, with_unit_room};
-use core::ops::Range;
+use core::ops::{
+    ControlFlow::{Break, Continue},
+    Range,
+};
 pub use error::Error;
 use metal::processor::treaty;
 use {
     crate::{
         basis::{
-            flat::BoundSource,
-            nest::{DeckId, DeckPermit, RecoveryAttempt, recovery::fault::FaultTarget},
+            flat::RecoveryWindow,
+            nest::{DeckPermit, RecoveryAttempt, recovery::fault::FaultTarget},
             pend::{self, HoldingAccess},
             room::{LeaveDestination, Occupancy, Room},
             sign::Sign,
@@ -54,7 +57,7 @@ impl Current {
         let native = self
             .units
             .state
-            .acquire(|units| units.live(self.id())?.0.memory.native().ok_or(Error::State))??;
+            .acquire(|units| units.live(self.id())?.0.native().ok_or(Error::State))??;
         let mut space = TurnWorkspace::<6>::new();
         let mut plan = space.plan();
         plan.insert(&self.units.state).expect("Unit");
@@ -70,11 +73,7 @@ impl Current {
                 .access(&self.units.state)
                 .expect("Unit")
                 .live_binding(self.id())?;
-            if binding.memory.deck() != Some(native.deck())
-                || binding.memory.native().map(|origin| origin.original.id)
-                    != Some(native.original.id)
-                || binding.fault().is_some()
-            {
+            if binding.native() != Some(native) || binding.fault().is_some() {
                 return Err(Error::State);
             }
             self.units.bind_fault(
@@ -99,7 +98,6 @@ pub struct Stopped<'a> {
     dispatchers: &'a DispatchSet<Occupancy>,
     occupancy: Occupancy,
     slot: &'static FaultSlot,
-    deck: DeckId,
     native: Binding,
     report: PageFaultReport,
 }
@@ -115,17 +113,14 @@ impl<'a> Stopped<'a> {
         let report = dispatchers
             .pending_page_fault(occupancy)?
             .ok_or(Error::Gone)?;
-        let (deck, native, slot) = units.state.acquire(|u| {
+        let (native, slot) = units.state.acquire(|u| {
             let (binding, _) = u.live(occupancy.unit())?;
             let slot = binding.fault().ok_or(match report.origin {
                 treaty::PageFaultOrigin::User => Error::Unsupported,
                 treaty::PageFaultOrigin::Supervisor => Error::State,
             })?;
-            Ok::<_, Error>((
-                binding.memory.reference().ok_or(Error::State)?.deck(),
-                binding.memory.native().ok_or(Error::State)?,
-                slot,
-            ))
+            let native = binding.native().ok_or(Error::State)?;
+            Ok::<_, Error>((native, slot))
         })??;
         Ok(Self {
             units,
@@ -133,7 +128,6 @@ impl<'a> Stopped<'a> {
             dispatchers,
             occupancy,
             slot,
-            deck,
             native,
             report,
         })
@@ -145,22 +139,20 @@ impl<'a> Stopped<'a> {
         sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
-        if owner.deck() != self.deck {
+        if owner.deck() != self.native.deck() {
             return Err(Error::Gone);
         }
-        if let Some(old) = self.original()? {
-            return Ok(old);
-        }
-        let target = owner.with_fault_usage(|binding, root| {
-            qualification::target(
-                binding,
-                self.native.qualification(),
-                root,
-                self.report,
-                mode,
-            )
-        })?;
-        self.deliver(target, sign, mode)
+        self.deliver(sign, mode, || {
+            owner.with_fault_usage(|binding, root| {
+                qualification::target(
+                    binding,
+                    self.native.qualification(),
+                    root,
+                    self.report,
+                    mode,
+                )
+            })
+        })
     }
     /// Submit from the independently installed additional CPU Context.
     pub fn deliver_peer<const N: usize>(
@@ -169,19 +161,17 @@ impl<'a> Stopped<'a> {
         sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
-        if let Some(old) = self.original()? {
-            return Ok(old);
-        }
-        let target = owner.with_fault_usage(self.deck, |binding, root| {
-            qualification::target(
-                binding,
-                self.native.qualification(),
-                root,
-                self.report,
-                mode,
-            )
-        })?;
-        self.deliver(target, sign, mode)
+        self.deliver(sign, mode, || {
+            owner.with_fault_usage(self.native.deck(), |binding, root| {
+                qualification::target(
+                    binding,
+                    self.native.qualification(),
+                    root,
+                    self.report,
+                    mode,
+                )
+            })
+        })
     }
     /// Make the last local delivery attempt. A full or closed receiver and a
     /// revoked delivery grant can end an unpublished fault in this profile.
@@ -250,21 +240,20 @@ impl<'a> Stopped<'a> {
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
             if !binding.fault().is_some_and(|f| core::ptr::eq(f, self.slot))
-                || binding.memory.native().map(|native| native.original.id)
-                    != Some(self.native.original.id)
+                || binding.native() != Some(self.native)
             {
                 return Err(Error::Gone);
             }
             let state = self.slot.observe(held, self.occupancy.unit())?;
             if state.sign != sign.identity()
-                || sign.clock.sample().ok_or(Error::Timing)?.count() >= state.deadline
+                || sign.clock.sample().ok_or(Error::Timing)?.count() >= state.deadline()
             {
                 return Err(Error::Timing);
             }
             let Some(notice) = state.submitted() else {
                 return Err(Error::State);
             };
-            if notice.occupancy != self.occupancy || state.unit != self.occupancy.unit() {
+            if notice.occupancy != self.occupancy {
                 return Err(Error::Gone);
             }
             let (room, deadlines) = held
@@ -272,7 +261,7 @@ impl<'a> Stopped<'a> {
                 .expect("Room and Sign");
             room.check_unfunded(self.occupancy)?;
             let pending = deadlines
-                .reserve(self.occupancy, state.deadline)
+                .reserve(self.occupancy, notice.deadline)
                 .map_err(|_| Error::Capacity)?;
             room.request_leave(self.occupancy, LeaveDestination::wait(pending.id()))?;
             let registration = pending.commit();
@@ -289,27 +278,28 @@ impl<'a> Stopped<'a> {
             Ok(())
         })?
     }
-    fn original(&self) -> Result<Option<RecoveryAttempt>, Error> {
+    fn deliver<const N: usize>(
+        &self,
+        sign: &Sign<'_, N, Occupancy>,
+        mode: TurnMode,
+        qualify: impl FnOnce() -> Result<FaultTarget, crate::basis::nest::Error>,
+    ) -> Result<RecoveryAttempt, Error> {
         if self.dispatchers.pending_page_fault(self.occupancy)? != Some(self.report) {
             return Err(Error::Gone);
         }
-        Ok(self.slot.delivered(self.occupancy)?)
-    }
-    fn deliver<const N: usize>(
-        &self,
-        target: FaultTarget,
-        sign: &Sign<'_, N, Occupancy>,
-        mode: TurnMode,
-    ) -> Result<RecoveryAttempt, Error> {
-        let continuation = self.slot.snapshot(self.occupancy.unit())?;
-        if target.span() != continuation.span {
+        let permit = match self.slot.delivery(self.occupancy)? {
+            Break(old) => return Ok(old),
+            Continue(permit) => permit,
+        };
+        let target = qualify()?;
+        if target.span() != self.slot.span(self.occupancy.unit())? {
             return Err(Error::Gone);
         }
-        let admission = target.prepare(continuation.permit)?;
+        let admission = target.prepare(permit)?;
         let mut space = TurnWorkspace::<
-            { 6 + BoundSource::TURNS + pend::HOLDING_TURNS + 2 * pend::CHAIN_TURNS },
+            { 6 + RecoveryWindow::TURNS + pend::HOLDING_TURNS + 2 * pend::CHAIN_TURNS },
         >::new();
-        let mut pins = [const { None }; BoundSource::PINS + 3 * pend::HOLDING_PINS];
+        let mut pins = [const { None }; RecoveryWindow::PINS + 3 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.units.state).expect("original Unit");
         plan.insert(&self.room.state).expect("original Room");
@@ -318,16 +308,16 @@ impl<'a> Stopped<'a> {
         self.native.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             let slot = self.slot.observe(held, self.occupancy.unit())?;
-            if let Some(attempt) = slot.delivered(self.occupancy)? {
+            if let Break(attempt) = slot.delivery(self.occupancy)? {
                 return Ok(attempt);
             }
+            let deadline = slot.deadline();
+            let original_sign = slot.sign;
             let (binding, _) = held
                 .access(&self.units.state)
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
-            if binding.memory.deck() != Some(self.deck)
-                || binding.memory.native().map(|native| native.original.id)
-                    != Some(self.native.original.id)
+            if binding.native() != Some(self.native)
                 || !binding.fault().is_some_and(|p| core::ptr::eq(p, self.slot))
             {
                 return Err(Error::Gone);
@@ -335,8 +325,8 @@ impl<'a> Stopped<'a> {
             held.access(&self.room.state)
                 .expect("Room")
                 .check_occupied(self.occupancy)?;
-            if slot.sign != sign.identity()
-                || sign.clock.sample().ok_or(Error::Timing)?.count() >= slot.deadline
+            if original_sign != sign.identity()
+                || sign.clock.sample().ok_or(Error::Timing)?.count() >= deadline
             {
                 return Err(Error::Timing);
             }
@@ -346,10 +336,10 @@ impl<'a> Stopped<'a> {
                 self.occupancy,
                 self.report.pc,
                 self.report.cause,
-                slot.deadline,
+                deadline,
             )?;
             self.slot.submitted(held, notice);
-            Ok(notice.attempt)
+            Ok(notice.attempt())
         })?
     }
 }
@@ -395,11 +385,7 @@ pub(in crate::cross) fn settle_ending(
         let Some(slot) = b.fault() else {
             return Ok(None);
         };
-        let memory = b
-            .memory
-            .reference()
-            .ok_or(RetirementError::State)?
-            .binding();
+        let memory = b.deck().ok_or(RetirementError::State)?;
         u.ending_binding(unit)?;
         Ok(Some((slot, memory)))
     })??;
@@ -445,9 +431,7 @@ impl Current {
         let continuation = with_unit_room(self.units, self.room, |units, room| {
             room.check_occupied(running.occupancy)?;
             let (binding, continuation) = units.live(self.id())?;
-            if binding.memory.reference().is_none()
-                || binding.extension.is_some()
-                || binding.affinity.paired()
+            if binding.deck().is_none() || binding.extension.is_some() || binding.affinity.paired()
             {
                 return Err(Error::Unsupported);
             }

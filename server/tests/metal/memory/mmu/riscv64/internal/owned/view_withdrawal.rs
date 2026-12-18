@@ -3,7 +3,7 @@ use super::*;
 use limen_server::basis::{
     cage::{CageOwner, ObjectProgress, Published},
     cell::{self, CellId, CellObject, Rights, UseReceiver, UseStorage},
-    nest::{DeckPermit, Placement, ViewProgress},
+    nest::{DeckPermit, ViewProgress},
     pend::HoldingAccess,
 };
 use metal::model::{ByteOffset, ByteRange};
@@ -77,16 +77,8 @@ pub(super) fn check(
     let input = PRIMARY
         .prepare(primary, bytes, primary_request, Fast)
         .unwrap();
-    let inline = unsafe {
-        owner.map(
-            Placement::Standalone,
-            InternalAddress::new(ADDRESS),
-            &PRIMARY,
-            input,
-            Fast,
-        )
-    }
-    .unwrap();
+    let inline =
+        unsafe { owner.map(None, InternalAddress::new(ADDRESS), &PRIMARY, input, Fast) }.unwrap();
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
@@ -107,12 +99,12 @@ pub(super) fn check(
         nest::Phase::Living
     );
     assert_eq!(nest.observe_view(view), Ok(original));
-    assert_eq!(original.phase, nest::ViewPhase::Active);
+    assert_eq!(original.phase(), nest::ViewPhase::Active);
     assert_eq!(nest.deck_view(id), Ok(Some(view)));
     assert_eq!(nest.deck_member_at(id, 0), Ok(None));
     assert_eq!(tree.allowance.balance(), Ok(charged));
 
-    nest.unproject(view, original.revision).unwrap();
+    nest.unproject(view, original.revision()).unwrap();
     internal_view::advance(view, ViewProgress::Removed);
     peer.release().unwrap();
     cell_access::root(supply, &object, peer.pend_id())

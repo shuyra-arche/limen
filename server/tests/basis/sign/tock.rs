@@ -35,12 +35,14 @@ fn first_winner_survives_late_sources_and_waits_for_every_link() {
 #[test]
 fn private_rollback_consumes_even_the_final_generation() {
     let mut decisions = Tocks::<_, 1>::new();
-    decisions.records[0].generation = NonZeroU64::new(u64::MAX - 1).unwrap();
+    decisions
+        .records
+        .next_wide_issue(0, NonZeroU64::new(u64::MAX - 1).unwrap());
     let first = decisions.arm(WaitSetId(1), 1).unwrap();
     decisions.unarm(first, 1).unwrap();
     let last = decisions.arm(WaitSetId(1), 1).unwrap();
     assert_ne!(last, first);
-    assert_eq!(last.generation, NonZeroU64::MAX);
+    assert_eq!(last.0.generation(), NonZeroU64::MAX);
     assert_eq!(decisions.cancel(first, 1), Err(WaitError::Gone));
     decisions.unarm(last, 1).unwrap();
     assert_eq!(
@@ -418,4 +420,63 @@ fn finite_observations_retain_one_service_clock_until_the_last_delivery() {
     decisions.bind_deadline(third, 3, other).unwrap();
     assert_eq!(decisions.clock(), Some(other.sign));
     assert_eq!(decisions.service_clock(third, 3), Ok(Some(other.sign)));
+}
+
+#[test]
+fn dispatch_wraps_at_the_issued_prefix_and_charges_released_holes() {
+    let mut waits = Tocks::<_, 128>::new();
+    let owner = WaitSetId(5);
+    let first = waits.arm(owner, 11).unwrap();
+    for _ in 0..3 {
+        assert_eq!(waits.active(None), Some((first, 11)));
+    }
+    let second = waits.arm(owner, 22).unwrap();
+    let third = waits.arm(owner, 33).unwrap();
+    waits.unarm(second, 22).unwrap();
+    for _ in 0..2 {
+        assert_eq!(waits.active(None), Some((first, 11)));
+        assert_eq!(waits.active(None), None);
+        assert_eq!(waits.active(None), Some((third, 33)));
+    }
+    let replacement = waits.arm(owner, 44).unwrap();
+    assert_eq!(replacement.slot(), second.slot());
+    assert_ne!(replacement, second);
+    assert_eq!(waits.active(None), Some((first, 11)));
+    assert_eq!(waits.active(None), Some((replacement, 44)));
+    waits.unarm(third, 33).unwrap();
+    waits.unarm(first, 11).unwrap();
+    waits.unarm(replacement, 44).unwrap();
+    assert_eq!(waits.active(None), None);
+}
+
+#[test]
+fn cancellation_retains_its_origin_until_the_last_member_leaves() {
+    let mut waits = Tocks::<u8, 1>::new();
+    for by_source in [false, true] {
+        let wait = waits.arm(WaitSetId(7), 5).unwrap();
+        waits.bind_members(wait, 5, 1);
+        let member = Member { wait, index: 0 };
+        assert_eq!(waits.cancel(wait, 6), Err(WaitError::Gone));
+        assert_eq!(waits.decision(wait, 5), Ok(None));
+        if by_source {
+            waits
+                .select_member(member, 5, WaitOutcome::Cancelled)
+                .unwrap();
+        }
+        assert_eq!(waits.cancel(wait, 5), Ok(WaitOutcome::Cancelled));
+        waits
+            .select_member(member, 5, WaitOutcome::Cancelled)
+            .unwrap();
+        let (result, settled) = waits.decision(wait, 5).unwrap().unwrap();
+        assert_eq!(result.outcome, WaitOutcome::Cancelled);
+        assert_eq!(result.source, by_source.then_some(0));
+        assert!(!settled);
+        assert_eq!(waits.retire(wait, 5), Err(WaitError::State));
+        waits.release_member(member, 5);
+        assert_eq!(waits.unarm(wait, 5), Err(WaitError::State));
+        assert_eq!(waits.decision(wait, 5), Ok(Some((result, true))));
+        waits.retire(wait, 5).unwrap();
+        assert!(!waits.needs_service());
+        assert_eq!(waits.decision(wait, 5), Err(WaitError::Gone));
+    }
 }

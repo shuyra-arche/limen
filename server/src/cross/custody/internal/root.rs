@@ -1,7 +1,7 @@
 //! Independent original roots keep their own offer and retirement duties.
 use super::{
     Source,
-    link::{Residence, SourceUse},
+    link::{Binding, Residence, SourcePosition},
 };
 use {
     crate::{
@@ -23,7 +23,7 @@ pub struct OriginalRoot {
 }
 enum RootPhase {
     Frozen(QualifiedRoot<CellPage>),
-    Offered(SourceUse),
+    Offered(SourcePosition),
     Retiring(RootRetirement<CellPage>),
     Retired,
 }
@@ -46,14 +46,13 @@ impl RootCustody {
             return Err(Error::Scope);
         }
         let locator = self.locator();
-        let id = self.deck();
-        let position = self.position();
+        let logical = self.deck();
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         plan.insert(locator.state()).expect("Nest");
         source.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
-            let original = source.prepare(held, id)?;
+            let original = source.prepare(held, logical)?;
             let state = held.access(locator.state()).expect("Nest");
             let deck = self.checked_deck(state)?;
             if state.nest(locator.id())?.phase != Phase::Living || deck.phase() != Phase::Living {
@@ -62,20 +61,19 @@ impl RootCustody {
             if !matches!(self.payload.phase, RootPhase::Frozen(_)) {
                 return Err(Error::Busy);
             }
-            let RootPhase::Frozen(tree) =
-                core::mem::replace(&mut self.payload.phase, RootPhase::Offered(original))
-            else {
+            let RootPhase::Frozen(tree) = core::mem::replace(
+                &mut self.payload.phase,
+                RootPhase::Offered(original.position()),
+            ) else {
                 unreachable!()
             };
-            original.publish(held);
-            original.state(held)?.residence = Some(Residence::Offered { processor, tree });
-            let _ = position;
+            original.publish(held, Residence::Offered { processor, tree });
             Ok(())
         })?
     }
     pub fn observe_use(&self) -> Result<Option<super::Use>, Error> {
         match self.payload.phase {
-            RootPhase::Offered(source) => source.observe(),
+            RootPhase::Offered(source) => Binding::new(self.deck(), source).observe().map(Some),
             _ => Ok(None),
         }
     }
@@ -91,8 +89,8 @@ impl RootCustody {
         let id = self.deck();
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
-        plan.insert(locator.state()).expect("Nest");
-        original.source.plan(&mut plan)?;
+        let original = Binding::new(self.deck(), original);
+        original.plan(&mut plan)?;
         let root = plan.acquire(TurnMode::Fast, |held| {
             let state = held.access(locator.state()).expect("Nest");
             self.check(state)?;
@@ -100,13 +98,12 @@ impl RootCustody {
                 return Err(Error::Busy);
             }
             let source = original.state(held)?;
-            if !matches!(source.residence, Some(Residence::Returned(_))) {
+            if !matches!(source.residence, Residence::Returned(_)) {
                 return Err(Error::Busy);
             }
-            let Some(Residence::Returned(root)) = source.residence.take() else {
+            let Residence::Returned(root) = original.take(held) else {
                 unreachable!("original returned tree");
             };
-            original.release(held);
             Ok(root)
         })??;
         self.payload.phase = RootPhase::Frozen(root);
@@ -120,9 +117,10 @@ impl RootCustody {
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         let locator = self.locator();
-        plan.insert(locator.state()).expect("Nest");
         if let RootPhase::Offered(original) = self.payload.phase {
-            original.source.plan(&mut plan)?;
+            Binding::new(self.deck(), original).plan(&mut plan)?;
+        } else {
+            plan.insert(locator.state()).expect("Nest");
         }
         plan.acquire(TurnMode::Fast, |held| {
             let state = held.access(locator.state()).expect("Nest");
@@ -131,10 +129,11 @@ impl RootCustody {
                 RootPhase::Frozen(root) => Some(root.id()),
                 RootPhase::Retiring(retirement) => retirement.root_id(),
                 RootPhase::Retired => None,
-                RootPhase::Offered(original) => match original.state(held)?.residence.as_ref() {
-                    Some(Residence::Offered { tree, .. }) | Some(Residence::Returned(tree)) => {
-                        Some(tree.id())
-                    }
+                RootPhase::Offered(original) => match &Binding::new(self.deck(), *original)
+                    .state(held)?
+                    .residence
+                {
+                    Residence::Offered { tree, .. } | Residence::Returned(tree) => Some(tree.id()),
                     _ => return Err(Error::Busy),
                 },
             };
@@ -158,30 +157,29 @@ impl RootCustody {
         {
             return Ok(Progress::Pending);
         }
+        let logical = self.deck();
         match &mut self.payload.phase {
             RootPhase::Offered(original) => {
-                let original = *original;
+                let original = Binding::new(logical, *original);
                 let mut space = TurnWorkspace::<3>::new();
                 let mut plan = space.plan();
-                plan.insert(locator.state()).expect("Nest");
-                original.source.plan(&mut plan)?;
+                original.plan(&mut plan)?;
                 let returned = plan.acquire(TurnMode::Fast, |held| {
                     held.access(locator.state())
                         .expect("Nest")
                         .deck(id)?
                         .check_custody(position)?;
-                    let residence = &mut original.state(held)?.residence;
+                    let residence = &original.state(held)?.residence;
                     if !matches!(
                         residence,
-                        Some(Residence::Offered { .. } | Residence::Returned(_))
+                        Residence::Offered { .. } | Residence::Returned(_)
                     ) {
                         return Ok(None);
                     }
-                    let tree = match residence.take().expect("original tree") {
+                    let tree = match original.take(held) {
                         Residence::Offered { tree, .. } | Residence::Returned(tree) => tree,
                         _ => unreachable!(),
                     };
-                    original.release(held);
                     Ok::<_, Error>(Some(tree))
                 })??;
                 if let Some(root) = returned {

@@ -17,7 +17,7 @@ use limen_server::{
             UseStorage,
         },
         nest::{
-            self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, NestClose, NestManagement,
+            self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, NestClose, NestId,
             NestStorage, Progress, SpanStorage, ViewProgress, ViewRetirement,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
@@ -61,8 +61,8 @@ static mut DECKS: DeckStorage<1> = DeckStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MEMOS: MemoStorage<1> = MemoStorage::new();
 static mut VIEWS: ViewStorage<1> = ViewStorage::new();
-static CONTROL: HoldingSlot<NestManagement> = HoldingSlot::new();
-static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestManagement> = pend_supply::Storage::new();
+static CONTROL: HoldingSlot<NestId> = HoldingSlot::new();
+static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestId> = pend_supply::Storage::new();
 static ADMIN: HoldingSlot<DeckPermit> = HoldingSlot::new();
 static mut DECK_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
 static HOME: CageStorage = CageStorage::new();
@@ -159,7 +159,7 @@ fn wait(
 
 struct Grants {
     nest: &'static NestStorage,
-    management: HoldingAccess<NestManagement>,
+    management: HoldingAccess<NestId>,
     admin: HoldingAccess<DeckPermit>,
     deck: nest::DeckId,
     withdrawal_error: Option<nest::Error>,
@@ -206,7 +206,13 @@ fn transfer(
         )
     };
     let deck = grants.deck;
+    let cancelled = source.reserve(deck).unwrap();
+    assert_eq!(source.reserve(deck), Err(nest::Error::Busy));
+    assert_eq!(source.association(), Ok(None));
+    source.cancel_reservation(cancelled).unwrap();
     let reserve = source.reserve(deck).unwrap();
+    assert_ne!(cancelled, reserve);
+    assert_eq!(source.cancel_reservation(cancelled), Err(nest::Error::Gone));
     let rights = if read { Rights::READ } else { Rights::WRITE };
     let bytes = ByteOffset::new(0).range(target.length()).unwrap();
     let request = UseRequest::for_pier(deck, source.id(), rights);
@@ -247,6 +253,9 @@ fn transfer(
     let original = owner
         .bind_reserved_requester(view, grants.admin, source, reserve, 1, Fast)
         .unwrap();
+    assert_eq!(original.id(), reserve);
+    assert_eq!(source.association(), Ok(Some(original)));
+    assert_eq!(source.cancel_reservation(reserve), Err(nest::Error::Gone));
     wait(owner, original, source, RequesterProgress::Installed);
     {
         let denied = if read {
@@ -325,6 +334,8 @@ fn transfer(
     }
     retained(owner);
     wait(owner, original, source, RequesterProgress::Returned);
+    assert_eq!(source.association(), Ok(None));
+    assert_eq!(source.begin_unbind(original), Err(nest::Error::Gone));
     assert_eq!(SUBMISSIONS.load(SeqCst), submissions + 1);
     assert_eq!(
         owner.advance_requester(original, source, Fast),
@@ -422,7 +433,7 @@ pub(crate) fn check_via(
     withdrawal_error: Option<nest::Error>,
     mut attach: impl FnMut(
         &'static NestStorage,
-        HoldingAccess<NestManagement>,
+        HoldingAccess<NestId>,
         OriginalRoot,
         DeckPublication,
         DeckRights,
@@ -482,7 +493,7 @@ pub(crate) fn check_via(
             .unwrap(),
         )
     };
-    static mut EXCLUSIONS: nest::ExclusionStorage<1> = nest::ExclusionStorage::new();
+    static mut EXCLUSIONS: [Option<nest::Exclusion>; 1] = [None; 1];
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
         .unwrap();
     let home = HOME.create().unwrap();

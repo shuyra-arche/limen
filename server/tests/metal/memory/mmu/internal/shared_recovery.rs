@@ -34,7 +34,7 @@ pub(super) unsafe fn check(
     pager: pend::HoldingAccess<DeckPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
-    window: &flat::RecoveryWindow<'_>,
+    window: &flat::RecoveryWindow,
     fill: &recovery_fill::Fill<'_>,
     release: RecoveryHolding,
     successor: RecoveryHolding,
@@ -230,7 +230,7 @@ unsafe fn exercise(
     pager: pend::HoldingAccess<DeckPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
-    window: &flat::RecoveryWindow<'_>,
+    window: &flat::RecoveryWindow,
     fill: &recovery_fill::Fill<'_>,
     original: &Resident,
     address: u64,
@@ -298,6 +298,10 @@ unsafe fn exercise(
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
 
+    let ordinary = span;
+    let locator = nest.locate(deck.nest());
+    assert_eq!(locator.recovery_source_at(0), Ok(None));
+    assert_eq!(flat.recovery_span(), Ok(None));
     let span = owner
         .reserve_recoverable_span(
             limen_server::basis::nest::logical_range(domain),
@@ -307,6 +311,13 @@ unsafe fn exercise(
             Fast,
         )
         .unwrap();
+    assert_ne!(span, ordinary);
+    let bound = locator.recovery_source_at(0).unwrap().unwrap();
+    assert_eq!(bound.span, span);
+    assert_eq!(bound.flat, flat.id());
+    assert_eq!(bound.ceiling, Rights::READ_WRITE);
+    assert_eq!(flat.recovery_span(), Ok(Some(span)));
+    assert_eq!(locator.recovery_source_at(1), Err(nest::Error::Capacity));
     let terms = RecoveryAddress {
         deck,
         span,
@@ -332,6 +343,18 @@ unsafe fn exercise(
     let projected_view =
         unsafe { owner.publish_recovery(first, input, &INPUT, pager, Fast) }.unwrap();
     assert!(!nest.recovery_ready(first, Fast).unwrap());
+    // The Deck survived the previous Memo. Its old cursor must not
+    // follow the new head, even at the same logical address.
+    assert_eq!(nest.deck_view(deck), Ok(Some(projected_view)));
+    assert_eq!(
+        nest.next_deck_view(deck, Some(inline)),
+        Err(nest::Error::Gone)
+    );
+    assert_eq!(nest.observe_view(inline), Err(nest::Error::Gone));
+    assert_eq!(
+        nest.next_memo_view(projected_view.memo(), Some(inline)),
+        Err(nest::Error::Scope)
+    );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
         Ok(ViewProgress::Active)
@@ -369,9 +392,40 @@ unsafe fn exercise(
             access: prepare(&PEER_ACCESS, peer, read),
             ..input
         };
+        // A different Deck cannot project a later version into this same
+        // Memo. Refusal must leave the incoming Use and request untouched.
+        assert_eq!(
+            remote::publish(
+                deck,
+                attempt,
+                RecoveryInput {
+                    publication: stale.publication,
+                    ..offered
+                },
+                &PEER_ACCESS,
+                permit,
+            ),
+            Err(nest::Error::Conflict)
+        );
+        assert_eq!(
+            nest.recovery_decision(attempt),
+            Ok(RecoveryDecision::Waiting)
+        );
+        assert_eq!(PEER_ACCESS.observe(), Ok(Some(offered.access)));
         let view = remote::publish(deck, attempt, offered, &PEER_ACCESS, permit).unwrap();
         assert_eq!(view.memo(), projected_view.memo());
         assert_ne!(view, projected_view);
+        assert_eq!(nest.deck_view(deck), Ok(Some(view)));
+        assert_eq!(
+            nest.next_deck_view(deck, Some(projected_view)),
+            Err(nest::Error::Scope)
+        );
+        let memo = view.memo();
+        assert_eq!(nest.next_memo_view(memo, None), Ok(Some(projected_view)));
+        assert_eq!(
+            nest.next_memo_view(memo, Some(projected_view)),
+            Ok(Some(view))
+        );
         remote::advance(view, ViewProgress::Active);
         assert!(nest.recovery_ready(attempt, Fast).unwrap());
         remote::read_word(target + 8, INITIAL_WORD);
@@ -384,19 +438,43 @@ unsafe fn exercise(
         revoke.revoke().unwrap();
         assert!(!nest.recovery_ready(attempt, Fast).unwrap());
         remote::advance(view, ViewProgress::Removed);
+        assert_eq!(
+            nest.next_deck_view(deck, Some(view)),
+            Err(nest::Error::Gone)
+        );
+        assert_eq!(
+            nest.next_memo_view(memo, Some(view)),
+            Err(nest::Error::Gone)
+        );
+        assert_eq!(nest.next_memo_view(memo, Some(projected_view)), Ok(None));
+        assert_eq!(
+            nest.deck_view(projected_view.deck()),
+            Ok(Some(projected_view))
+        );
         cell_authority::root(supply, object, peer.pend_id())
             .reclaim(Fast)
             .unwrap();
         assert!(nest.recovery_ready(first, Fast).unwrap());
-        nest.acknowledge_recovery(
-            attempt,
-            RecoveryDecision::Published {
-                input: offered,
-                view,
-                revision: 1,
-            },
-        )
-        .unwrap();
+        let receipt = RecoveryDecision::Published {
+            input: offered,
+            view,
+            revision: 1,
+        };
+        assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
+        // The two projections share a Memo, but not a Deck or View.
+        assert_eq!(
+            nest.acknowledge_recovery(
+                attempt,
+                RecoveryDecision::Published {
+                    input: offered,
+                    view: projected_view,
+                    revision: 1,
+                }
+            ),
+            Err(nest::Error::State)
+        );
+        assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
+        nest.acknowledge_recovery(attempt, receipt).unwrap();
     }
 
     // The accepted physical use changes only at native Protect completion.
@@ -452,6 +530,32 @@ unsafe fn exercise(
         access: prepare(&OBSERVE, wide, writable),
         ..input
     };
+    // The creating request has already been forgotten. An equal page
+    // offset on a different Flat and an invented version both conflict
+    // with the surviving View, even after native Protect completed.
+    let mut foreign = fill.backing.held;
+    foreign.start = held.start;
+    for wrong in [
+        RecoveryInput {
+            held: foreign,
+            ..current
+        },
+        RecoveryInput {
+            publication: stale.publication,
+            ..current
+        },
+    ] {
+        assert_eq!(
+            unsafe { owner.publish_recovery(last, wrong, &OBSERVE, pager, Fast) },
+            Err(nest::Error::Conflict)
+        );
+        assert_eq!(nest.recovery_decision(last), Ok(RecoveryDecision::Waiting));
+        assert_eq!(OBSERVE.observe(), Ok(Some(current.access)));
+        assert_eq!(
+            nest.observe_view(projected_view).unwrap().phase(),
+            nest::ViewPhase::Active
+        );
+    }
     assert_eq!(
         unsafe { owner.publish_recovery(last, current, &OBSERVE, pager, Fast) },
         Ok(projected_view)
@@ -468,7 +572,7 @@ unsafe fn exercise(
     revoke.revoke().unwrap();
     assert!(!nest.recovery_ready(last, Fast).unwrap());
     assert_eq!(
-        nest.observe_view(projected_view).unwrap().phase,
+        nest.observe_view(projected_view).unwrap().phase(),
         nest::ViewPhase::Removing
     );
     assert_eq!(
@@ -479,18 +583,65 @@ unsafe fn exercise(
         .reclaim(Fast)
         .unwrap();
     for (attempt, input, revision) in [(second, observation, 1), (last, current, 2)] {
-        nest.acknowledge_recovery(
-            attempt,
-            RecoveryDecision::Published {
-                input,
-                view: projected_view,
-                revision,
+        // Both original results outlive the View, including the revision
+        // observed on each side of Protect.
+        let receipt = RecoveryDecision::Published {
+            input,
+            view: projected_view,
+            revision,
+        };
+        assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
+        assert_eq!(
+            nest.acknowledge_recovery(
+                attempt,
+                RecoveryDecision::Published {
+                    input,
+                    view: projected_view,
+                    revision: 3 - revision,
+                }
+            ),
+            Err(nest::Error::State)
+        );
+        for wrong in [
+            RecoveryInput {
+                held: foreign,
+                ..input
             },
-        )
-        .unwrap();
+            RecoveryInput {
+                publication: stale.publication,
+                ..input
+            },
+            RecoveryInput {
+                access: if attempt == second {
+                    current.access
+                } else {
+                    observation.access
+                },
+                ..input
+            },
+        ] {
+            assert_ne!(wrong, input);
+            assert_eq!(
+                nest.acknowledge_recovery(
+                    attempt,
+                    RecoveryDecision::Published {
+                        input: wrong,
+                        view: projected_view,
+                        revision
+                    },
+                ),
+                Err(nest::Error::State)
+            );
+            assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
+        }
+        nest.acknowledge_recovery(attempt, receipt).unwrap();
     }
     owner.nest().begin_release_span(span).unwrap();
+    assert_eq!(locator.recovery_source_at(0), Ok(Some(bound)));
+    assert_eq!(flat.recovery_span(), Ok(Some(span)));
     owner.finish_release_span(span).unwrap();
+    assert_eq!(locator.recovery_source_at(0), Ok(None));
+    assert_eq!(flat.recovery_span(), Ok(None));
 }
 
 #[inline(never)]

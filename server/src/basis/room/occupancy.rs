@@ -7,7 +7,7 @@ use crate::basis::{
 use {crate::utils::identity::treaty::Slot, metal::processor::treaty::LeaveReceipt};
 
 use super::{
-    Class, DispatchCandidate, Error, Gate, LeaveRequest, Occupancy, Placement, RoomState,
+    DispatchCandidate, Error, FundId, LeaveRequest, Occupancy, Placement, RoomState,
     admission::{Admission, Leave, Park, ready::Ready},
     participation::Participant,
 };
@@ -73,16 +73,16 @@ impl RoomState {
         candidate: DispatchCandidate,
         will_resume: bool,
     ) -> Result<Occupancy, Error> {
-        self.occupy_nomination(candidate, Class::Ordinary, will_resume)
+        self.occupy_nomination(candidate, None, will_resume)
     }
 
     pub(super) fn occupy_nomination(
         &mut self,
         candidate: DispatchCandidate,
-        class: Class,
+        fund: Option<FundId>,
         will_resume: bool,
     ) -> Result<Occupancy, Error> {
-        if self.nominate_for(candidate.processor(), class)? != Some(candidate) {
+        if self.nominate_for(candidate.processor(), fund)? != Some(candidate) {
             return Err(Error::Busy);
         }
         if will_resume {
@@ -133,8 +133,8 @@ impl RoomState {
     pub(crate) fn arm_prepared(&mut self, occupancy: Occupancy) -> Result<(), Error> {
         let (slot, participant) = self.unfunded_pair(occupancy)?;
         let admission = self.admissions.get(slot);
-        if participant.gate != Gate::Opened
-            || admission.gate != Gate::Opened
+        if participant.closed
+            || admission.closed
             || !matches!(admission.placement, Placement::Occupied { leave: None, .. })
         {
             return Err(Error::Busy);
@@ -152,7 +152,7 @@ impl RoomState {
         if !matches!(admission.placement, Placement::Occupied { leave: None, .. }) {
             return Err(Error::Busy);
         }
-        if admission.gate == Gate::Closed {
+        if admission.closed {
             self.release_admission(slot);
         } else {
             let next = occupancy.successor().expect("reserved successor");
@@ -225,14 +225,14 @@ impl RoomState {
                 park: Park::Call, ..
             }
             | Leave::End => {
-                if participant.class() != Class::Ordinary {
+                if participant.fund.is_some() {
                     return Err(Error::Unsupported);
                 }
                 entry.check_continuing(participant)?;
             }
             _ => {
                 if !matches!(entry.placement, Placement::Occupied { leave: None, .. })
-                    || (entry.gate == Gate::Closed && !matches!(target, Leave::Release))
+                    || (entry.closed && !matches!(target, Leave::Release))
                 {
                     return Err(Error::Busy);
                 }
@@ -242,7 +242,7 @@ impl RoomState {
                         park: Park::Observed(_),
                         ..
                     }
-                ) && entry.class() != Class::Ordinary
+                ) && entry.fund_id().is_some()
                 {
                     return Err(Error::Unsupported);
                 }
@@ -267,7 +267,7 @@ impl RoomState {
             unreachable!("validated occupancy");
         };
         if matches!(request, LeaveRequest::Release) {
-            admission.gate = Gate::Closed;
+            admission.closed = true;
         }
         *leave = Some(request);
     }
@@ -279,7 +279,7 @@ impl RoomState {
 
     fn unfunded_pair(&self, occupancy: Occupancy) -> Result<(Slot, &Participant), Error> {
         let (slot, participant) = self.active_pair(occupancy)?;
-        if participant.class() != Class::Ordinary {
+        if participant.fund.is_some() {
             return Err(Error::Unsupported);
         }
         Ok((slot, participant))
@@ -301,7 +301,9 @@ impl RoomState {
     pub(crate) fn release_end_park(&mut self, receipt: LeaveReceipt<Occupancy>) {
         let occupancy = receipt.occupancy();
         assert!(receipt.cooperative());
-        let slot = self.active(occupancy).expect("original End Park");
+        let (slot, _) = self
+            .unfunded_pair(occupancy)
+            .expect("original ordinary End Park");
         let admission = self.admissions.get_mut(slot);
         let Placement::Occupied {
             leave: Some(request @ LeaveRequest::End),
@@ -311,7 +313,7 @@ impl RoomState {
             unreachable!("original End Park");
         };
         *request = LeaveRequest::Release;
-        admission.gate = Gate::Closed;
+        admission.closed = true;
         self.commit_active_leave(slot)
             .expect("original End departure");
     }
@@ -332,7 +334,7 @@ impl RoomState {
         match leave.ok_or(Error::State)? {
             LeaveRequest::Ready(next) => {
                 let admission = self.admissions.get_mut(slot);
-                assert_eq!(admission.gate, Gate::Opened);
+                assert!(!admission.closed);
                 admission.placement = Placement::Ready(Ready::new(next));
                 self.enqueue(slot);
             }
@@ -363,8 +365,8 @@ impl RoomState {
 impl Admission {
     fn check_continuing(&self, participant: &Participant) -> Result<(), Error> {
         if !self.started
-            || participant.gate != Gate::Opened
-            || self.gate != Gate::Opened
+            || participant.closed
+            || self.closed
             || !matches!(self.placement, Placement::Occupied { leave: None, .. })
         {
             return Err(Error::Busy);

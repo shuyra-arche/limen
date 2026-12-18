@@ -293,6 +293,12 @@ impl<const N: usize> PeerSlots<N> {
     pub const fn new() -> Self {
         Self { entries: [None; N] }
     }
+
+    /// Consume this one empty supply. The static exclusive borrow prevents
+    /// a caller from filling the slice and then offering it again as empty.
+    pub fn into_positions(&'static mut self) -> &'static mut [Option<&'static Peer>] {
+        &mut self.entries
+    }
 }
 
 impl<const N: usize> Default for PeerSlots<N> {
@@ -315,7 +321,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         if N == 0 || !self.needs_peer_slots() {
             return Err(supply);
         }
-        self.peers = &mut supply.entries;
+        self.peers = supply.into_positions();
         Ok(())
     }
 

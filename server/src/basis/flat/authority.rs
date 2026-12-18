@@ -12,7 +12,7 @@ use crate::{
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
-use {limen_treaty::model::PageRange, metal::model::PageCount};
+use limen_treaty::model::PageRange;
 
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());
@@ -39,13 +39,20 @@ pub struct FlatPermit {
 
 /// The original Flat constructor's authority to publish independent roots
 /// to supplied receiving positions. Ordinary Flat references cannot issue.
-pub struct FlatIssuer {
-    pub(super) flat: FlatId,
-    pub(super) pages: PageCount,
-    pub(super) origin: crate::basis::pend::RootRef,
-}
+pub type FlatIssuer = crate::basis::cage::Issuer<crate::basis::pend::RootRef, FlatPermit, FlatId>;
 
 impl FlatIssuer {
+    pub(super) fn original(&self) -> FlatId {
+        self.source(IssueSeal(()))
+    }
+
+    pub(super) fn from_publication<D: 'static>(
+        flat: FlatId,
+        object: &crate::basis::cage::Published<super::FlatObject<D>>,
+    ) -> Self {
+        object.root_issuer(flat, IssueSeal(()))
+    }
+
     /// The original publisher issues a typed record independently of its holding.
     pub fn issue(
         &self,
@@ -58,21 +65,23 @@ impl FlatIssuer {
         let permit = self.permit(flat, range, right)?;
         let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
-        plan.insert(&flat.slot.state).expect("original Flat issuer");
-        self.origin.plan(&mut plan);
+        flat.id.storage().plan(&mut plan);
+        let origin = self.origin(IssueSeal(()));
+        origin.plan(&mut plan);
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             self.check_ordinary(flat, held)?;
-            Ok(supply.issue(held, self.origin, permit, IssueSeal(()), |_, _| {})?)
+            Ok(supply.issue(held, origin, permit, IssueSeal(()), |_, _| {})?)
         })?
     }
 
     fn permit(&self, flat: &Flat, range: PageRange, right: FlatRight) -> Result<FlatPermit, Error> {
-        if self.flat != flat.id || range.end().get() > self.pages.get() {
+        let original = self.original();
+        if original != flat.id || range.end().get() > flat.pages.get() {
             return Err(Error::Scope);
         }
         Ok(FlatPermit {
-            flat: self.flat,
+            flat: original,
             range,
             right,
         })
@@ -81,7 +90,7 @@ impl FlatIssuer {
     fn check_ordinary(&self, flat: &Flat, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = flat.locked(held)?;
         state.check_open()?;
-        state.admit_ordinary(super::Admission::Existing)
+        state.check_ordinary()
     }
 }
 
@@ -92,7 +101,7 @@ impl FlatPermit {
         range: PageRange,
         right: FlatRight,
     ) -> Result<(), Error> {
-        self.verify_range(at.flat, range, right)
+        self.verify_range(at.flat(), range, right)
     }
 
     pub(super) fn verify_range(
@@ -159,7 +168,7 @@ impl FlatIssuer {
         flat: &'a Flat,
         plan: &mut TurnPlan<'a, '_>,
     ) {
-        plan.include(&flat.slot.state);
+        plan.include(&flat.id.storage().state);
     }
 
     pub(crate) fn check_maintenance_delivery(
@@ -170,7 +179,10 @@ impl FlatIssuer {
     ) -> Result<FlatPermit, Error> {
         self.check_ordinary(flat, held)?;
         let permit = source.resolve(held)?;
-        if self.flat != flat.id || permit.flat != flat.id || permit.right != FlatRight::Maintain {
+        if self.original() != flat.id
+            || permit.flat != flat.id
+            || permit.right != FlatRight::Maintain
+        {
             return Err(Error::Scope);
         }
         Ok(permit)

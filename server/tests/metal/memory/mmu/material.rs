@@ -247,6 +247,45 @@ fn with_material(
 }
 
 #[test]
+fn one_whole_page_access_requires_its_preparation_and_original_node() {
+    with_pages(|allowance, spending| {
+        let original = prepared_page(allowance, spending);
+        let other = prepared_page(allowance, spending);
+        let id = original.id;
+        let info = original.table.material(id).unwrap();
+        assert_eq!(original.table.accept(id, Fast), Err(TableError::State));
+        assert_eq!(original.table.material(id), Ok(info));
+        original.table.prepare(id, Fast).unwrap();
+        original.table.prepare(id, Fast).unwrap();
+        original.table.accept(id, Fast).unwrap();
+        original.table.accept(id, Fast).unwrap();
+        assert_eq!(original.table.shut(id), Err(TableError::State));
+        original.table.initialize(id, Fast).unwrap();
+
+        with_material(&original, |page, held| {
+            // Same generation in another TableStore cannot retire this page.
+            assert_eq!(id.generation(), other.id.generation());
+            assert_ne!(id.scope(), other.id.scope());
+            assert_eq!(
+                page.cell.retire_private(&mut held.0, other.id, true).err(),
+                Some(CellError::Scope)
+            );
+            assert_eq!(
+                page.cell.retire_private(&mut held.0, id, false).err(),
+                Some(CellError::Scope)
+            );
+            let bytes = page.bytes(held).unwrap();
+            assert_eq!(bytes.len(), PAGE as usize);
+            assert_eq!(bytes.as_ptr().addr(), original.address);
+            Ok(())
+        })
+        .unwrap();
+        return_page(original);
+        return_page(other);
+    });
+}
+
+#[test]
 fn live_material_retains_the_original_page_and_excludes_private_access() {
     with_pages(|allowance, spending| {
         let original = page(allowance, spending);

@@ -43,7 +43,7 @@ fn failed_claim_preserves_identity_and_cancel_consumes_it_and_returns_material()
     let (mut units, address) = records::<2>();
     let first = units.vacant().unwrap();
     let preparation = reserve(&mut units).unwrap();
-    assert_eq!(preparation.id, first);
+    assert_eq!(preparation.id(), first);
     let second = units.vacant().unwrap();
     assert_eq!(reserve(&mut units).err(), Some(Error::Capacity));
     assert_eq!(units.vacant(), Ok(second));
@@ -53,10 +53,13 @@ fn failed_claim_preserves_identity_and_cancel_consumes_it_and_returns_material()
     });
     let next = units.vacant().unwrap();
     assert_eq!(next.slot(), first.slot());
-    assert_eq!(first.generation.checked_add(1), Some(next.generation));
+    assert_eq!(
+        first.0.generation().checked_add(1),
+        Some(next.0.generation())
+    );
     assert_eq!(units.lifecycle(first), Err(Error::Gone));
     let preparation = reserve(&mut units).unwrap();
-    assert_eq!(preparation.id, next);
+    assert_eq!(preparation.id(), next);
     units.check_origin(Origin::default()).unwrap();
     let id = units.commit_reserved(preparation, 9, Origin::default());
     assert_eq!(id, next);
@@ -93,7 +96,7 @@ fn initial_inspect_matches_only_the_next_free_or_original_reserved_identity() {
     assert_eq!(units.check_initial_inspect(first, 1), Ok(()));
     assert_eq!(units.check_initial_inspect(first, 5), Err(Error::Capacity));
     let preparation = reserve(&mut units).unwrap();
-    assert_eq!(preparation.id, first);
+    assert_eq!(preparation.id(), first);
     assert_eq!(units.check_initial_inspect(first, 1), Ok(()));
     assert_eq!(units.lifecycle(first), Err(Error::Gone));
     units.cancel_with(preparation, |supply, material| {
@@ -113,11 +116,122 @@ fn initial_inspect_matches_only_the_next_free_or_original_reserved_identity() {
 }
 
 #[test]
+fn interleaved_reservations_keep_each_rows_prepaid_capacity_and_namespace() {
+    use crate::basis::unit::{InspectionStorage, MemberStorage, ObserverStorage};
+
+    let rows = Box::leak(Box::new([const { Record::<(), ()>::EMPTY }; 4]));
+    assert!(
+        rows[0]
+            .supply_inspection(Box::leak(Box::new(InspectionStorage::<7>::new())))
+            .is_ok()
+    );
+    assert!(
+        rows[0]
+            .supply_members(Box::leak(Box::new(MemberStorage::<2>::new())))
+            .is_ok()
+    );
+    assert!(
+        rows[0]
+            .supply_observers(Box::leak(Box::new(ObserverStorage::<3>::new())))
+            .is_ok()
+    );
+    assert!(
+        rows[1]
+            .supply_inspection(Box::leak(Box::new(InspectionStorage::<1>::new())))
+            .is_ok()
+    );
+    let mut pool = PoolState::initialize((), rows);
+    let mut other = PoolState::initialize((), Box::leak(Box::new([Record::<(), ()>::EMPTY])));
+    let foreign = other.reserve_with(|_| Ok(())).unwrap();
+    let first = pool.reserve_with(|_| Ok(())).unwrap();
+    let original = first.id();
+    assert_eq!(foreign.id().index_key(), original.index_key());
+    assert_eq!(
+        pool.check_initial_inspect(foreign.id(), 1),
+        Err(Error::Gone)
+    );
+    assert_eq!(other.check_initial_inspect(original, 1), Err(Error::Gone));
+    other.cancel_with(foreign, |_, ()| {});
+    let high = NonZeroU64::new(u64::from(u32::MAX) + 2).unwrap();
+    pool.records.next_wide_issue(1, high);
+    let second = pool.reserve_with(|_| Ok(())).unwrap();
+    assert_eq!(second.id().0.generation(), high);
+    pool.records.next_wide_issue(2, NonZeroU64::MAX);
+    let terminal = pool.reserve_with(|_| Ok(())).unwrap();
+    let tail = pool.vacant().unwrap();
+
+    for (id, quota) in [
+        (original, 7),
+        (second.id(), 1),
+        (terminal.id(), 4),
+        (tail, 4),
+    ] {
+        assert_eq!(pool.check_initial_inspect(id, quota), Ok(()));
+        assert_eq!(
+            pool.check_initial_inspect(id, quota + 1),
+            Err(Error::Capacity)
+        );
+        assert_eq!(pool.lifecycle(id), Err(Error::Gone));
+        assert!(matches!(pool.prepaid(id), Err(Error::Gone)));
+    }
+
+    let retired = terminal.id();
+    let old_second = second.id();
+    pool.cancel_with(second, |_, ()| {});
+    pool.cancel_with(terminal, |_, ()| {});
+    pool.cancel_with(first, |_, ()| {});
+    for stale in [original, old_second, retired, tail] {
+        assert_eq!(pool.check_initial_inspect(stale, 1), Err(Error::Gone));
+    }
+
+    let reserved = pool.reserve_with(|_| Ok(())).unwrap();
+    let parent = pool.commit_reserved(reserved, (), Origin::default());
+    assert_eq!(parent.slot(), original.slot());
+    assert_eq!(pool.check_initial_inspect(parent, 1), Err(Error::Gone));
+    assert_eq!(
+        pool.check_initial_inspect(pool.vacant().unwrap(), 2),
+        Err(Error::Capacity)
+    );
+    let origin = Origin {
+        creator: None,
+        supervisor: Some(parent),
+    };
+    let children: [_; 2] = core::array::from_fn(|_| {
+        pool.check_origin(origin).unwrap();
+        let reserved = pool.reserve_with(|_| Ok(())).unwrap();
+        pool.commit_reserved(reserved, (), origin)
+    });
+    assert_eq!(children[0].slot(), old_second.slot());
+    assert_eq!(children[0].0.generation(), high.checked_add(1).unwrap());
+    assert_eq!(children[1], tail);
+    assert_eq!(pool.vacant(), Err(Error::Capacity));
+    assert_eq!(pool.check_origin(origin), Err(Error::Capacity));
+    pool.begin_end(parent, End::Cancelled).unwrap();
+    pool.finish_with(parent, |_, ()| {}).unwrap();
+    assert_eq!(
+        pool.reap(parent, Custody::Pool),
+        Err(Error::MembersRemaining)
+    );
+    for child in children {
+        pool.begin_end(child, End::Cancelled).unwrap();
+        pool.finish_with(child, |_, ()| {}).unwrap();
+        pool.reap(child, Custody::Pool).unwrap();
+    }
+    pool.reap(parent, Custody::Pool).unwrap();
+    let next = pool.vacant().unwrap();
+    assert_eq!(next.slot(), parent.slot());
+    assert_eq!(pool.check_initial_inspect(next, 7), Ok(()));
+    assert_eq!(pool.check_initial_inspect(next, 8), Err(Error::Capacity));
+    assert_eq!(pool.lifecycle(parent), Err(Error::Gone));
+    assert_eq!(pool.check_initial_inspect(retired, 1), Err(Error::Gone));
+}
+
+#[test]
 fn cancelling_final_generation_returns_material_and_permanently_retires_slot() {
     let (mut units, address) = records::<1>();
-    units.records[0].generation = NonZeroU64::new(u64::MAX - 1);
+    units.records.next_wide_issue(0, NonZeroU64::MAX);
     let last = units.vacant().unwrap();
-    assert_eq!(last.generation.get(), u64::MAX);
+    assert_eq!(last.0.generation().get(), u64::MAX);
     assert_eq!(units.check_initial_inspect(last, 1), Ok(()));
     let preparation = reserve(&mut units).unwrap();
     assert_eq!(units.check_initial_inspect(last, 1), Ok(()));
@@ -127,8 +241,8 @@ fn cancelling_final_generation_returns_material_and_permanently_retires_slot() {
         assert_eq!(core::ptr::from_ref(&*material), address);
         assert!(supply.replace(material).is_none());
     });
-    assert!(matches!(units.records[0].state, RecordState::Retired));
-    assert_eq!(units.retired, 1);
+    assert!(units.records.is_empty());
+    assert!(units.records.published_at(0).is_none());
     assert_eq!(units.vacant(), Err(Error::IdentityExhausted));
     assert_eq!(reserve(&mut units).err(), Some(Error::IdentityExhausted));
     assert_eq!(units.check_initial_inspect(last, 1), Err(Error::Gone));
@@ -139,10 +253,10 @@ fn cancelling_final_generation_returns_material_and_permanently_retires_slot() {
 #[test]
 fn final_generation_can_be_published_and_settled_before_permanent_retirement() {
     let (mut units, address) = records::<1>();
-    units.records[0].generation = NonZeroU64::new(u64::MAX - 1);
+    units.records.next_wide_issue(0, NonZeroU64::MAX);
     let preparation = reserve(&mut units).unwrap();
-    let id = preparation.id;
-    assert_eq!(id.generation.get(), u64::MAX);
+    let id = preparation.id();
+    assert_eq!(id.0.generation().get(), u64::MAX);
     assert_eq!(units.check_initial_inspect(id, 1), Ok(()));
     assert_eq!(units.commit_reserved(preparation, 9, Origin::default()), id);
     units.begin_end(id, End::Cancelled).unwrap();
@@ -599,7 +713,7 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
         let issues = UnitIssues::new(owner.directory(), object, supply, [grant]).unwrap();
         let (mut records, _) = records::<1>();
         let reservation = reserve(&mut records).unwrap();
-        let candidate = reservation.id;
+        let candidate = reservation.id();
         let units = Pool::new(records, KernelProfile::Direct);
         let capacity = material.capacity().unwrap().free;
         let mut work = TurnWorkspace::<8>::new();

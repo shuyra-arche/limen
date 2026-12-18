@@ -1,22 +1,21 @@
 //! Logical Deck identities, custody positions, relationships and retirement.
 
 mod authority;
-mod gate;
 mod index;
 mod retirement;
-use gate::DeckGate;
-use index::DeckIndex;
 pub use index::DeckStorage;
 pub(crate) mod link;
-pub(in crate::basis) use authority::{DeriveSeal, FoundingSeal, IssueSeal};
+pub(in crate::basis) use authority::DeriveSeal;
 pub(crate) mod seat;
-pub use authority::{DeckClose, DeckOperation, DeckPermit, DeckPublication, DeckRights};
+pub use authority::{DeckOperation, DeckPermit, DeckRights};
 pub use link::LinkStorage;
 pub use seat::MemberStorage;
 pub(crate) use seat::{PreparedSeat, Seat};
 
 use super::{DeckId, Error, NestId, NestLocator, NestStorage, Phase, State};
-use crate::utils::identity::treaty::{Key, Slot};
+use crate::utils::identity::treaty::{GenerationTable, Key, Slot};
+use crate::utils::index::list::Members;
+use crate::utils::index::slots::Slots;
 use crate::utils::sync::treaty::{TurnAccess, TurnLock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,9 +41,10 @@ impl CustodyPosition {
 }
 
 pub(super) struct Decks {
-    index: DeckIndex,
-    links: link::Links,
-    members: Option<seat::Members>,
+    records: GenerationTable<'static, (), Deck>,
+    cursor: usize,
+    links: Slots<link::Link>,
+    seats: seat::Seats,
 }
 
 impl Decks {
@@ -52,15 +52,26 @@ impl Decks {
         decks: &'static mut DeckStorage<C>,
         links: &'static mut LinkStorage<A>,
     ) -> Result<Self, Error> {
+        if A != 0 && Slot::new(A - 1).is_none() {
+            return Err(Error::Capacity);
+        }
         Ok(Self {
-            index: DeckIndex::new(decks)?,
-            links: link::Links::new(links)?,
-            members: None,
+            records: decks.table(()).map_err(|_| Error::Capacity)?,
+            cursor: 0,
+            links: links.slots(),
+            seats: seat::Seats::Counted(0),
         })
     }
 
+    pub(super) fn position(&self, slot: Slot) -> Key<()> {
+        self.records
+            .published_at(slot.index())
+            .expect("retained Deck")
+            .0
+    }
+
     pub(super) fn is_empty(&self) -> bool {
-        self.index.is_empty()
+        self.records.is_empty()
     }
 }
 
@@ -71,47 +82,41 @@ impl super::NestLocator<'static> {
     }
 }
 
-pub(crate) struct Deck {
+pub struct Deck {
     custody: Option<Slot>,
-    gate: DeckGate,
-    links: usize,
-    link_head: Option<Slot>,
-    pub(super) views: super::view::Members<super::ViewId>,
+    phase: Phase,
+    // A retained constructor can still roll back without admitting a Unit.
+    // Both counts block retirement. Only publication enters the audience.
+    prepared: usize,
+    published: usize,
+    links: Members<Slot>,
+    pub(super) views: Members<Slot>,
 }
 
 impl Deck {
     fn check_edges_settled(&self) -> Result<(), Error> {
-        if self.views.len() != 0 || self.links != 0 || self.link_head.is_some() {
+        if !self.views.is_empty() || !self.links.is_empty() {
             return Err(Error::Busy);
         }
         Ok(())
     }
-}
-
-impl Deck {
     pub(super) fn observation(&self, id: DeckId) -> DeckObservation {
         DeckObservation {
             custody: self.custody.map(|slot| CustodyPosition::new(id, slot)),
-            phase: self.gate.phase(),
+            phase: self.phase,
         }
     }
-}
-
-impl Deck {
     pub(crate) fn phase(&self) -> Phase {
-        self.gate.phase()
+        self.phase
     }
     pub(crate) fn has_units(&self) -> bool {
-        self.gate.published != 0
+        self.published != 0
     }
     pub(crate) fn view_count(&self) -> usize {
         self.views.len()
     }
-    pub(crate) fn view_head(&self) -> Option<super::ViewId> {
-        self.views.head()
-    }
     pub(crate) fn link_count(&self) -> usize {
-        self.links
+        self.links.len()
     }
     pub(crate) fn check_custody(&self, slot: Slot) -> Result<(), Error> {
         if self.custody != Some(slot) {
@@ -121,16 +126,18 @@ impl Deck {
     }
 }
 impl super::State {
+    pub(crate) fn deck_view_head(&self, id: DeckId) -> Result<Option<super::ViewId>, Error> {
+        Ok(self.follow_view(id.nest(), self.deck(id)?.views.head()))
+    }
+
     pub(crate) fn deck(&self, id: DeckId) -> Result<&Deck, Error> {
         self.nest(id.nest())?;
-        let key = self.decks.index.key(id);
-        self.decks.index.records.get(key).ok_or(Error::Gone)
+        self.decks.records.get(id.local()).ok_or(Error::Gone)
     }
 
     pub(super) fn deck_mut(&mut self, id: DeckId) -> Result<&mut Deck, Error> {
         self.nest(id.nest())?;
-        let key = self.decks.index.key(id);
-        self.decks.index.records.get_mut(key).ok_or(Error::Gone)
+        self.decks.records.get_mut(id.local()).ok_or(Error::Gone)
     }
     pub(crate) fn custody_position(&self, id: DeckId) -> Result<Option<CustodyPosition>, Error> {
         Ok(self
@@ -142,19 +149,19 @@ impl super::State {
         if self.nest(nest)?.phase != Phase::Living {
             return Err(Error::Shut);
         }
-        self.decks.index.next_id(nest)
+        self.decks.next_id(nest)
     }
     pub(crate) fn publish_deck(&mut self, id: DeckId, slot: Slot) {
-        self.decks.index.publish(id, Some(slot));
+        self.decks.publish(id, Some(slot));
     }
     // The candidate may belong to a not-yet-published Nest. Publication
     // is performed in the original joint construction commit.
     pub(crate) fn next_deck(&self, nest: NestId) -> Result<DeckId, Error> {
-        self.decks.index.next_id(nest)
+        self.decks.next_id(nest)
     }
 
     pub(super) fn publish_empty_deck(&mut self, id: DeckId) {
-        self.decks.index.publish_empty(id);
+        self.decks.publish(id, None);
     }
 }
 impl NestStorage {
@@ -171,8 +178,10 @@ impl NestStorage {
         after: Option<super::ViewId>,
     ) -> Result<Option<super::ViewId>, Error> {
         self.state.acquire(|state| {
-            let head = state.deck(id)?.view_head();
-            let Some(cursor) = after else { return Ok(head) };
+            let deck = state.deck(id)?;
+            let Some(cursor) = after else {
+                return Ok(state.follow_view(id.nest(), deck.views.head()));
+            };
             if cursor.deck() != id {
                 return Err(Error::Scope);
             }
@@ -192,53 +201,30 @@ impl NestStorage {
             if record.custody.is_some() {
                 return Err(Error::Scope);
             }
-            Ok(record.gate.phase())
+            Ok(record.phase)
         })?
     }
 }
 
-/// Copyable locator for one generational Deck in its original Nest.
-/// Actual execution requires a live link and an admitted Unit.
-#[derive(Clone, Copy)]
-pub(crate) struct DeckLocator {
-    pub(super) nest: NestLocator<'static>,
-    position: Key<()>,
-}
-
-impl DeckLocator {
-    /// Only a candidate until the original Bind grant, Unit and Nest are
-    /// checked jointly. A caller-supplied identity alone does not admit a Unit.
-    pub(crate) fn candidate(nest: &'static NestStorage, deck: DeckId) -> Self {
-        Self {
-            nest: NestLocator::new(nest, deck.nest()),
-            position: deck.directory_position(),
-        }
-    }
-
-    pub(crate) fn id(self) -> NestId {
-        self.nest.id()
-    }
-
-    pub(crate) fn deck(self) -> DeckId {
-        DeckId::at(self.nest.id(), self.position)
-    }
-
+// A Deck always carries the exact Nest issue. Getting its resident
+// position does not admit execution. The grant, Link and Unit must still
+// be checked together, including for a candidate before publication.
+impl DeckId {
     pub(crate) fn state(self) -> &'static TurnLock<State> {
-        self.nest.state()
+        &self.owner().state
     }
 
     pub(crate) fn owner(self) -> &'static NestStorage {
-        self.nest.slot
+        self.nest().storage()
     }
 
     pub(crate) fn locator(self) -> NestLocator<'static> {
-        self.nest
+        self.owner().locate(self.nest())
     }
+
     pub(crate) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = held.access(self.state()).expect("original Nest protection");
-        if state.nest(self.id())?.phase != Phase::Living
-            || state.deck(self.deck())?.phase() != Phase::Living
-        {
+        if !state.nest(self.nest())?.is_open() || state.deck(self)?.phase() != Phase::Living {
             return Err(Error::Shut);
         }
         Ok(())
@@ -247,28 +233,14 @@ impl DeckLocator {
     /// General domains gain no new entry after their parent closes.
     pub(crate) fn check_continuation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = held.access(self.state()).expect("original Nest protection");
-        if state.deck(self.deck())?.phase() != Phase::Living {
+        if state.deck(self)?.phase() != Phase::Living {
             return Err(Error::Shut);
         }
-        let parent = state.nest(self.id())?;
+        let parent = state.nest(self.nest())?;
         if parent.allows_continuation() {
             Ok(())
         } else {
             Err(Error::Shut)
         }
     }
-
-    pub(crate) fn check_retained(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let state = held.access(self.state()).expect("original Nest protection");
-        if state.nest(self.id())?.phase == Phase::Draining
-            || state.deck(self.deck())?.phase() == Phase::Draining
-        {
-            return Err(Error::Shut);
-        }
-        Ok(())
-    }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/basis/nest/deck_gate.rs"]
-mod deck_gate_tests;

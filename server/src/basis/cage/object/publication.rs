@@ -1,17 +1,86 @@
 //! Joint publication through the directory, authorization root and custody.
-use super::super::{CageBind, CageStorage};
+use super::super::{CageId, CageStorage};
 use super::{
     CageLocator, CageOwner, Directory, DirectoryAppointment, Entry, Error, ObjectSlot, PrivateCage,
     Published, ReturnCustody,
 };
+use crate::basis::qualification::Issue;
 use crate::{
     basis::pend::{RootRef, RootSupply},
+    utils::identity::treaty::Location,
     utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 /// Only the actual issuer may create an independent root.
 pub(in crate::basis) struct IssueSeal(());
 pub(in crate::basis) struct PublicationSeal(());
+
+/// Independent issuance needs the exact publication and the source
+/// selected by its owner. Possessing a management publication alone
+/// (e.g. from Unit founding) must never grant issuance. Only the sealed
+/// permit family can bind or read the source. This relation is linear.
+pub struct Issuer<Authority, Permit, Source = ()> {
+    authority: Authority,
+    source: Source,
+    permit: core::marker::PhantomData<fn(Permit) -> Permit>,
+}
+
+impl<Authority, Permit, Source: Copy> Issuer<Authority, Permit, Source> {
+    pub(in crate::basis) fn source(&self, _: impl Issue<Permit>) -> Source {
+        self.source
+    }
+}
+
+impl<T: 'static> Published<T> {
+    pub(in crate::basis) fn into_issuer<Permit, Source>(
+        self,
+        source: Source,
+        _: impl Issue<Permit>,
+    ) -> Issuer<Self, Permit, Source> {
+        Issuer {
+            authority: self,
+            source,
+            permit: core::marker::PhantomData,
+        }
+    }
+
+    /// The publisher keeps management. Only the exact original root
+    /// accompanies the separately delegated issuance qualification.
+    pub(in crate::basis) fn root_issuer<Permit, Source>(
+        &self,
+        source: Source,
+        _: impl Issue<Permit>,
+    ) -> Issuer<RootRef, Permit, Source> {
+        Issuer {
+            authority: self.origin(),
+            source,
+            permit: core::marker::PhantomData,
+        }
+    }
+}
+
+impl<T: 'static, Permit, Source> Issuer<Published<T>, Permit, Source> {
+    pub fn publication(&self) -> &Published<T> {
+        &self.authority
+    }
+}
+
+impl<Permit, Source> Issuer<RootRef, Permit, Source> {
+    pub(in crate::basis) fn origin(&self, _: impl Issue<Permit>) -> RootRef {
+        self.authority
+    }
+}
+
+impl<S: ?Sized> Location<S> {
+    pub(super) fn origin(self) -> RootRef
+    where
+        S: ReturnCustody,
+    {
+        self.storage
+            .origin()
+            .original(self.generation, PublicationSeal(()))
+    }
+}
 
 impl Directory<'_> {
     pub(in crate::basis) fn appoint(self) -> DirectoryAppointment {
@@ -44,7 +113,7 @@ impl Published<CageOwner> {
     pub fn directory(&self) -> Result<Directory<'_>, Error> {
         Ok(Directory {
             home: self.reference()?,
-            authority: Some(&self.origin),
+            authority: Some(&self.position),
         })
     }
 }
@@ -57,7 +126,7 @@ impl<T: Send + 'static> ObjectSlot<T> {
     ) {
         destination.home.plan(plan);
         if let Some(authority) = destination.authority {
-            authority.plan(plan);
+            authority.origin().plan(plan);
         }
         self.plan(plan);
         self.origin().plan(plan);
@@ -70,7 +139,10 @@ impl<T: Send + 'static> ObjectSlot<T> {
         roots: usize,
     ) -> Result<usize, Error> {
         if let Some(authority) = destination.authority {
-            authority.check_distribution(held).map_err(Error::from)?;
+            authority
+                .origin()
+                .check_distribution(held)
+                .map_err(Error::from)?;
         }
         let home = destination.home;
         let directory = home.locked(held)?;
@@ -136,7 +208,11 @@ impl<T: Send + 'static> ObjectSlot<T> {
         let prepared = prepare(held, candidate)?;
         let origin = self
             .origin()
-            .publish(held, &home.storage.distribution, home.generation)
+            .publish(
+                held,
+                &home.position.storage.distribution,
+                home.position.generation,
+            )
             .expect("preflighted Root");
         assert!(origin == candidate);
         let (object, result) = origin.found(held, grants, PublicationSeal(()), |held, group| {
@@ -161,7 +237,11 @@ impl<T: Send + 'static> ObjectSlot<T> {
         let (object, receipt) = construct(held, candidate)?;
         let origin = self
             .origin()
-            .publish(held, &home.storage.distribution, home.generation)
+            .publish(
+                held,
+                &home.position.storage.distribution,
+                home.position.generation,
+            )
             .expect("preflighted Root");
         assert!(origin == candidate);
         Ok((
@@ -178,18 +258,24 @@ impl<T: Send + 'static> ObjectSlot<T> {
         origin: RootRef,
         object: T,
     ) -> Published<T> {
-        self.reside(held, origin, object);
+        let generation = self
+            .origin()
+            .local(origin)
+            .expect("original publication slot");
+        self.reside(held, generation, object);
         home.locked(held)
             .expect("protected directory")
             .objects
             .entries[index] = Some(Entry {
-            origin,
-            custody: self,
+            storage: self,
+            generation,
         });
         Published {
             home,
-            slot: self,
-            origin,
+            position: Location {
+                storage: self,
+                generation,
+            },
         }
     }
 }
@@ -236,21 +322,23 @@ impl Directory<'_> {
         plan.acquire(mode, |held| {
             slot.publish_with(self, held, |held| {
                 let child = held.access(&storage.state).ok_or(Error::Protection)?;
-                storage.initialize_open(child).map(CageOwner)
+                storage.initialize_open(child)
             })
         })?
     }
 }
 
 impl Published<CageOwner> {
-    /// Issue BIND directly from a shared Pend pool to an independent holding.
+    /// A live holding for this Cage identity grants BIND. Issuance and
+    /// derivation are sealed here. The identity alone grants no authority.
+    /// A resulting Unit binding lasts independently through its Ended commit.
     pub fn issue_bind(
         &self,
-        supply: RootSupply<CageBind>,
+        supply: RootSupply<CageId>,
         mode: TurnMode,
     ) -> Result<
         (
-            crate::basis::pend::HoldingAccess<CageBind>,
+            crate::basis::pend::HoldingAccess<CageId>,
             crate::basis::pend::BranchRevoker,
         ),
         Error,
@@ -258,18 +346,12 @@ impl Published<CageOwner> {
         let child = self.reference()?;
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
-        self.origin.plan(&mut plan);
+        self.origin().plan(&mut plan);
         child.plan(&mut plan);
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             child.locked(held)?.check_open()?;
-            Ok(supply.issue(
-                held,
-                self.origin,
-                CageBind::new(child),
-                IssueSeal(()),
-                |_, _| {},
-            )?)
+            Ok(supply.issue(held, self.origin(), child.id(), IssueSeal(()), |_, _| {})?)
         })?
     }
 }

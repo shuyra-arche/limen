@@ -13,10 +13,7 @@ use {
 };
 
 use {
-    crate::basis::{
-        room::Class,
-        unit::{End, ExecutionCause, ExecutionFault, FaultReason},
-    },
+    crate::basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
     metal::processor::treaty::{
         self, Continuation, MeterExit, Terminal,
         user::{self, FundedStep},
@@ -107,7 +104,7 @@ fn funded_execution<'a>(
             _ => false,
         };
         if !user
-            || binding.class != Class::Funded(fund.id)
+            || binding.fund != Some(fund.id)
             || !running.local.on_stack(units.stack_range(occupancy.unit())?)
         {
             return Err(Error::Protection);
@@ -227,7 +224,10 @@ pub(in crate::cross) fn run(
                     })
             {
                 if let Some(source) = source
-                    && !matches!(source.delivered(running.occupancy), Ok(None))
+                    && !matches!(
+                        source.delivery(running.occupancy),
+                        Ok(core::ops::ControlFlow::Continue(_))
+                    )
                 {
                     // This one prepaid attempt already owns a receipt. The
                     // regular End path settles it, not a second fault.

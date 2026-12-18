@@ -5,6 +5,7 @@ mod payload;
 mod pull;
 mod queue;
 
+pub use super::Retirement as CloseProgress;
 pub(crate) use message::producer::Producer;
 pub use message::{Bytes, INLINE_BYTES, MessageId, ProducerId, ReservationId};
 pub(crate) use message::{Payload, Publication};
@@ -18,7 +19,7 @@ pub(super) use queue::authority::{DeriveSeal, FoundingSeal, IssueSeal};
 pub use queue::authority::{Permit, PublishedQueue, Rights};
 pub(crate) use queue::claim::{Claim, PullState};
 pub use queue::observation::{CopyWaits, QueueObservation};
-pub use queue::{CloseProgress, Limits, Queue, QueueGrants, QueueId, QueueOwner};
+pub use queue::{Limits, Queue, QueueGrants, QueueId, QueueOwner};
 
 use crate::{basis::pend, utils::sync::treaty::TurnAcquireError};
 

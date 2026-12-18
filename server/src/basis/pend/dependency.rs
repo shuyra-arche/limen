@@ -3,7 +3,7 @@
 
 use super::{
     Error, HoldingAccess, HoldingSlot, PendId, PendLocator, PendPool, PreparedPosition, Sweep,
-    branch::{Branch, Child, MAX_DEPTH, Parent, ParentLocator},
+    branch::{Branch, MAX_DEPTH, Parent, ParentLocator},
     reference::RecordObservation,
 };
 use crate::basis::qualification::{Receive, Seal};
@@ -53,7 +53,7 @@ impl Source<ParentLocator> {
         match self {
             Self::Private => (),
             Self::Origin(origin) => origin.release_root(held, target),
-            Self::Derived(parent) => parent.finish_reclaim(held, target),
+            Self::Derived(parent) => parent.finish_reclaim(held),
         }
     }
 }
@@ -82,13 +82,6 @@ impl Source {
     }
 }
 
-/// Ending the last installed holding does not close this node's gate.
-#[derive(Clone, Copy)]
-enum Holdings {
-    Held(NonZeroUsize),
-    Exhausted,
-}
-
 /// The stable record owns its actual common state protection.
 pub(super) struct Node {
     pub(super) locator: PendLocator,
@@ -97,7 +90,8 @@ pub(super) struct Node {
 }
 
 pub(super) struct State {
-    holdings: Holdings,
+    // Zero cannot be shared again. It does not close the branch or its descendants.
+    holdings: Option<NonZeroUsize>,
     pub(super) observations: usize,
     pub(super) branch: Branch,
 }
@@ -109,7 +103,7 @@ impl Node {
             locator,
             ancestry,
             state: TurnLock::new(State {
-                holdings: Holdings::Held(NonZeroUsize::MIN),
+                holdings: Some(NonZeroUsize::MIN),
                 observations: 0,
                 branch: Branch::new(parent_indexed),
             }),
@@ -127,10 +121,7 @@ impl Node {
 
 impl State {
     pub(super) fn holding_count(&self) -> usize {
-        match self.holdings {
-            Holdings::Held(count) => count.get(),
-            Holdings::Exhausted => 0,
-        }
+        self.holdings.map_or(0, NonZeroUsize::get)
     }
 }
 
@@ -154,21 +145,14 @@ impl<'a> NodeAccess<'a> {
     }
 
     pub(super) fn share(&mut self) -> Result<(), Error> {
-        let Holdings::Held(count) = self.state.holdings else {
-            return Err(Error::Exhausted);
-        };
-        self.state.holdings = Holdings::Held(count.checked_add(1).ok_or(Error::Capacity)?);
+        let count = self.state.holdings.ok_or(Error::Exhausted)?;
+        self.state.holdings = Some(count.checked_add(1).ok_or(Error::Capacity)?);
         Ok(())
     }
 
     pub(super) fn consume(&mut self) -> Result<(), Error> {
-        let Holdings::Held(count) = self.state.holdings else {
-            return Err(Error::Exhausted);
-        };
-        self.state.holdings = match NonZeroUsize::new(count.get() - 1) {
-            Some(remaining) => Holdings::Held(remaining),
-            None => Holdings::Exhausted,
-        };
+        let count = self.state.holdings.ok_or(Error::Exhausted)?;
+        self.state.holdings = NonZeroUsize::new(count.get() - 1);
         Ok(())
     }
 
@@ -381,18 +365,12 @@ pub(super) fn derive<Permit: Copy + Send + Sync>(
     }
     let pool = parent.edge_pool();
     // A supplied tree inherits the actual edge source at derivation.
-    if !core::ptr::eq(pool, supply.scope.edge_pool()) {
+    if !core::ptr::eq(pool, supply.scope().edge_pool()) {
         return Err(Error::Protection);
     }
 
-    let (edge, link) = Child::prepare(parent, held)?;
-    supply.publish_dependency(
-        held,
-        receiver,
-        narrowed,
-        Source::Derived(edge),
-        |held, child| link.attach(held, child),
-    )
+    let (edge, attach) = Parent::prepare(parent, held)?;
+    supply.publish_dependency(held, receiver, narrowed, Source::Derived(edge), attach)
 }
 
 /// The target and the branch that qualifies the original revoker.

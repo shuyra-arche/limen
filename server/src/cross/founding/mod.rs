@@ -26,7 +26,7 @@ pub use request::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUn
 use {
     crate::{
         basis::{
-            cage::{self, CageBind, CageTarget},
+            cage::{self, CageId, CageTarget},
             nest::{
                 self, DeckPermit,
                 view::{ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, UNIT_VIEW_LIMIT},
@@ -80,13 +80,13 @@ impl KernelStart {
 #[derive(Clone, Copy)]
 pub struct CreatePermits {
     pub supervisor: Option<HoldingAccess<UnitPermit>>,
-    pub cage: Option<HoldingAccess<CageBind>>,
+    pub cage: Option<HoldingAccess<CageId>>,
     pub deck: Option<HoldingAccess<DeckPermit>>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct BindingPermits {
-    cage: Option<HoldingAccess<CageBind>>,
+    cage: Option<HoldingAccess<CageId>>,
     deck: Option<HoldingAccess<DeckPermit>>,
 }
 
@@ -119,14 +119,13 @@ pub struct CreateInput {
 
 impl Request {
     fn matches(&self, other: &Self) -> bool {
-        let memory = |binding: Binding| (binding.deck(), binding.original.id);
         self.delegated == other.delegated
             && ptr::eq(self.units, other.units)
             && ptr::eq(self.entry, other.entry)
             && self.processor == other.processor
             && self.origin == other.origin
             && self.cage == other.cage
-            && self.memory.map(memory) == other.memory.map(memory)
+            && self.memory.map(Binding::link) == other.memory.map(Binding::link)
             && self.issues == other.issues
             && self.supervisor_permit == other.supervisor_permit
     }
@@ -165,7 +164,7 @@ impl Request {
         }
         views
             .expect("original Deck views")
-            .refresh_for_unit(memory.logical, held, id)?;
+            .refresh_for_unit(memory.deck(), held, id)?;
         Ok(())
     }
 
@@ -206,10 +205,10 @@ impl Request {
     fn validate_cage(
         &self,
         held: &mut TurnAccess<'_>,
-        grant: &HoldingAccess<CageBind>,
+        grant: &HoldingAccess<CageId>,
     ) -> Result<(), Error> {
         let permit = grant.resolve(held).map_err(cage::Error::Pend)?;
-        if self.cage != Some(CageTarget::Existing(permit.reference())) {
+        if !matches!(self.cage, Some(CageTarget::Existing(target)) if target.id() == permit) {
             return Err(Error::Protection);
         }
         Ok(())
@@ -386,7 +385,7 @@ fn reserve_unit(
         .access(&request.units.state)
         .expect("Unit owner")
         .reserve_in(request.memory.map(Binding::deck))?;
-    assert_eq!(reservation.id, unit);
+    assert_eq!(reservation.id(), unit);
     Ok(reservation)
 }
 
@@ -491,7 +490,7 @@ fn cancel(key: CreateKey, owner: Option<&PreparedUnit>) -> Result<(), Error> {
                 Ok(Some((
                     request.units,
                     request.cage,
-                    request.memory.map(|memory| memory.logical),
+                    request.memory.map(Binding::deck),
                 )))
             }
             Stage::Cancelled if owner.is_none() => Ok(None),
@@ -576,7 +575,7 @@ fn with_deck<R>(
     memory: Binding,
     operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
 ) -> Result<R, Error> {
-    let views = memory.logical.unit_views(memory.qualification())?;
+    let views = memory.deck().unit_views(memory.qualification())?;
     with_workspace::<
         { 6 + UNIT_VIEW_TURNS + ISSUE_TURNS + 3 * HOLDING_TURNS },
         { 3 * HOLDING_PINS + UNIT_VIEW_PINS },

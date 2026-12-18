@@ -15,20 +15,11 @@ use crate::{
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());
 
-/// Observation authority for one exact Pend branch generation.
-#[derive(Clone, Copy)]
-pub struct ShutPermit(ShutBranch);
-
-impl ShutPermit {
-    pub(crate) fn branch(self) -> ShutBranch {
-        self.0
-    }
-}
-
-/// The exact source captured from a ShutPermit. All later admission and
-/// service revalidate it under the original branch Turn.
+/// The original branch generation named by a Shut grant. Copying its
+/// locator gives no authority. Arm resolves the actual observer holding
+/// again and checks this target before accepting an independent use.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct ShutBranch(PendLocator);
+pub struct ShutPermit(PendLocator);
 
 impl BranchRevoker {
     /// Found an observation grant in an independent branch. Its authority
@@ -53,7 +44,7 @@ impl BranchRevoker {
             supply.issue(
                 held,
                 origin,
-                ShutPermit(ShutBranch(self.target)),
+                ShutPermit(self.target),
                 IssueSeal(()),
                 |_, _| {},
             )
@@ -82,16 +73,16 @@ impl HoldingAccess<ShutPermit> {
         })?
     }
 
-    pub(crate) fn shut_branch(self) -> Result<ShutBranch, Error> {
+    pub(crate) fn shut_branch(self) -> Result<ShutPermit, Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS - 1 }>::new();
         let mut pins = [const { None }; super::MAX_DEPTH];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.plan_authority(&mut plan)?;
-        plan.acquire(TurnMode::Slow, |held| Ok(self.resolve(held)?.branch()))?
+        plan.acquire(TurnMode::Slow, |held| self.resolve(held))?
     }
 }
 
-impl ShutBranch {
+impl ShutPermit {
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.0.plan(plan)
     }
@@ -128,7 +119,7 @@ impl PreparedShutObservation {
         held: &mut TurnAccess<'_>,
         grant: RegisteredUse,
     ) -> ShutObservation {
-        let branch = ShutBranch(self.0.locator());
+        let branch = ShutPermit(self.0.locator());
         branch
             .0
             .get(held)
@@ -142,18 +133,15 @@ impl PreparedShutObservation {
 /// A linear member of the observed branch and an independent grant use.
 /// Only the original observation can return the target membership.
 #[must_use]
-pub(crate) struct ShutObservation {
-    branch: ShutBranch,
-    grant: RegisteredUse,
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct ShutObservation<Grant = RegisteredUse> {
+    branch: ShutPermit,
+    grant: Grant,
 }
 
 /// Discovery and exact comparison of an accepted observation, without an
 /// additional retention or the right to settle it.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct ShutObservationLocator {
-    branch: ShutBranch,
-    grant: Registration,
-}
+pub(crate) type ShutObservationLocator = ShutObservation<Registration>;
 
 impl ShutObservation {
     pub(crate) fn locator(&self) -> ShutObservationLocator {
@@ -182,7 +170,7 @@ impl ShutObservation {
 }
 
 impl ShutObservationLocator {
-    pub(crate) fn branch(self) -> ShutBranch {
+    pub(crate) fn branch(self) -> ShutPermit {
         self.branch
     }
 

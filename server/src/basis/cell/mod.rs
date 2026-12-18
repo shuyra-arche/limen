@@ -9,7 +9,7 @@ use metal::model::{ByteOffset, ByteRange, PhysicalRange};
 use {
     crate::utils::{
         allocator::treaty::{AllocationId, MappedStorage, Plot},
-        identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
+        identity::treaty::{Generation, GenerationTable, Key, LocalPosition, ReserveError},
         sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::memory::access::treaty::ram::{MappedRange, RetainedRange},
@@ -23,42 +23,39 @@ mod general;
 use general::{Admission, GeneralRecord, GeneralStorage, Material as GeneralMaterial};
 pub mod table;
 use crate::utils::identity::treaty::Slot;
-use table::TableSlot;
+use table::TableRecord;
 
-struct State {
-    generation: Option<Generation>,
-    body: SlotBody,
-}
+type State = LocalPosition<SlotBody>;
 
 enum SlotBody {
     General(GeneralStorage),
-    Table(TableSlot),
+    Table(Option<TableRecord>),
 }
 
 impl State {
     fn is_live(&self) -> bool {
-        match &self.body {
+        match &self.state {
             SlotBody::General(slot) => slot.record.is_some(),
-            SlotBody::Table(slot) => slot.record.is_some(),
+            SlotBody::Table(slot) => slot.is_some(),
         }
     }
 
     fn general(&self) -> Result<&GeneralStorage, Error> {
-        match &self.body {
+        match &self.state {
             SlotBody::General(slot) => Ok(slot),
             SlotBody::Table(_) => Err(Error::Scope),
         }
     }
 
     fn general_mut(&mut self) -> Result<&mut GeneralStorage, Error> {
-        match &mut self.body {
+        match &mut self.state {
             SlotBody::General(slot) => Ok(slot),
             SlotBody::Table(_) => Err(Error::Scope),
         }
     }
 
-    fn table_mut(&mut self) -> Result<&mut TableSlot, Error> {
-        match &mut self.body {
+    fn table_mut(&mut self) -> Result<&mut Option<TableRecord>, Error> {
+        match &mut self.state {
             SlotBody::Table(slot) => Ok(slot),
             SlotBody::General(_) => Err(Error::Scope),
         }
@@ -70,8 +67,8 @@ fn full_range(physical: PhysicalRange) -> ByteRange {
         .expect("nonempty physical range")
 }
 
-/// One stable physical instance position. Dedicated table access has one
-/// inline record; general Cell access capacity is supplied explicitly.
+/// One stable physical instance position. A table page has one dedicated
+/// access phase. General Cell access capacity is supplied explicitly.
 pub struct CellStorage(TurnLock<State>);
 
 pub(crate) struct CellTurn<'held> {
@@ -83,10 +80,8 @@ impl CellStorage {
     pub const fn for_table() -> Self {
         Self(TurnLock::new(State {
             generation: None,
-            body: SlotBody::Table(TableSlot {
-                record: None,
-                access: None,
-            }),
+            audience: (),
+            state: SlotBody::Table(None),
         }))
     }
 
@@ -95,7 +90,8 @@ impl CellStorage {
     ) -> Result<Self, Error> {
         Ok(Self(TurnLock::new(State {
             generation: None,
-            body: SlotBody::General(GeneralStorage {
+            audience: (),
+            state: SlotBody::General(GeneralStorage {
                 record: None,
                 uses: GeneralUses::new(storage)?,
             }),
@@ -160,7 +156,7 @@ impl From<TurnAcquireError> for Error {
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct CellLocator {
     slot: &'static CellStorage,
-    id: CellId,
+    generation: Generation,
     allocation: AllocationId,
     physical: PhysicalRange,
 }
@@ -173,19 +169,13 @@ pub(crate) struct Cell {
     returning: Option<&'static CellReturn>,
 }
 
-/// Linear evidence of the registered use, independent of its issuing permit.
-#[must_use]
-pub(crate) struct Use {
-    id: UseId,
-}
-
 impl CellLocator {
     pub(in crate::basis) fn slot(self) -> &'static CellStorage {
         self.slot
     }
 
     pub(in crate::basis) fn id(self) -> CellId {
-        self.id
+        self.slot.identity(self.generation)
     }
 
     fn allocation(self) -> AllocationId {
@@ -199,7 +189,7 @@ impl CellLocator {
     fn state<'held>(self, held: &'held mut CellTurn<'_>) -> Result<&'held mut State, Error> {
         let state = &mut *held.state;
         if !ptr::eq(self.slot, held.slot)
-            || state.generation != Some(self.id.generation)
+            || state.generation != Some(self.generation)
             || !state.is_live()
         {
             return Err(Error::Scope);
@@ -221,7 +211,7 @@ impl Cell {
     }
 
     pub(crate) fn id(&self) -> CellId {
-        self.reference.id
+        self.reference.id()
     }
 
     pub(crate) fn allocation(&self) -> AllocationId {
@@ -244,8 +234,6 @@ use general::GeneralPublication;
 pub(in crate::basis) use general::care::CareExit;
 pub use general::care::{CareId, CareMode, CareObservation, CarePhase};
 use general::usage::GeneralUses;
-#[cfg(test)]
-use general::usage::UseState;
 pub(crate) use general::usage::{AdoptedUse, UseCandidate};
 pub use general::usage::{UseCursor, UseDiscovery, UseReceiver, UseStorage};
 pub use general::{CellObject, CellPublicationId, CellReturn, PreparedCell, PrivateCell, direct};
@@ -253,9 +241,9 @@ pub(in crate::basis) use general::{InitializedCell, IssueSeal, care, conversion}
 
 mod usage;
 pub(crate) use usage::Audience;
+use usage::UsePhase;
 pub use usage::{UseConsumer, UseId, UseRequest};
-use usage::{UsePhase, UseRecord};
 
 #[cfg(test)]
-#[path = "../../../tests/basis/cell.rs"]
+#[path = "../../../tests/basis/cell/mod.rs"]
 mod tests;

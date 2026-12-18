@@ -290,6 +290,44 @@ fn empty_scope_advances_without_reviving_old_keys() {
 }
 
 #[test]
+fn scope_change_resets_holes_and_exhaustion_before_the_untouched_suffix() {
+    let mut entries = [const { Entry::<()>::EMPTY }; 6];
+    let mut table = GenerationTable::new(None, &mut entries).unwrap();
+    table.advance_empty_scope(Some(1_u8)).unwrap();
+    let first = table.reserve().unwrap();
+    table.last_issue_at(1);
+    let last = table.reserve().unwrap();
+    let third = table.reserve().unwrap();
+    let old = first.key();
+    assert_eq!(issued_generation(last.key()), u32::MAX);
+    for position in [first, last, third] {
+        let pending = table.cancel(position).unwrap();
+        table.release(pending).unwrap();
+    }
+    assert!(table.is_empty());
+    assert!((0..3).all(|i| table.issued_at(i)));
+    assert!((3..6).all(|i| !table.issued_at(i)));
+    assert_eq!(
+        table.advance_empty_scope(None),
+        Err(InitializeError::UsedStorage)
+    );
+    table.advance_empty_scope(Some(2)).unwrap();
+    assert!((0..6).all(|i| !table.issued_at(i)));
+    let mut fresh = [const { None }; 6];
+    table.reserve_many(&mut fresh).unwrap();
+    for (i, position) in fresh.into_iter().enumerate() {
+        let position = position.unwrap();
+        let key = position.key();
+        assert_eq!(key.scope(), Some(2));
+        assert_eq!(usize::from(key.slot()), i);
+        assert_eq!(issued_generation(key), 1);
+        table.publish(position, ()).unwrap();
+    }
+    assert_eq!(table.get(old), None);
+    assert_eq!(table.reserve().unwrap_err(), ReserveError::Capacity);
+}
+
+#[test]
 fn forgetting_closes_new_uses_and_preserves_only_previously_admitted_work() {
     use super::{Outcome, Use};
     let mut position: Outcome<u8, u8, u8> = Outcome::Pending(3);
@@ -305,4 +343,25 @@ fn forgetting_closes_new_uses_and_preserves_only_previously_admitted_work() {
     synchronous.resolve(9);
     assert!(synchronous.forget(|_| None));
     assert!(matches!(synchronous, Outcome::Vacant));
+}
+
+#[test]
+fn only_the_matching_occupied_phase_can_move_its_original() {
+    use super::Outcome;
+    struct Item(u8);
+    let mut state: Outcome<Item, Item, Item> = Outcome::Pending(Item(5));
+    assert!(state.take_ready().is_none());
+    let pending = state.take_pending().unwrap();
+    assert_eq!(pending.0, 5);
+    assert!(state.is_vacant());
+    assert!(state.take_pending().is_none());
+    state = Outcome::Pending(pending);
+    state.resolve(Item(7));
+    assert!(state.take_pending().is_none());
+    assert_eq!(state.take_ready().unwrap().0, 7);
+    assert!(state.take_ready().is_none());
+    state = Outcome::Closing(Item(9));
+    assert!(state.take_pending().is_none());
+    assert!(state.take_ready().is_none());
+    assert!(matches!(state, Outcome::Closing(Item(9))));
 }

@@ -79,11 +79,11 @@ impl RouteAccess {
     }
 
     pub fn revoke(&self, mode: TurnMode) -> Result<(), Error> {
-        Ok(self.owner.publication().revoke(mode)?)
+        Ok(self.owner.revoke(mode)?)
     }
 
     pub fn advance(&self, mode: TurnMode) -> Result<cage::ObjectProgress, Error> {
-        Ok(self.owner.publication().advance(mode)?)
+        Ok(self.owner.advance(mode)?)
     }
 
     pub fn discover_root(
@@ -92,10 +92,7 @@ impl RouteAccess {
         cursor: &mut pend::RecordCursor,
         budget: usize,
     ) -> Result<pend::RecordDiscovery<Grant>, Error> {
-        Ok(self
-            .owner
-            .publication()
-            .discover_root(records, cursor, budget)?)
+        Ok(self.owner.discover_root(records, cursor, budget)?)
     }
 
     /// Called only after the exact route has detached; a parked original

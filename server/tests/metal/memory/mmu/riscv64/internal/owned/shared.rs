@@ -8,7 +8,7 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::custody::internal::{Custody, SharedAssociations, SharedPeers};
+use limen_server::cross::custody::internal::{Custody, SharedPeers};
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
@@ -342,22 +342,20 @@ pub(super) fn check(
     reserve_supply: &'static PendPool<NestReserve>,
     service_supplies: ServiceSupplies,
 ) {
-    use nest::{
-        Placement,
-        ViewProgress::{Active, Pending, Removed},
-    };
+    use nest::ViewProgress::{Active, Pending, Removed};
     use shared_peers::Step as PeerStep;
     super::user::appoint_boot_words(owner);
-    static mut PEERS: SharedPeers<SHARE_PEERS> = SharedPeers::new();
+    static mut PEERS: SharedPeers<SHARE_PEERS> =
+        [const { metal::memory::mmu::internal::PeerSlots::new() }; 2];
     owner
         .supply_shared_peers(unsafe { &mut *(&raw mut PEERS) })
         .map_err(|(error, _)| error)
         .unwrap();
     assert!(matches!(
-        owner.prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, 0>(&mut SharedAssociations::new()),
+        owner.prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut []),
         Err(nest::Error::Capacity)
     ));
-    let mut associations = SharedAssociations::<SHARE_ASSOCIATIONS>::new();
+    let mut associations = [const { None }; SHARE_ASSOCIATIONS];
     static ACCESS: UseReceiver = UseReceiver::new();
     static SECOND: UseReceiver = UseReceiver::new();
     static mut ACCESSES: UseStorage<2> = UseStorage::new();
@@ -403,7 +401,7 @@ pub(super) fn check(
         .reserve_span_authorized(interval, reserve, Fast)
         .unwrap();
     let underfunded = owner
-        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
+        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut associations)
         .unwrap();
     assert!(matches!(
         unsafe {
@@ -416,9 +414,9 @@ pub(super) fn check(
         Err(nest::Error::Capacity)
     ));
     let discovered = owner
-        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
+        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut associations)
         .unwrap();
-    let revoked = map(owner, Placement::Reserved(span));
+    let revoked = map(owner, Some(span));
     assert!(matches!(
         unsafe {
             owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
@@ -431,14 +429,14 @@ pub(super) fn check(
     ));
     revoker.revoke().unwrap();
     assert_eq!(
-        owner.nest().observe_view(revoked).unwrap().phase,
+        owner.nest().observe_view(revoked).unwrap().phase(),
         nest::ViewPhase::Active
     );
     assert!(matches!(
         unsafe {
             owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
                 owner
-                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
+                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut associations)
                     .unwrap(),
                 smp::peer(),
                 &mut *(&raw mut REVOKED_OFFER),
@@ -454,7 +452,7 @@ pub(super) fn check(
         .reclaim(Fast)
         .unwrap();
 
-    let mapping = map(owner, Placement::Standalone);
+    let mapping = map(owner, None);
     let view = mapping;
     owner
         .nest()
@@ -464,7 +462,7 @@ pub(super) fn check(
     let original = unsafe {
         owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             owner
-                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
+                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut associations)
                 .unwrap(),
             smp::peer(),
             &mut *(&raw mut PEER),
@@ -476,7 +474,7 @@ pub(super) fn check(
         unsafe {
             owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
                 owner
-                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
+                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut associations)
                     .unwrap(),
                 smp::peer(),
                 &mut *(&raw mut DUPLICATE),
@@ -549,7 +547,7 @@ pub(super) fn check(
         assert_eq!(tree.allowance.balance(), Ok(charged));
     }
     assert_eq!(
-        unsafe { owner.map(Placement::Standalone, second_addr, &SECOND, second, Fast) },
+        unsafe { owner.map(None, second_addr, &SECOND, second, Fast) },
         Err(nest::Error::Busy)
     );
     assert_eq!(SECOND.observe(), Ok(Some(second)));
@@ -632,8 +630,7 @@ pub(super) fn check(
     shared_peers::advance(1, PeerStep::Withdraw);
     assert!(fourth.returned());
 
-    let second_view =
-        unsafe { owner.map(Placement::Standalone, second_addr, &SECOND, second, Fast) }.unwrap();
+    let second_view = unsafe { owner.map(None, second_addr, &SECOND, second, Fast) }.unwrap();
     assert_eq!(SECOND.observe(), Ok(None));
     assert_eq!(unsafe { owner.advance_view(second_view, Fast) }, Ok(Active));
     unsafe { ((VA + PAGE) as *mut u64).write_volatile(WORD + 1) };
@@ -647,7 +644,7 @@ pub(super) fn check(
         Ok(Removed)
     );
 
-    let closing = map(owner, Placement::Standalone);
+    let closing = map(owner, None);
     closing::close_shared(
         &object,
         cell,
@@ -657,14 +654,14 @@ pub(super) fn check(
         flat_supply,
     );
     assert_eq!(
-        owner.nest().observe_view(closing).unwrap().phase,
+        owner.nest().observe_view(closing).unwrap().phase(),
         nest::ViewPhase::Active
     );
     assert!(matches!(
         unsafe {
             owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
                 owner
-                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
+                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut associations)
                     .unwrap(),
                 smp::peer(),
                 &mut *(&raw mut CLOSED_CELL_OFFER),
@@ -676,7 +673,7 @@ pub(super) fn check(
     let after = unsafe {
         owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             owner
-                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
+                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut associations)
                 .unwrap(),
             smp::peer(),
             &mut *(&raw mut AFTER_REJECTION),

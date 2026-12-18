@@ -55,7 +55,7 @@ impl<const N: usize> super::State<N> {
         let Message::Published(publication) = self.entry(key)? else {
             return Err(Error::Busy);
         };
-        Ok((MessageId(key), publication))
+        Ok((MessageId::at(key), publication))
     }
 }
 
@@ -132,7 +132,7 @@ impl<const N: usize> Queue<N> {
             .locked(held, original.queue())
             .expect("preflighted queue");
         assert_eq!(state.front(original.queue()), Some(original.0));
-        state.positions.entry_mut(original.0).claim(claim);
+        state.entry_mut(original.0).claim(claim);
         claim.request.publish(held, original);
     }
 
@@ -158,7 +158,7 @@ impl<const N: usize> Queue<N> {
                 return Ok(None);
             };
             Ok(match *state.entry(head)? {
-                Message::Claimed(_, claim) => Some((MessageId(head), claim)),
+                Message::Claimed(_, claim) => Some((MessageId::at(head), claim)),
                 _ => None,
             })
         })?
@@ -200,7 +200,7 @@ impl<const N: usize> Queue<N> {
             PullOutcome::Delivered => state.remove(message.0),
             PullOutcome::Cancelled => {
                 // Restore the same publication without relinking or refunding it.
-                *state.positions.entry_mut(message.0) = Message::Published(publication);
+                *state.entry_mut(message.0) = Message::Published(publication);
             }
         }
         claim.finish(held, message, result);

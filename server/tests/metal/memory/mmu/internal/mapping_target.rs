@@ -49,7 +49,7 @@ pub(super) unsafe fn check(
     let id = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
     let relation = nest::MemoObservation {
         id: id.memo(),
-        placement: nest::Placement::Reserved(span),
+        placement: Some(span),
         range: limen_server::basis::nest::logical_range(address.range(bytes.length()).unwrap()),
         target: cell::Slice { cell, bytes },
     };
@@ -124,6 +124,7 @@ pub(super) unsafe fn check(
         .unwrap()
         .unwrap();
     assert_eq!(observed.id, replacement.memo());
+    assert_eq!(observed.placement, Some(span));
     assert_eq!(observed.target, cell::Slice { cell, bytes });
     assert_eq!(
         observed.range,

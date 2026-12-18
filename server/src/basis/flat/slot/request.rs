@@ -1,139 +1,124 @@
 //! Resident request and result storage for Ordinary Slot operations.
 
-use core::{fmt, ptr};
+use core::ptr;
 
 use limen_treaty::model::PageOffset;
 
 use crate::{
     basis::{
         cell::{CellId, CellPublicationId, CellReturn},
-        pend::{HoldingAccess, Observe},
+        pend::{HoldingAccess, HoldingIdentity, Observe},
     },
     utils::{
-        identity::treaty::{Generation, Use},
-        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+        identity::treaty::Use,
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 
-use super::super::{Error, FlatId, FlatPermit, HeldAt, result::Prepaid};
+use super::super::{
+    Error, FlatId, FlatPermit, HeldAt,
+    result::{Prepaid, Request, RequestId},
+};
 
-/// The original operation and authority identities, without operable grants.
-/// A preparation only reserves the receiver. The operation still has to
-/// verify live authority and exact inputs with all affected owners protected.
-#[derive(Clone, Copy)]
-pub enum SlotOperation {
-    HoldPrivate {
+/// Hold and Transfer bind a target coordinate to its newly issued Slot.
+/// Release binds its original Slot to the returned Cell. Only identities
+/// survive here. A caller must present its actual holdings for admission.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Operation<D, R> {
+    grant: HoldingIdentity,
+    change: Change<D, R>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Change<D, R> {
+    Hold {
+        target: D,
+        cell: CellId,
+        publication: Option<CellPublicationId>,
+    },
+    Transfer {
+        source: HeldAt,
+        transfer: HoldingIdentity,
+        target: D,
+    },
+    Release {
+        source: HeldAt,
+        receiver: usize,
+        cell: R,
+    },
+}
+
+/// Preparing an operation reserves only its result position.
+pub type SlotOperation = Operation<(FlatId, PageOffset), ()>;
+type Completed = Operation<HeldAt, CellId>;
+
+impl SlotOperation {
+    pub fn hold_private(
         target: FlatId,
         at: PageOffset,
         hold: HoldingAccess<FlatPermit, Observe>,
         cell: CellId,
-    },
-    HoldShared {
+    ) -> Self {
+        Self {
+            grant: hold.identity(),
+            change: Change::Hold {
+                target: (target, at),
+                cell,
+                publication: None,
+            },
+        }
+    }
+
+    pub fn hold_shared(
         target: FlatId,
         at: PageOffset,
         hold: HoldingAccess<FlatPermit, Observe>,
         publication: CellPublicationId,
         cell: CellId,
-    },
-    Transfer {
+    ) -> Self {
+        Self {
+            grant: hold.identity(),
+            change: Change::Hold {
+                target: (target, at),
+                cell,
+                publication: Some(publication),
+            },
+        }
+    }
+
+    pub fn transfer(
         source: HeldAt,
         transfer: HoldingAccess<FlatPermit, Observe>,
         target: FlatId,
         at: PageOffset,
         hold: HoldingAccess<FlatPermit, Observe>,
-    },
-    Release {
+    ) -> Self {
+        Self {
+            grant: hold.identity(),
+            change: Change::Transfer {
+                source,
+                transfer: transfer.identity(),
+                target: (target, at),
+            },
+        }
+    }
+
+    pub fn release(
         source: HeldAt,
         release: HoldingAccess<FlatPermit, Observe>,
         receiver: &'static CellReturn,
-    },
-}
-
-impl PartialEq for SlotOperation {
-    fn eq(&self, other: &Self) -> bool {
-        match (*self, *other) {
-            (
-                Self::HoldPrivate {
-                    target,
-                    at,
-                    hold,
-                    cell,
-                },
-                Self::HoldPrivate {
-                    target: target_other,
-                    at: at_other,
-                    hold: hold_other,
-                    cell: cell_other,
-                },
-            ) => {
-                target == target_other && at == at_other && hold == hold_other && cell == cell_other
-            }
-            (
-                Self::HoldShared {
-                    target,
-                    at,
-                    hold,
-                    publication,
-                    cell,
-                },
-                Self::HoldShared {
-                    target: target_other,
-                    at: at_other,
-                    hold: hold_other,
-                    publication: publication_other,
-                    cell: cell_other,
-                },
-            ) => {
-                target == target_other
-                    && at == at_other
-                    && hold == hold_other
-                    && publication == publication_other
-                    && cell == cell_other
-            }
-            (
-                Self::Transfer {
-                    source,
-                    transfer,
-                    target,
-                    at,
-                    hold,
-                },
-                Self::Transfer {
-                    source: source_other,
-                    transfer: transfer_other,
-                    target: target_other,
-                    at: at_other,
-                    hold: hold_other,
-                },
-            ) => {
-                source == source_other
-                    && transfer == transfer_other
-                    && target == target_other
-                    && at == at_other
-                    && hold == hold_other
-            }
-            (
-                Self::Release {
-                    source,
-                    release,
-                    receiver,
-                },
-                Self::Release {
-                    source: source_other,
-                    release: release_other,
-                    receiver: receiver_other,
-                },
-            ) => {
-                source == source_other
-                    && release == release_other
-                    && ptr::eq(receiver, receiver_other)
-            }
-            _ => false,
+    ) -> Self {
+        Self {
+            grant: release.identity(),
+            // Equality only. The joint Turn checks the actual static receiver.
+            change: Change::Release {
+                source,
+                receiver: ptr::from_ref(receiver).addr(),
+                cell: (),
+            },
         }
     }
 }
-
-impl Eq for SlotOperation {}
 
 /// A release result confirms disposition handoff to the original CellReturn.
 /// The downstream source refund is a separate operation.
@@ -144,32 +129,67 @@ pub enum SlotResult {
     Released { held: HeldAt, cell: CellId },
 }
 
-impl SlotOperation {
-    fn matches(self, result: SlotResult) -> bool {
-        match (self, result) {
-            (Self::HoldPrivate { target, at, .. }, SlotResult::Held(held))
-            | (Self::HoldShared { target, at, .. }, SlotResult::Held(held))
-            | (Self::Transfer { target, at, .. }, SlotResult::Transferred(held)) => {
-                held.flat == target && held.start == at
-            }
-            (Self::Release { source, .. }, SlotResult::Released { held, .. }) => source == held,
-            _ => false,
+impl<D, R> Operation<D, R> {
+    fn map<T, C>(
+        self,
+        place: impl FnOnce(D) -> T,
+        returned: impl FnOnce(R) -> C,
+    ) -> Operation<T, C> {
+        let change = match self.change {
+            Change::Hold {
+                target,
+                cell,
+                publication,
+            } => Change::Hold {
+                target: place(target),
+                cell,
+                publication,
+            },
+            Change::Transfer {
+                source,
+                transfer,
+                target,
+            } => Change::Transfer {
+                source,
+                transfer,
+                target: place(target),
+            },
+            Change::Release {
+                source,
+                receiver,
+                cell,
+            } => Change::Release {
+                source,
+                receiver,
+                cell: returned(cell),
+            },
+        };
+        Operation {
+            grant: self.grant,
+            change,
         }
     }
 }
 
-// Preserve the original operand for replay, even if the Flat and Cell
-// have already returned. Neither the operand nor its result owns a grant.
-type Slot = Prepaid<SlotOperation, (SlotOperation, SlotResult)>;
-
-/// Prepaid resident position for one request or its unacknowledged result.
-pub struct SlotRequest(TurnLock<Slot>);
-
-impl SlotRequest {
-    pub const fn new() -> Self {
-        Self(TurnLock::new(Slot::EMPTY))
+impl Completed {
+    fn input(self) -> SlotOperation {
+        self.map(|held| (held.flat(), held.start), |_| ())
     }
 
+    fn result(self) -> SlotResult {
+        match self.change {
+            Change::Hold { target, .. } => SlotResult::Held(target),
+            Change::Transfer { target, .. } => SlotResult::Transferred(target),
+            Change::Release { source, cell, .. } => SlotResult::Released { held: source, cell },
+        }
+    }
+}
+
+/// Prepaid resident position for one request or its unacknowledged result.
+pub type SlotRequest = Request<SlotOperation, Completed>;
+pub type SlotRequestId = RequestId<SlotOperation, Completed>;
+
+impl SlotRequest {
     /// Reserve a fresh request before any Slot or Cell effect. The owner
     /// keeps its exact ticket when invoking the business operation.
     pub fn prepare(
@@ -179,47 +199,12 @@ impl SlotRequest {
     ) -> Result<SlotRequestId, Error> {
         let mut workspace = TurnWorkspace::<1>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.0).expect("slot request position");
+        self.plan(&mut plan);
         plan.acquire(mode, |held| {
-            let slot = held.access(&self.0).expect("slot request position");
-            let generation = slot.preflight()?;
-            slot.publish(generation, input);
-            Ok(SlotRequestId {
-                request: self,
-                generation,
-            })
+            let ticket = self.preflight(held)?;
+            ticket.position(held).publish(ticket.generation(), input);
+            Ok(ticket)
         })?
-    }
-}
-
-impl Default for SlotRequest {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Exact stable request position and non-reusing generation.
-#[derive(Clone, Copy)]
-pub struct SlotRequestId {
-    request: &'static SlotRequest,
-    generation: Generation,
-}
-
-impl PartialEq for SlotRequestId {
-    fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.request, other.request) && self.generation == other.generation
-    }
-}
-
-impl Eq for SlotRequestId {}
-
-impl fmt::Debug for SlotRequestId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("SlotRequestId")
-            .field("request", &ptr::from_ref(self.request))
-            .field("generation", &self.generation)
-            .finish()
     }
 }
 
@@ -230,23 +215,32 @@ pub struct SlotReceipt {
 }
 
 impl SlotRequestId {
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.request.0).expect("original slot request");
-    }
-
-    fn check_input(self, slot: &Slot, input: SlotOperation) -> Result<Option<SlotResult>, Error> {
-        match slot.read(self.generation).ok_or(Error::Gone)? {
+    fn check_input(
+        self,
+        slot: &Prepaid<SlotOperation, Completed>,
+        input: SlotOperation,
+    ) -> Result<Option<SlotResult>, Error> {
+        match slot.read(self.generation()).ok_or(Error::Gone)? {
             Use::Pending(original) if *original == input => Ok(None),
-            Use::Ready((original, result)) if *original == input => Ok(Some(*result)),
+            Use::Ready(done) if done.input() == input => Ok(Some(done.result())),
             _ => Err(Error::Scope),
         }
     }
 
     /// A replay may be read before looking up either former Flat or Cell.
-    pub(super) fn replay(self, input: SlotOperation) -> Result<Option<SlotResult>, Error> {
-        self.request
-            .0
-            .acquire(|slot| self.check_input(slot, input))?
+    pub(super) fn attempt(
+        self,
+        input: SlotOperation,
+        operation: impl FnOnce() -> Result<SlotResult, Error>,
+    ) -> Result<SlotResult, Error> {
+        super::super::result::replay_attempt(
+            || {
+                self.storage()
+                    .state
+                    .acquire(|slot| self.check_input(slot, input))?
+            },
+            operation,
+        )
     }
 
     /// The joint operation must validate the exact still-pending request
@@ -256,7 +250,10 @@ impl SlotRequestId {
         held: &mut TurnAccess<'_>,
         input: SlotOperation,
     ) -> Result<Option<SlotResult>, Error> {
-        self.check_input(held.access(&self.request.0).ok_or(Error::Scope)?, input)
+        self.check_input(
+            held.access(&self.storage().state).ok_or(Error::Scope)?,
+            input,
+        )
     }
 
     /// Publish only after the exact input and result position were checked
@@ -267,67 +264,63 @@ impl SlotRequestId {
         input: SlotOperation,
         result: SlotResult,
     ) {
-        let slot = held.access(&self.request.0).expect("original slot request");
+        let slot = self.position(held);
         assert!(
-            matches!(slot.read(self.generation), Some(Use::Pending(original)) if *original == input)
+            matches!(slot.read(self.generation()), Some(Use::Pending(original)) if *original == input)
         );
-        assert!(input.matches(result));
-        slot.resolve(self.generation, (input, result));
+        let done = input.map(
+            |_| match result {
+                SlotResult::Held(target) | SlotResult::Transferred(target) => target,
+                _ => unreachable!("placement produced a target"),
+            },
+            |()| match result {
+                SlotResult::Released { cell, .. } => cell,
+                _ => unreachable!("release produced a Cell"),
+            },
+        );
+        assert!(done.input() == input);
+        assert_eq!(done.result(), result);
+        slot.resolve(self.generation(), done);
     }
 
     /// Reacquire the exact result independently of any original Flat, Cell,
     /// authority, dispatcher, or return response. None means still pending.
     pub fn receipt(self) -> Result<Option<SlotReceipt>, Error> {
-        self.request.0.acquire(|slot| {
-            Ok(match slot.read(self.generation).ok_or(Error::Gone)? {
-                Use::Ready((_, result)) => Some(SlotReceipt {
+        self.storage().state.acquire(|slot| {
+            Ok(match slot.read(self.generation()).ok_or(Error::Gone)? {
+                Use::Ready(done) => Some(SlotReceipt {
                     request: self,
-                    result: *result,
+                    result: done.result(),
                 }),
                 Use::Pending(_) => None,
             })
         })?
     }
 
-    pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
-        let slot = held.access(&self.request.0).expect("original slot request");
-        slot.observed(self.generation)
-    }
-
-    pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let slot = held.access(&self.request.0).expect("original slot request");
-        slot.retain(self.generation)
-    }
-
-    pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
-        let slot = held.access(&self.request.0).expect("original slot request");
-        slot.release(self.generation);
-    }
-
     /// Abandon the exact request if its business operation has not committed.
     pub fn cancel(self) -> Result<(), Error> {
-        self.request.0.acquire(|slot| {
+        self.storage().state.acquire(|slot| {
             if !matches!(
-                slot.read(self.generation).ok_or(Error::Gone)?,
+                slot.read(self.generation()).ok_or(Error::Gone)?,
                 Use::Pending(_)
             ) {
                 return Err(Error::Conflict);
             }
-            slot.cancel(self.generation);
+            slot.cancel(self.generation());
             Ok(())
         })?
     }
 
     /// Acknowledging the exact terminal receipt permits receiver reuse.
     pub fn acknowledge(self, receipt: SlotReceipt) -> Result<(), Error> {
-        self.request.0.acquire(|slot| {
-            let original = slot.read(self.generation).ok_or(Error::Gone)?;
+        self.storage().state.acquire(|slot| {
+            let original = slot.read(self.generation()).ok_or(Error::Gone)?;
             if self != receipt.request
-                || !matches!(original, Use::Ready((_, result)) if *result == receipt.result)
+                || !matches!(original, Use::Ready(done) if done.result() == receipt.result)
             {
                 return Err(Error::Scope);
             }
-            slot.acknowledge(self.generation)
+            slot.acknowledge(self.generation())
         })?
     }
 }

@@ -4,7 +4,7 @@ use super::{Domain, Role};
 use crate::{
     basis::{
         cage::LocalReceive,
-        pend::{self, RegisteredUse, Registration, UseTarget},
+        pend::{self, PreparedUse, RegisteredUse, Registration, UseTarget},
         unit::ExecutionBindingId,
     },
     units::request::{Rejection, reject_pend},
@@ -93,7 +93,7 @@ impl<const H: usize> Directory<H> {
         held: &mut TurnAccess<'_>,
         authority: Role,
         original: Original,
-        effect: impl FnOnce(&mut TurnAccess<'_>) -> Result<T, Rejection>,
+        effect: impl FnOnce(&mut TurnAccess<'_>, &PreparedUse) -> Result<T, Rejection>,
     ) -> Result<T, Rejection> {
         let entries = &held.access(&self.0).unwrap().entries;
         if entries.iter().filter_map(|e| e.state.as_ref()).any(|r| {
@@ -120,7 +120,7 @@ impl<const H: usize> Directory<H> {
             generation,
         );
         let prepared = authority.prepare_use(held, target).map_err(reject_pend)?;
-        let result = effect(held)?;
+        let result = effect(held, &prepared)?;
         let registration = prepared.publish(held);
         let entry = &mut held.access(&self.0).unwrap().entries[slot];
         entry.advance(

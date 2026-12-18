@@ -29,18 +29,53 @@ where
     assert!(timer.due().unwrap());
 }
 
-pub fn advance<T: AbsoluteTimer>(clock: &Clock, timer: &mut T, early: Duration)
+pub fn advance<T: AbsoluteTimer>(clock: &Clock, timer: &mut T, early: Duration, expired: T::Failure)
 where
-    T::Failure: Debug,
+    T::Failure: Debug + PartialEq,
 {
-    let sample = clock.sample().unwrap();
-    let later = sample.after(Duration::from_secs(30)).unwrap();
+    let confirmed = |timer: &T| {
+        assert!(timer.pending_effect().unwrap().is_none());
+        clock
+            .count_for(timer.confirmed_deadline().unwrap().unwrap())
+            .unwrap()
+    };
+    assert!(!early.is_zero());
+    let original = confirmed(timer);
+    let later = clock
+        .sample()
+        .unwrap()
+        .after(Duration::from_secs(30))
+        .unwrap();
     assert!(timer.advance_deadline(later).is_err());
     assert!(!timer.due().unwrap());
-    timer
-        .advance_deadline(sample.after(early).unwrap())
-        .unwrap();
-    assert!(timer.pending_effect().unwrap().is_none());
+    assert_eq!(confirmed(timer), original);
+
+    // A past request cannot displace or start changing the live comparator.
+    assert_eq!(
+        timer.advance_deadline(clock.deadline(0)).unwrap_err(),
+        expired
+    );
+    assert_eq!(confirmed(timer), original);
+
+    // Sample after the negative checks. A guest can lose the entire short
+    // interval before programming. Each proven expiry advances the clock.
+    // The original comparator bounds all attempts.
+    loop {
+        let target = clock.sample().unwrap().after(early).unwrap();
+        let count = clock.count_for(target).unwrap();
+        assert!(count < original);
+        match timer.advance_deadline(target) {
+            Ok(()) => {
+                assert_eq!(confirmed(timer), count);
+                return;
+            }
+            Err(error) => {
+                assert_eq!(error, expired);
+                assert!(clock.sample().unwrap().count() >= count);
+                assert_eq!(confirmed(timer), original);
+            }
+        }
+    }
 }
 
 /// # Safety

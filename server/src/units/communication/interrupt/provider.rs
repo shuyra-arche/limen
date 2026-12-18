@@ -1,6 +1,6 @@
 //! Fixed-source Interrupt 2.0 provider. The role target and route owner
 //! jointly scope every operation. No wire identity contains an address.
-use super::{BindingId, Error, InterruptSource, Link, Sender};
+use super::{BindingId, Error, InterruptSource, Sender};
 use crate::{
     basis::{
         cage::Published,
@@ -100,7 +100,7 @@ impl<const N: usize> InterruptProvider<N> {
             .and_then(|x| Generation::try_from(x).ok())
             .ok_or(Rejection::Stale)?;
         Ok((
-            BindingId(self.source.target(generation)),
+            self.source.identity(generation),
             ordinal.checked_sub(1).map(|x| x as usize),
         ))
     }
@@ -183,9 +183,9 @@ impl<const N: usize> InterruptProvider<N> {
             }
             Call::Unbind(_, words) => {
                 let (id, _) = self.decode(words, false)?;
-                if let Link::Bound(sender) = source
+                if let Some(sender) = source
                     .state
-                    .acquire(|s| s.lookup(id).map(|(_, link)| link))
+                    .acquire(|s| source.original(s, id).map(|binding| binding.sender))
                     .map_err(Rejection::from)?
                     .map_err(reject)?
                 {
@@ -256,7 +256,7 @@ impl<const N: usize> InterruptProvider<N> {
     ) -> Result<Decision, Rejection> {
         let source = self.source;
         let identity = |id: BindingId, round: u64| {
-            let generation = source.generation(id);
+            let generation = id.generation;
             Decision::Pair([
                 (NonZeroU64::from(generation).get() << 32) | round,
                 self.routes.supply.namespace(),
@@ -295,10 +295,8 @@ impl<const N: usize> InterruptProvider<N> {
                 if sender.holding != current.holding {
                     return Err(Rejection::Stale);
                 }
-                let binding = held
-                    .access(&source.state)
-                    .expect("IRQ record")
-                    .original(id)
+                let binding = source
+                    .original(held.access(&source.state).expect("IRQ record"), id)
                     .map_err(reject)?;
                 let program = binding.hardware.record(id, round).map_err(reject)?;
                 Ok(identity(id, program.round as u64 + 1))

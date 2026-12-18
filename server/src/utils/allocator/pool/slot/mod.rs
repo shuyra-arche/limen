@@ -1,11 +1,11 @@
 //! Slot storage and the original rights to prepare, destroy, and release it.
 mod reference;
 
+pub(crate) use reference::StablePhase;
 pub use reference::{
     Detached, ProjectedReference, REFERENCE_LIMIT, Reclamation, Reference, Stable, StableKey,
     StableLocator, StableOwner,
 };
-pub(crate) use reference::{ManagedCursor, ManagedDiscovery, StablePhase};
 
 use core::{
     cell::UnsafeCell,
@@ -14,9 +14,12 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use crate::utils::sync::treaty::{TurnAccess, TurnLock};
+use crate::utils::{
+    index::{Cursor, Discovery},
+    sync::treaty::{TurnAccess, TurnLock},
+};
 
-use super::{Error, GroupId, GroupRecord, Pool, SourceError};
+use super::{Directory, Error, GroupId, GroupRecord, Pool, SourceError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum State {
@@ -452,22 +455,52 @@ impl<T> DestructionReceipt<'_, '_, T> {
     }
 }
 
-/// A recovery pass needs only the Pool root and a fresh cursor.
-#[derive(Default)]
-pub struct ReleaseCursor {
-    group: usize,
-    slot: usize,
+/// One pass over the resident groups. This cursor retains no group,
+/// publication or obligation. Start a new pass when changing the search.
+pub type SlotCursor = Cursor<usize>;
+
+impl Default for SlotCursor {
+    fn default() -> Self {
+        Self::start(0)
+    }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReleaseProgress {
-    Released,
-    More,
-    End,
-}
+/// Found(()) means the selected destroyed slot was released under this Turn.
+pub type ReleaseProgress = Discovery<()>;
 
-// Directory advances or slots examined per release call.
-const RELEASE_SCAN_LIMIT: usize = 64;
+impl SlotCursor {
+    // A group advance and a slot inspection each consume one step. Inspect
+    // only while the caller holds this directory. The result cannot borrow
+    // a slot which may be reclaimed after leaving that Turn.
+    fn find<T, R>(
+        &mut self,
+        directory: &Directory<'_, T>,
+        budget: usize,
+        mut inspect: impl FnMut(usize, usize, &Slot<T>) -> Option<R>,
+    ) -> Discovery<R> {
+        const SCAN_LIMIT: usize = 64;
+        for _ in 0..budget.min(SCAN_LIMIT) {
+            let group = self.scope();
+            if group >= directory.extent {
+                *self = Self::default();
+                return Discovery::End;
+            }
+            if let Some(GroupRecord::Open(record)) = &directory.groups[group].record
+                && self.position() < record.geometry.slots
+            {
+                let index = self.advance();
+                // The directory keeps the checked group mapped.
+                let slot = unsafe { record.slot(index).as_ref() };
+                if let Some(found) = inspect(group, index, slot) {
+                    return Discovery::Found(found);
+                }
+            } else {
+                *self = Self::start(group + 1);
+            }
+        }
+        Discovery::More
+    }
+}
 
 impl<T> Pool<'_, T> {
     /// Settle at most one destroyed slot. Inspect at most `budget` directory
@@ -475,42 +508,28 @@ impl<T> Pool<'_, T> {
     /// A failed acquisition leaves the cursor intact.
     pub fn release_destroyed(
         &self,
-        cursor: &mut ReleaseCursor,
+        cursor: &mut SlotCursor,
         budget: usize,
     ) -> Result<ReleaseProgress, Error> {
         Ok(self.state.acquire(|state| {
-            for _ in 0..budget.min(RELEASE_SCAN_LIMIT) {
-                if cursor.group >= state.extent {
-                    *cursor = ReleaseCursor::default();
-                    return ReleaseProgress::End;
-                }
-                if let Some(GroupRecord::Open(group)) = &state.groups[cursor.group].record
-                    && cursor.slot < group.geometry.slots
-                {
-                    let index = cursor.slot;
-                    cursor.slot += 1;
-                    // The Turn keeps this mapping live. Acquire observes the
-                    // destructor's normal completion before the slot is reused.
-                    if let State::Destroyed(completion) =
-                        unsafe { group.slot(index).as_ref().state.get() }
-                    {
-                        let position = SlotPosition {
-                            group: state.groups[cursor.group]
-                                .id(cursor.group)
-                                .expect("open group"),
-                            index,
-                        };
-                        state
-                            .release(position, State::Destroyed(completion))
-                            .expect("completion observed under the same Turn");
-                        return ReleaseProgress::Released;
+            cursor
+                .find(state, budget, |group, index, slot| {
+                    // Acquire observes the destructor's normal completion.
+                    if let State::Destroyed(completion) = slot.state.get() {
+                        Some((group, index, completion))
+                    } else {
+                        None
                     }
-                } else {
-                    cursor.group += 1;
-                    cursor.slot = 0;
-                }
-            }
-            ReleaseProgress::More
+                })
+                .map(|(group, index, completion)| {
+                    let position = SlotPosition {
+                        group: state.groups[group].id(group).expect("open group"),
+                        index,
+                    };
+                    state
+                        .release(position, State::Destroyed(completion))
+                        .expect("completion observed under the same Turn");
+                })
         })?)
     }
 }

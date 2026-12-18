@@ -20,32 +20,28 @@ mod tests;
 pub(crate) use tests::while_copy_executing;
 
 /// A permanent ordered [source, destination] receiver and its exact history.
-pub struct CareCopy(pub(super) Operation<2>);
+pub type CareCopy = Operation<2>;
 
 impl CareCopy {
-    pub const fn new() -> Self {
-        Self(Operation::new())
-    }
-
     /// Select this exact receiver and maintenance round as the byte audience.
     pub fn access_request(&'static self, round: CareId, rights: Rights) -> UseRequest {
         UseRequest::for_maintenance(round, CareReceiver::Copy(self).id(), rights)
     }
 
     pub fn observe(&self) -> Result<Option<[UseId; 2]>, Error> {
-        self.0.observe()
+        self.active_ids()
     }
 
     pub fn original_pair(&self, side: UseId) -> Result<[UseId; 2], Error> {
-        self.0.original_operation(side)
+        self.original_operation(side)
     }
 
     pub fn receipt(&self, accesses: [UseId; 2]) -> Result<Option<CareOutcome>, Error> {
-        self.0.receipt(accesses)
+        self.outcome(accesses)
     }
 
     pub fn acknowledge(&self, accesses: [UseId; 2]) -> Result<(), Error> {
-        self.0.acknowledge(accesses)
+        self.forget(accesses)
     }
 
     /// Copy the exact accepted spans outside all ordinary Turns.
@@ -54,16 +50,10 @@ impl CareCopy {
     /// Preserve the admitted coherent-RAM mappings and exclude all
     /// conflicting access to either non-aliasing extent.
     pub unsafe fn copy(&'static self, accesses: [UseId; 2]) -> Result<(), Error> {
-        if let Some(claim) = self.0.claim(accesses)? {
+        if let Some(claim) = self.claim(accesses)? {
             unsafe { claim.copy() };
         }
         Ok(())
-    }
-}
-
-impl Default for CareCopy {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -81,8 +71,8 @@ impl Flat {
         apply: impl FnOnce(&mut TurnAccess<'_>, [CellLocator; 2]) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let [read, write] = sides;
-        let source = self.prepare_slot(read.slot.at)?;
-        let target = destination.prepare_slot(write.slot.at)?;
+        let source = self.prepare_slot(read.slot)?;
+        let target = destination.prepare_slot(write.slot)?;
         let first = source.reference();
         let second = target.reference();
         if first.id() == second.id() || first.physical().overlaps(second.physical()) {
@@ -94,7 +84,7 @@ impl Flat {
         let mut plan = workspace.plan_with_pins(&mut pins);
         source.plan(&mut plan);
         target.plan(&mut plan);
-        receiver.0.plan(&mut plan);
+        receiver.plan(&mut plan);
         for side in sides {
             side.physical
                 .authority
@@ -106,8 +96,8 @@ impl Flat {
         }
         plan.acquire(mode, |held| {
             let cells = [source.cell(held)?, target.cell(held)?];
-            self.check_maintenance_access_locked(held, read.slot.at, controls[0])?;
-            destination.check_maintenance_access_locked(held, write.slot.at, controls[1])?;
+            self.check_maintenance_access_locked(held, read.slot, controls[0])?;
+            destination.check_maintenance_access_locked(held, write.slot, controls[1])?;
             apply(held, cells)
         })?
     }
@@ -122,8 +112,9 @@ impl Flat {
         receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<[UseId; 2], Error> {
-        let (read, read_control) = read.observe_control(self);
-        let (write, write_control) = write.observe_control(destination);
+        let after = [read.after, write.after];
+        let (read, read_control) = read.observe_control();
+        let (write, write_control) = write.observe_control();
         let sides = [read, write];
         self.with_copy(
             destination,
@@ -131,16 +122,7 @@ impl Flat {
             receiver,
             &[read_control, write_control],
             mode,
-            |held, cells| {
-                receiver.0.prepare(
-                    held,
-                    [self, destination],
-                    &sides,
-                    cells,
-                    [Rights::READ, Rights::WRITE],
-                    CareReceiver::Copy(receiver),
-                )
-            },
+            |held, cells| receiver.prepare(held, [self, destination], &sides, after, cells),
         )
     }
 
@@ -155,18 +137,14 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let controls = controls.map(Into::into);
-        let sides = receiver.0.original_sides(accesses, &controls)?;
+        let sides = receiver.original_sides(accesses, &controls)?;
         self.with_copy(
             destination,
             &sides,
             receiver,
             &controls,
             mode,
-            |held, cells| {
-                receiver
-                    .0
-                    .accept(held, cells, accesses, CareReceiver::Copy(receiver))
-            },
+            |held, cells| receiver.accept(held, cells, accesses),
         )
     }
 
@@ -213,12 +191,8 @@ impl Flat {
         outcome: CareOutcome,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        receiver.0.settle::<9>(
-            accesses,
-            CareReceiver::Copy(receiver),
-            outcome,
-            mode,
-            |sides| [self.id, destination.id] == sides.map(|side| side.held.flat),
-        )
+        receiver.settle::<9>(accesses, outcome, mode, |sides| {
+            [self.id, destination.id] == sides.map(|side| side.slot.flat())
+        })
     }
 }

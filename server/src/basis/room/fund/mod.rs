@@ -3,14 +3,12 @@
 use core::time::Duration;
 
 use super::{
-    Class, DispatchCandidate, Error, FundId, Gate, Occupancy, ParticipationId, Room, RoomState,
-    admission::ready::ReadyList,
-    participation::{Participant, ParticipationClass},
+    DispatchCandidate, Error, FundId, Occupancy, Room, RoomState, participation::Participant,
 };
 use {
     crate::{
         basis::{nest::LinkId, sign::SignId},
-        utils::identity::treaty::Slot,
+        utils::{identity::treaty::Slot, index::list::Fifo},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -21,8 +19,7 @@ use {
 mod period;
 mod schedule;
 mod settlement;
-use period::Periods;
-pub use period::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
+pub use period::{ChargeSettlement, PeriodKey, PeriodSettlement};
 pub(crate) use schedule::Schedule;
 pub(crate) use settlement::FundedDeparture;
 
@@ -30,15 +27,21 @@ pub(crate) struct Fund {
     pub(crate) schedule: Schedule<'static>,
     pub(crate) sign: SignId,
     pub(crate) link: Option<LinkId>,
-    periods: Periods,
-    admission: Gate,
+    records: &'static mut [Option<PeriodSettlement>],
+    // The last open window and an exhausted schedule both have a full slice.
+    current: usize,
+    admission_closed: bool,
     admissions: usize,
-    pub(super) ready: ReadyList,
+    pub(super) ready: Fifo<Slot>,
 }
 
 impl Fund {
     pub(super) fn identity(&self) -> FundId {
-        self.periods.identity()
+        self.records[0]
+            .as_ref()
+            .expect("original first Period")
+            .period
+            .fund()
     }
 
     pub(super) fn admit(&mut self) {
@@ -94,78 +97,74 @@ pub(crate) enum FundedStack {
     Deadline,
 }
 
+impl super::ParticipantStore {
+    pub(super) fn fund_for(&self, id: FundId) -> Result<&Fund, Error> {
+        self.original(id.participant)?
+            .fund
+            .as_ref()
+            .filter(|fund| fund.identity() == id)
+            .ok_or(Error::Gone)
+    }
+
+    pub(super) fn fund_for_mut(&mut self, id: FundId) -> Result<&mut Fund, Error> {
+        self.original_mut(id.participant)?
+            .fund
+            .as_mut()
+            .filter(|fund| fund.identity() == id)
+            .ok_or(Error::Gone)
+    }
+}
+
 impl RoomState {
+    pub(crate) fn fund_position(&self, processor: ProcessorId) -> Result<FundId, Error> {
+        Ok(FundId {
+            room: self.scope,
+            participant: self.attachment_position(processor)?,
+        })
+    }
+
     pub(crate) fn attach_fund(
         &mut self,
         processor: ProcessorId,
         fund: FundId,
         schedule: Schedule<'static>,
         sign: SignId,
-        records: &'static mut [PeriodRecord],
-    ) {
-        self.attach_fund_in(processor, fund, schedule, sign, records, None);
-    }
-
-    pub(crate) fn attach_fund_in(
-        &mut self,
-        processor: ProcessorId,
-        fund: FundId,
-        schedule: Schedule<'static>,
-        sign: SignId,
-        records: &'static mut [PeriodRecord],
+        records: &'static mut [Option<PeriodSettlement>],
         link: Option<LinkId>,
     ) {
-        debug_assert_eq!(self.attachment_position(processor), Ok(fund.participant));
-        let periods = Periods::new(fund, schedule.quota, records);
+        debug_assert_eq!(self.fund_position(processor), Ok(fund));
+        records[0] = Some(PeriodSettlement::first(fund, schedule.quota));
         let material = Fund {
             schedule,
             sign,
             link,
-            periods,
-            admission: Gate::Opened,
+            records,
+            current: 0,
+            admission_closed: false,
             admissions: 0,
-            ready: ReadyList::new(),
+            ready: Fifo::new(),
         };
-        let participant = Participant::new(
-            processor,
-            fund.participant.round,
-            ParticipationClass::Funded(material),
-        );
+        let participant = Participant::new(processor, fund.participant.round, Some(material));
         self.install_participant(fund.participant, participant);
     }
 
     /// Derive the class from the real funded participant and its original
     /// Period identity, including after the final window is closed.
-    pub(super) fn fund_for(&self, id: FundId) -> Result<&Fund, Error> {
-        self.participants
-            .original(id.participant)?
-            .fund()
-            .filter(|fund| fund.identity() == id)
-            .ok_or(Error::Gone)
-    }
-
-    pub(super) fn fund_for_mut(&mut self, id: FundId) -> Result<&mut Fund, Error> {
-        self.participants
-            .original_mut(id.participant)?
-            .fund_mut()
-            .filter(|fund| fund.identity() == id)
-            .ok_or(Error::Gone)
-    }
-
     pub(crate) fn fund(&self, processor: ProcessorId, id: FundId) -> Result<&Fund, Error> {
         let participant = self.participants.original(id.participant)?;
         if participant.processor != processor {
             return Err(Error::Gone);
         }
         participant
-            .fund()
+            .fund
+            .as_ref()
             .filter(|fund| fund.identity() == id)
             .ok_or(Error::Gone)
     }
 
     pub(crate) fn check_funded_admission(&self, id: FundId) -> Result<(), Error> {
-        let fund = self.fund_for(id)?;
-        if fund.admission != Gate::Opened || fund.periods.exhausted() {
+        let fund = self.participants.fund_for(id)?;
+        if fund.admission_closed || fund.exhausted() {
             return Err(Error::State);
         }
         Ok(())
@@ -173,7 +172,7 @@ impl RoomState {
 
     pub(crate) fn begin_fund_detach(&mut self, id: FundId) -> Result<(), Error> {
         // Close new admissions, not the existing execution participation.
-        self.fund_for_mut(id)?.admission = Gate::Closed;
+        self.participants.fund_for_mut(id)?.admission_closed = true;
         Ok(())
     }
 
@@ -187,7 +186,13 @@ impl RoomState {
         if original.participation != id.participant || original.processor != processor {
             return Err(Error::Gone);
         }
-        if fund.admission == Gate::Opened || fund.periods.has_charge() {
+        if !fund.admission_closed
+            || self
+                .participants
+                .original(id.participant)?
+                .occupied
+                .is_some()
+        {
             return Err(Error::Busy);
         }
         let slot = self.check_ready_after(original)?;
@@ -200,8 +205,7 @@ impl RoomState {
         id: FundId,
     ) -> Result<(), Error> {
         let fund = self.fund(processor, id)?;
-        if fund.admission == Gate::Opened
-            || fund.periods.has_charge()
+        if !fund.admission_closed
             || fund.admissions != 0
             || self
                 .participants
@@ -222,23 +226,14 @@ impl RoomState {
         &mut self,
         processor: ProcessorId,
         id: FundId,
-    ) -> Result<&'static mut [PeriodRecord], Error> {
+    ) -> Result<&'static mut [Option<PeriodSettlement>], Error> {
         self.check_fund_detach(processor, id)?;
         let participant = self.participants.remove(id.participant);
-        Ok(participant
-            .into_fund()
-            .expect("funded participation")
-            .periods
-            .into_records())
+        Ok(participant.fund.expect("funded participation").records)
     }
 
     pub(crate) fn check_funded(&self, id: FundId, occupancy: Occupancy) -> Result<(), Error> {
-        self.active(occupancy)?;
-        self.fund(occupancy.processor, id)?;
-        if id.participant != occupancy.participation {
-            return Err(Error::Gone);
-        }
-        Ok(())
+        self.funded_departure(id, occupancy).map(|_| ())
     }
 
     pub(crate) fn funded_period(
@@ -246,9 +241,9 @@ impl RoomState {
         processor: ProcessorId,
         fund: FundId,
     ) -> Result<PeriodKey, Error> {
-        self.fund(processor, fund)?;
-        let index = self.available(processor, Class::Funded(fund))?;
-        self.periods(index).key()
+        let original = self.fund(processor, fund)?;
+        self.available(processor, Some(fund))?;
+        Ok(original.current_period()?.period)
     }
 
     pub(crate) fn closed_period(
@@ -257,9 +252,9 @@ impl RoomState {
         fund: FundId,
         key: PeriodKey,
     ) -> Result<PeriodSettlement, Error> {
-        self.fund(processor, fund)?;
-        let index = self.available(processor, Class::Funded(fund))?;
-        self.periods(index).closed(key)
+        let original = self.fund(processor, fund)?;
+        self.available(processor, Some(fund))?;
+        original.closed_period(key)
     }
 
     pub(crate) fn advance_period(
@@ -268,8 +263,10 @@ impl RoomState {
         fund: FundId,
         expected: PeriodKey,
     ) -> Result<PeriodSettlement, Error> {
-        let index = self.available(processor, Class::Funded(fund))?;
-        self.periods_mut(index).advance(expected)
+        self.available(processor, Some(fund))?;
+        self.participants
+            .fund_for_mut(fund)?
+            .advance_period(expected)
     }
 
     pub(crate) fn funded_candidate(
@@ -278,12 +275,14 @@ impl RoomState {
         fund: FundId,
     ) -> Result<Option<FundedCandidate>, Error> {
         let original = self.fund(processor, fund)?;
-        let Some(ready) = self.nominate_for(processor, Class::Funded(fund))? else {
+        let Some(ready) = self.nominate_for(processor, Some(fund))? else {
             return Ok(None);
         };
         let schedule = &original.schedule;
         let ceiling = schedule.ceiling;
-        let period = original.periods.reserve(ceiling)?.key();
+        let account = original.current_period()?;
+        account.remaining_after(ceiling)?;
+        let period = account.period;
         let window = schedule.window(fund, period).ok_or(Error::Gone)?;
         Ok(Some(FundedCandidate {
             ready,
@@ -298,40 +297,34 @@ impl RoomState {
         &mut self,
         candidate: &FundedCandidate,
     ) -> Result<Occupancy, Error> {
-        let class = Class::Funded(candidate.period.fund());
-        let index = self.available(candidate.ready.processor(), class)?;
-        let periods = self.periods(index);
-        if periods.key()? != candidate.period {
+        let id = candidate.period.fund();
+        self.available(candidate.ready.processor(), Some(id))?;
+        let fund = self.participants.fund_for(id)?;
+        let account = fund.current_period()?;
+        if account.period != candidate.period {
             return Err(Error::Gone);
         }
-        let reservation = periods.reserve(candidate.ceiling)?;
-        let occupancy = self.occupy_nomination(candidate.ready, class, true)?;
-        self.periods_mut(index).charge(occupancy, reservation);
+        // The checked window belongs to the original immutable schedule.
+        debug_assert_eq!(candidate.ceiling, fund.schedule.ceiling);
+        let remaining = account.remaining_after(fund.schedule.ceiling)?;
+        let occupancy = self.occupy_nomination(candidate.ready, Some(id), true)?;
+        self.participants
+            .fund_for_mut(id)
+            .expect("occupied original Fund")
+            .current_period_mut()
+            .free = remaining;
         Ok(occupancy)
     }
 
-    // Validate the original Fund before looking at either machine receipt.
-    fn funded_departure(&self, fund: FundId, occupancy: Occupancy) -> Result<Slot, Error> {
-        self.check_funded(fund, occupancy)?;
-        self.active(occupancy)
-    }
-
-    fn periods(&self, id: ParticipationId) -> &Periods {
-        self.participants
-            .original(id)
-            .expect("funded participant")
-            .fund()
-            .map(|fund| &fund.periods)
-            .expect("funded participant")
-    }
-
-    fn periods_mut(&mut self, id: ParticipationId) -> &mut Periods {
-        self.participants
-            .original_mut(id)
-            .expect("funded participant")
-            .fund_mut()
-            .map(|fund| &mut fund.periods)
-            .expect("funded participant")
+    // The exact two-sided occupancy is the outstanding Charge. A matching
+    // local slot, processor, or Period alone is insufficient.
+    fn funded_departure(&self, id: FundId, occupancy: Occupancy) -> Result<(Slot, &Fund), Error> {
+        let slot = self.active(occupancy)?;
+        let fund = self.fund(occupancy.processor, id)?;
+        if id.participant != occupancy.participation {
+            return Err(Error::Gone);
+        }
+        Ok((slot, fund))
     }
 }
 

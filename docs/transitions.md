@@ -185,11 +185,11 @@ The editor translates rights and checks the original effect. Completion
 checks physical evidence and consumes the admitted replacement or narrowing.
 
 [The editor](../server/src/cross/custody/internal/view/advance.rs) checks an active
-mapping in place. Install, protect and remove lease the exact native effect.
-Returning a pending lease preserves the edit ticket. A busy acquisition can
-retry. A non-busy install or protection error requires removal on that same
-ticket. A later poll must carry the removal through logical settlement.
-Another projection cannot take over the editing position.
+mapping in place. Install, protect and remove borrow the native material in
+its original position. An interrupted step keeps that position and its edit.
+A busy acquisition can retry. Other installation or protection errors commit
+the edit to removal. A later poll must carry that decision through logical
+settlement. Another projection cannot take over the editing position.
 
 ## Integration
 

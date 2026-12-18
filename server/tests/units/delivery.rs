@@ -101,6 +101,38 @@ enum Order {
     AfterGrant,
 }
 
+impl Order {
+    fn race<T: Send>(
+        self,
+        start: &Barrier,
+        grant: impl FnOnce(u64, u64, u64) -> T + Send,
+        compete: impl FnOnce(),
+    ) -> T {
+        // A prepared Turn already pins the role. Exercise withdrawal before
+        // planning separately from contention with that pin and the late case.
+        match self {
+            Order::BeforeGrant => {
+                compete();
+                grant(1, 1, 3)
+            }
+            Order::AfterGrant => {
+                let result = grant(1, 1, 3);
+                compete();
+                result
+            }
+            Order::Concurrent => thread::scope(|scope| {
+                let sender = scope.spawn(move || {
+                    local::supply::<48>();
+                    grant(1, 1, 3)
+                });
+                start.wait();
+                compete();
+                sender.join().unwrap()
+            }),
+        }
+    }
+}
+
 #[test]
 fn grant_and_cancel_compete_for_the_same_receive() {
     check_delivery(Some((Competitor::Cancel, Order::Concurrent)));
@@ -295,7 +327,7 @@ fn check_delivery(race: Option<(Competitor, Order)>) {
         )
     };
     let read = |key, op| run(CAGE, &[op, 0, 1, key], r, Operand::None, 30, None);
-    let grant = |key, mode, seq| {
+    let grant = move |key, mode, seq| {
         run(
             CAGE,
             &[2, 0, 7, 1, key, mode, 0],
@@ -335,28 +367,7 @@ fn check_delivery(race: Option<(Competitor, Order)>) {
                     })
                     .unwrap(),
             };
-        // A prepared Turn already pins the role. Exercise withdrawal before
-        // planning separately from contention with that pin and the late case.
-        let result = match order {
-            Order::BeforeGrant => {
-                compete();
-                grant(1, 1, 3)
-            }
-            Order::AfterGrant => {
-                let result = grant(1, 1, 3);
-                compete();
-                result
-            }
-            Order::Concurrent => thread::scope(|scope| {
-                let sender = scope.spawn(|| {
-                    local::supply::<48>();
-                    grant(1, 1, 3)
-                });
-                start.wait();
-                compete();
-                sender.join().unwrap()
-            }),
-        };
+        let result = order.race(&start, grant, compete);
         let delivered = match (other, result) {
             (_, Ok(Decision::Word(1))) => true,
             (Competitor::Revoke, Err(Rejection::Denied))
@@ -461,17 +472,38 @@ fn check_delivery(race: Option<(Competitor, Order)>) {
     assert!(matches!(inspect(1,42,3,8),Ok(Decision::Body(v)) if v.words()==[2,8,1]));
     assert!(matches!(inspect(1, 42, 3, 9), Ok(Decision::Done)));
     assert_eq!(funded.edges.capacity().unwrap().free, free + 1);
-    assert!(matches!(
+    // Derivation publishes both a child and a history Use. The last pool
+    // slot cannot cover both, even with two different issuing branches.
+    let derive = || {
         run(
             CAGE,
             &[2, 0, 7, 1, 2, 2, 1, 3, 0x501, 1, 0],
             d,
             Operand::Role(s),
             8,
-            None
-        ),
-        Ok(Decision::Word(1))
-    ));
+            None,
+        )
+    };
+    let mut reserved = std::vec::Vec::new();
+    while funded.edges.capacity().unwrap().free > 1 {
+        let mut slot = None;
+        funded.edges.reserve(&mut slot).unwrap();
+        reserved.push(slot.unwrap());
+    }
+    let before = funded.records.capacity().unwrap().free;
+    assert_eq!(derive().err(), Some(Rejection::Denied));
+    assert_eq!(funded.edges.capacity().unwrap().free, 1);
+    assert_eq!(funded.records.capacity().unwrap().free, before);
+    assert_eq!(inspect(2, 42, 8, 8).err(), Some(Rejection::Stale));
+    assert!(matches!(read(2,6),Ok(Decision::Body(v)) if v.words() == [1,0]));
+    reserved.pop().unwrap().cancel().ok().unwrap();
+    assert!(matches!(derive(), Ok(Decision::Word(1))));
+    assert_eq!(funded.edges.capacity().unwrap().free, 0);
+    assert_eq!(funded.records.capacity().unwrap().free, before - 1);
+    assert!(matches!(inspect(2,42,8,8),Ok(Decision::Body(v)) if v.words()==[2,8,1]));
+    for slot in reserved {
+        slot.cancel().ok().unwrap();
+    }
     assert_eq!(inspect(1, 42, 3, 8).err(), Some(Rejection::Stale));
     assert!(matches!(read(2, 7), Ok(Decision::Done)));
 

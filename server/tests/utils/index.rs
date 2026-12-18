@@ -1,6 +1,28 @@
 use super::*;
 use std::boxed::Box;
 
+#[test]
+fn a_bounded_pass_only_reclaims_the_one_accepted_candidate() {
+    use Discovery::{End, Found, More};
+    let mut visited = 0;
+    let mut step = |candidate: Discovery<usize>| {
+        candidate.try_filter_map(|position| {
+            visited += 1;
+            match position {
+                0 => Ok(None),
+                1 => Err("busy"),
+                other => Ok(Some(other * 2)),
+            }
+        })
+    };
+    assert_eq!(step(More), Ok(More));
+    assert_eq!(step(End), Ok(End));
+    assert_eq!(step(Found(0)), Ok(More));
+    assert_eq!(step(Found(1)), Err("busy"));
+    assert_eq!(step(Found(2)), Ok(Found(4)));
+    assert_eq!(visited, 3);
+}
+
 fn verify(tree: &Tree, live: &[bool; 7]) {
     fn walk(
         tree: &Tree,
@@ -32,7 +54,13 @@ fn verify(tree: &Tree, live: &[bool; 7]) {
     let mut seen = [false; 7];
     walk(tree, tree.root(), None, &mut seen, 0, 7);
     assert_eq!(&seen, live);
-    assert_eq!(tree.length, live.iter().filter(|&&value| value).count());
+    let mut next = tree.first();
+    for (index, _) in live.iter().enumerate().filter(|(_, exists)| **exists) {
+        let node = next.expect("every retained key reachable");
+        assert_eq!(node.index(), index);
+        next = tree.successor(node);
+    }
+    assert!(next.is_none());
     assert_eq!(tree.is_empty(), live.iter().all(|&value| !value));
     assert_eq!(tree.first().map(Slot::index), live.iter().position(|&v| v));
 }
@@ -97,7 +125,9 @@ fn sparse_ranges_exclude_intersections_and_reuse_only_exact_positions() {
     let keys = ranges.map(|r| {
         let key = space.records().next_key().unwrap();
         let position = space.position(r).unwrap();
-        space.publish(key, position, Region(r));
+        assert_eq!(position.range(), r);
+        let record = Region(position.range());
+        space.publish(key, position, record);
         key
     });
 
@@ -120,7 +150,30 @@ fn sparse_ranges_exclude_intersections_and_reuse_only_exact_positions() {
             let conflict = ranges.iter().any(|r| r.overlaps(query));
             assert_eq!(space.position(query).is_err(), conflict);
             assert_eq!(space.conflict(query).is_some(), conflict);
+            // Include windows that cut a record and cursors outside the window.
+            // Only whole records participate, including one at the exact end.
+            for start in 0..=11 {
+                let mut cursor = point(start);
+                let original = cursor;
+                let expected = ranges
+                    .iter()
+                    .copied()
+                    .filter(|r| query.covers(*r))
+                    .min_by_key(|r| (r.start() < original, r.start()));
+                let selected = space.next_after(&mut cursor, Some(query));
+                assert_eq!(selected.map(|(_, r)| r.0), expected);
+                assert_eq!(cursor, expected.map_or(original, |r| r.end()));
+            }
         }
+    }
+
+    let mut end = point(u64::MAX);
+    for _ in 0..2 {
+        assert_eq!(
+            space.next_after(&mut end, Some(ranges[3])).unwrap().0,
+            keys[3]
+        );
+        assert_eq!(end, point(u64::MAX));
     }
 
     // The central range has two neighbors. Removing it can rotate the tree.
@@ -146,4 +199,78 @@ fn sparse_ranges_exclude_intersections_and_reuse_only_exact_positions() {
     }
     assert!(space.is_empty());
     assert!(space.first().is_none());
+}
+
+#[test]
+fn an_insertion_cannot_publish_a_different_interval_or_consume_its_key() {
+    use super::space::{Ranged, RegionStorage, Space};
+    use limen_treaty::model::{PageOffset, PageRange};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    struct Original(PageRange);
+    impl Ranged for Original {
+        type Coordinate = PageOffset;
+
+        fn range(&self) -> PageRange {
+            self.0
+        }
+    }
+    let range = |end| PageRange::new(PageOffset::new(1), PageOffset::new(end)).unwrap();
+    let storage = Box::leak(Box::new(RegionStorage::<Original, 1>::new()));
+    let mut space = Space::new((), storage).unwrap();
+    let key = space.records().next_key().unwrap();
+    let insertion = space.position(range(3)).unwrap();
+    let mismatch = catch_unwind(AssertUnwindSafe(|| {
+        space.publish(key, insertion, Original(range(4)))
+    }));
+    assert!(mismatch.is_err());
+    assert!(space.is_empty());
+    assert_eq!(space.records().next_key(), Ok(key));
+    space.publish(key, space.position(range(3)).unwrap(), Original(range(3)));
+    assert_eq!(space.remove(key).0, range(3));
+}
+
+#[test]
+fn ordered_records_follow_keys_after_removal_and_position_reuse() {
+    use super::slots::OrderedSupply;
+
+    let store = Box::leak(Box::new(OrderedSupply::<u32, 5>::new()));
+    let mut ordered = store.indexed();
+    let mut live = std::collections::BTreeSet::new();
+    let keys = [5u32, 9, 1, 3, 7];
+    for value in keys {
+        let slot = ordered.records().vacant().unwrap();
+        let insertion = ordered.prepare(|other| value.cmp(other)).unwrap();
+        ordered.insert(slot, insertion, value);
+        assert!(live.insert(value));
+        assert!(ordered.prepare(|other| value.cmp(other)).is_err());
+    }
+    assert!(ordered.records().vacant().is_none());
+    for (old, new) in keys.into_iter().zip([2u32, 10, 6, 8, 4]) {
+        let slot = ordered.find(|x| old.cmp(x)).unwrap();
+        assert_eq!(ordered.remove(slot), old);
+        assert!(live.remove(&old));
+        assert_eq!(ordered.records().vacant(), Some(slot));
+        assert!(ordered.find(|x| old.cmp(x)).is_none());
+        let insertion = ordered.prepare(|other| new.cmp(other)).unwrap();
+        ordered.insert(slot, insertion, new);
+        assert!(live.insert(new));
+        assert_eq!(ordered.records().len(), live.len());
+        assert_eq!(ordered.first(), live.first());
+        for cursor in 0..=11 {
+            let mut next = ordered.following(|x| *x <= cursor);
+            for expected in live.range((cursor + 1)..) {
+                let slot = next.unwrap();
+                assert_eq!(&ordered.records()[slot], expected);
+                next = ordered.successor(slot);
+            }
+            assert!(next.is_none());
+        }
+    }
+    for value in live {
+        let slot = ordered.find(|x| value.cmp(x)).unwrap();
+        assert_eq!(ordered.remove(slot), value);
+    }
+    assert!(ordered.records().is_empty());
+    assert!(ordered.tree().is_empty());
 }

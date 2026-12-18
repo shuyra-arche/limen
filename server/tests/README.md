@@ -55,6 +55,23 @@ integration tests link the ordinary library, which has no installed local
 processor protection: `LeafLock` and `TurnLock` must reject acquisition with
 `Context`. Compiling Basis and Cross APIs for Host does not grant that authority.
 
+The Flat and Nest owner tests exercise stale preflights, replacement and
+generation exhaustion, reader retention, original refunds and both orders of
+Seat rollback and departure. The interval tests compare all 441 pairs from
+seven endpoints. The list tests compare all 65,536 length-eight sequences
+over four keys with a reference FIFO. The RV64 `owned-root` guest tests the
+original recovery input, two Decks on one Memo, Protect, retained history
+after removal and rejection of the wrong Deck or revision. The portable
+`flat-conversion` guest records the Split and Merge stack marks at 32 parts.
+
+Run `bash server/tests/entry/boot/contracts.sh` for the external compiler
+contracts. The fixture includes `tests/basis/relations.rs`. It constructs the
+typed supplies and checks that ticket swaps, private issuance and storage
+access, mismatched supplies, rewriting the Nest of a fault notice, table initialization, grant
+access through a DELETE recipient and ordinary republication of a returned
+Recoverable Flat are refused. Each grouped check requires the exact error
+code and count.
+
 The Sign grant capacity and stale-generation contract uses the same scenario
 body in the Host owner tests and the native `sign-tick-grants` guest. The Host
 run checks publication, rollback and exact grant reclamation with its controlled
@@ -387,8 +404,11 @@ The rooted Kernel Fund test reserves wall time for six occupancies and
 the 250 ms Tock wait. Each occupancy has a 260 ms ceiling. The 800 ms
 charged quota applies across the entire period. The comparison reserves
 160 ms of each ceiling for the stop, including restoration of the kernel
-root when the timer becomes pending on the target. After Tock, the final
-entry must still satisfy the 20 ms Start and full stop margins. The guest
+root when the timer becomes pending on the target. The guest observes the
+earlier budget comparison through expiry and receives that interrupt while
+the original wait is still pending. It requires a separate exact Tock
+comparison and interrupt. After Tock, the final entry must still satisfy
+the 20 ms Start and full stop margins. The guest
 checks zero excess at every settlement and again when the period closes.
 The separate User Fund retains its own 120 ms stop margin.
 
@@ -426,7 +446,7 @@ contention here covers RV64 only.
 | AArch64 cross-root Kernel Unit | `aarch64-guest:peer-unit-switch`: a real secondary runs the original Room and one paid Unit on two owned Lower roots under the same retained TTBR1. The shared guarded Dispatcher stack stays valid across both switches. Enter before T readback and ordinary Leave before K readback are rejected. After a real TTBR0 write with confirmation withheld, the publisher checks that both trees remain held and closes the exact peer. The minor keeps the original occupancy until the original K is confirmed; a new occupancy uses the same admission without a fabricated Leave. A fresh Peer and Occupancy also resume the original Unit SP and frame on T, then the original End settles on K. This is cooperative Kernel execution, not User entry or Boot reclamation. |
 | Private Kernel Unit stack | `riscv64-guest:kernel-private-stack`, `x86_64-guest:kernel-private-stack`, `aarch64-guest:kernel-private-stack`: regular Cell/View supplies the four-page private stack; actual Guard fault, exact Room preparation before the first Unit instruction, no Leave on withdrawal when a participant closes, restored admission with a fresh occupancy, same frame after yield/re-entry and exact End; retains the mapping and does not Seal |
 | Execution | `kernel-guest:execution-lifecycle`: creation, admission, cancellation, exact departure, return, reap and stack reuse on all architectures |
-| Kernel preemption | `sign-deadline` on RV64 (Sstc), x86_64 and AArch64 exercises the same Room queue. A timer interrupts A in its registered span. At the same instruction range, a timer lets cooperative B continue until it yields. A resumes and waits on an empty Copy queue. B fills its single slot and returns; revoking B’s PUSH still allows A to receive the accepted byte under its own PULL, finish and reap. |
+| Kernel preemption | `sign-deadline` on RV64 (Sstc), x86_64 and AArch64 exercises the same Room queue. An expired appointment with Ready work must yield `Recheck`. Each further `Recheck` must have reached its own deadline. The dispatcher keeps the original interval and the four-second service limit. A real timer interrupt must preempt A in its registered span. At the same instruction range, a timer lets cooperative B continue until it yields. A resumes and waits on an empty Copy queue. B fills its single slot and returns; revoking B’s PUSH still allows A to receive the accepted byte under its own PULL, finish and reap. |
 | Copy | `kernel-guest:execution-lifecycle` verifies Bytes and sealed Cell payload delivery, inline promotion, original-head recovery, independent receipts and the allocator's original physical refund. |
 | Sign | `kernel-guest:sign-tick-grants` exercises independent listener revocation, Cage grant delivery, STOP, withdrawal, closure and reuse. The three architecture-specific `sign-deadline` guests also exercise authorized finite waits. |
 | Migration | `kernel-guest:execution-migration`: cross-processor continuation, stack, ABI and stale receipts |

@@ -31,15 +31,8 @@ impl NestLocator<'static> {
             if view.effect_slot() != effect {
                 return Err(Error::State);
             }
-            view.current
-                .access
-                .finish_locked(
-                    cell,
-                    id.consumer(),
-                    physical,
-                    rights,
-                    view.target().and_then(|target| target.replacement()),
-                )
+            view.access
+                .finish_locked(cell, id.consumer(), physical, rights, view.replacement())
                 .map_err(Error::Cell)
         })
     }
@@ -54,10 +47,10 @@ impl NestLocator<'static> {
         let memo_id = id.memo();
         let (slot, retirement, view_retirement, protect_result, grants) =
             binding.state().acquire(|state| {
-                let retirement = state.address.memos.original(memo_id)?.retirement;
+                let retirement = state.memo(memo_id)?.retirement;
                 let view = state.refresh_view(id)?.view;
                 Ok::<_, Error>((
-                    view.current.access.slot(),
+                    view.access.slot(),
                     retirement,
                     view.retirement,
                     view.protect_completion(id),
@@ -83,7 +76,7 @@ impl NestLocator<'static> {
         }
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
-            let memo = state.address.memos.original(memo_id)?;
+            let memo = state.memo(memo_id)?;
             if memo.retirement.map(ptr::from_ref) != retirement.map(ptr::from_ref) {
                 return Err(Error::Busy);
             }
@@ -91,14 +84,9 @@ impl NestLocator<'static> {
             if state.view_grants(id)? != grants {
                 return Err(Error::Busy);
             }
-            let custody = state.custody_position(id.deck())?;
+            state.custody_position(id.deck())?.ok_or(Error::Scope)?;
             let edit = state.refresh_view(id)?;
-            if custody != Some(edit.view.effect_position().custody)
-                || edit.view.effect_position().view != id
-            {
-                return Err(Error::Scope);
-            }
-            if edit.view.phase() != ViewPhase::Removing || edit.range != range {
+            if edit.view.phase() != ViewPhase::Removing || edit.range() != range {
                 return Err(Error::State);
             }
             if edit.view.retirement.map(ptr::from_ref) != view_retirement.map(ptr::from_ref) {
@@ -110,10 +98,18 @@ impl NestLocator<'static> {
             }
             let memo_receipt = MemoRetired {
                 memo: memo_id,
-                placement: edit.placement,
+                placement: edit.placement(),
                 range,
             };
-            let snapshot = edit.view.observation(edit.placement, range);
+            // Admission checked the exact Cell generation and successor.
+            // Removing freezes the original revision and its one target.
+            let revision = edit.view.revision;
+            let access = edit.view.access.id();
+            let withdrawn = edit
+                .view
+                .stage
+                .target()
+                .map(|target| target.position(access).map(|(_, key)| key));
             if last && let Some(receiver) = retirement {
                 receiver.pending(held, memo_id)?;
             }
@@ -122,10 +118,9 @@ impl NestLocator<'static> {
                     Ok::<_, Error>(ViewRetired {
                         view: id,
                         observed_revision: receiver.pending(held, id)?,
-                        revision: snapshot.revision,
-                        target_revision: snapshot.target.map(|(revision, _)| revision),
-                        access: snapshot.access,
-                        target_access: snapshot.target_access,
+                        revision,
+                        access,
+                        withdrawn,
                     })
                 })
                 .transpose()?;
@@ -143,8 +138,8 @@ impl NestLocator<'static> {
             }
             let state = held.access(binding.state()).expect("original Nest");
             state.unlink_view(id);
-            if last && let Some(origin) = state.address.memos.settle(memo_id) {
-                state.recovery.release_origin(origin);
+            if last {
+                state.settle_memo(memo_id);
             }
             if let Some((ticket, receiver)) = protect_result {
                 receiver.complete(held, ProtectOutcome::Withdrawn(ticket));
@@ -187,7 +182,7 @@ impl NestStorage {
             }
             let state = held.access(&self.state).expect("Nest");
             let view = state.refresh_view(id)?.view;
-            if view.current.revision != revision {
+            if view.revision != revision {
                 return Err(Error::State);
             }
             if view

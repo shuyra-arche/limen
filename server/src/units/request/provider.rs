@@ -141,7 +141,7 @@ impl Routes {
             let (binding, _) = units.live(target.unit)?;
             target.check_binding(binding)?;
             // Each Buffer invocation qualifies its actual User mapping.
-            let inspect = supports_user_buffer() && binding.memory.native().is_some();
+            let inspect = supports_user_buffer() && binding.native().is_some();
             if let Some(observer) = &observer {
                 let (binding, _) = units.live(observer.unit)?;
                 observer.check_binding(binding)?;
