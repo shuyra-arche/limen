@@ -9,7 +9,7 @@ use crate::{
         cell::CareObservation,
         copy::{Permit, QueueId},
         nest::{DeckOperation, DeckPermit, view::ViewAdmission},
-        pend::{HoldingAccess, PreparedUse, ShutBranch, ShutPermit, UseTarget},
+        pend::{HoldingAccess, PreparedUse, ShutPermit, UseTarget},
         sign::{SignPermit, WaitOutcome},
         unit::{UnitId, UnitPermit, UnitRights},
     },
@@ -32,7 +32,7 @@ pub(in crate::cross::park) enum Pending {
         unit: UnitId,
         authority: Admission<UnitPermit>,
     },
-    Pend(ShutBranch, Admission<ShutPermit>),
+    Pend(ShutPermit, Admission<ShutPermit>),
     Nest(NestCondition, Admission<DeckPermit>),
     Flat(FlatReceipt),
     Cell(CareObservation),
@@ -204,7 +204,7 @@ impl Pending {
             }
             Self::Pend(branch, authority) => {
                 let holding = authority.holding(held)?;
-                if holding.resolve(held)?.branch() != *branch {
+                if holding.resolve(held)? != *branch {
                     return Err(Error::Denied);
                 }
                 prepare_grant(holding, held, reservation, earlier)
