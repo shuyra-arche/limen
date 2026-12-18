@@ -36,13 +36,14 @@ impl State {
     fn finish_content_release<'turn>(
         &mut self,
         turn: TurnScope<'turn>,
+        boundary: Boundary,
         commit: ContentCommit<'turn>,
     ) -> SettledContent<'turn> {
-        let boundary = commit.release_boundary();
+        assert_eq!(commit.result(), super::CareResult::Released);
         let (index, data) = self
             .decisions_and_data_mut(boundary.held)
             .expect("preflighted content release");
-        data.publish_commit(index, turn, boundary.held, commit);
+        data.publish_commit(index, turn, boundary, commit);
         SettledContent {
             boundary,
             _turn: turn,
@@ -60,7 +61,7 @@ impl State {
             .expect("preflighted Candidate withdrawal");
         assert!(data.publication.is_none());
         if let Some(cancellation) = cancellation {
-            data.publish_cancel(index, turn, boundary.held, cancellation);
+            data.publish_cancel(index, turn, boundary, cancellation);
         }
         SettledContent {
             boundary,
@@ -209,7 +210,7 @@ impl Flat {
         let settled = self
             .locked(held)
             .expect("preflighted original Flat")
-            .finish_content_release(turn, commit);
+            .finish_content_release(turn, boundary, commit);
         let disposition = self.consume_maintained(held, exit, Some(settled));
         returning.receive_disposition(held, disposition);
         Ok(())

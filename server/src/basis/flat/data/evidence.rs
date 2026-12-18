@@ -1,10 +1,7 @@
 //! Evidence terms and exact observation under the joint original Turn.
 use super::{Action, ContentError, DecisionId, FlatId, Spec};
 use crate::{
-    basis::{
-        cage::consent::{self, IssueId},
-        flat::TurnScope,
-    },
+    basis::cage::consent::{self, IssueId},
     utils::sync::treaty::TurnAccess,
 };
 
@@ -55,21 +52,16 @@ pub(super) struct ContentEvidenceBinding {
     pub(super) issue: IssueId,
 }
 
-pub(super) struct ResolvedContentEvidence<'held> {
-    pub(super) original: ContentEvidenceBinding,
-    _turn: TurnScope<'held>,
-}
-
 impl ContentEvidenceBinding {
     pub(super) fn spec(self) -> Spec {
         self.terms.spec(self.id.0.scope())
     }
 
-    pub(super) fn resolve<'held>(
+    pub(super) fn check_evidence(
         self,
-        held: &mut TurnAccess<'held>,
+        held: &mut TurnAccess<'_>,
         evidence: &Evidence,
-    ) -> Result<ResolvedContentEvidence<'held>, ContentError> {
+    ) -> Result<(), ContentError> {
         let (flat, [expected]) = ContentEvidencePermit::terms(self.spec());
         let permit = evidence
             .resolve(held, self.issue, flat)
@@ -77,9 +69,6 @@ impl ContentEvidenceBinding {
         if permit != expected {
             return Err(ContentError::Scope);
         }
-        Ok(ResolvedContentEvidence {
-            original: self,
-            _turn: TurnScope::new(held),
-        })
+        Ok(())
     }
 }

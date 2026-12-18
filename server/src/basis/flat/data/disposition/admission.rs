@@ -44,7 +44,7 @@ impl Flat {
                 .expect("preflighted original Flat")
                 .decisions_and_data_mut(boundary.held)
                 .expect("preflighted original content");
-            data.publish_cancel(index, turn, boundary.held, cancellation);
+            data.publish_cancel(index, turn, boundary, cancellation);
         }
     }
 
@@ -135,7 +135,7 @@ impl Flat {
                 let (index, data) = state
                     .decisions_and_data_mut(boundary.held)
                     .expect("preflighted original content");
-                data.publish_commit(index, turn, boundary.held, commit);
+                data.publish_commit(index, turn, boundary, commit);
                 self.finish_open(held, exit);
                 Ok(())
             },

@@ -1,10 +1,14 @@
 //! One Slot decides what may change. The original decision survives
 //! independently in Flat history until exact acknowledgement.
 use super::{
-    CareResult, ContentError, ContentEvidenceBinding, Data, FlatId, HeldAt, LocalPublication,
-    Phase, Publication, ResolvedContentEvidence, index::ContentIndex,
+    CareResult, ContentError, ContentEvidenceBinding, Data, Evidence, FlatId, HeldAt,
+    LocalPublication, Phase, Publication, index::ContentIndex,
 };
-use crate::basis::{cage::consent::IssueId, cell::CarePhase, flat::TurnScope};
+use crate::basis::{
+    cage::consent::IssueId,
+    cell::CarePhase,
+    flat::{TurnAccess, TurnScope},
+};
 use crate::{
     basis::cell::{CareId, UseId},
     utils::identity::treaty::Key,
@@ -189,27 +193,64 @@ pub(super) struct ContentPreparation<'held> {
     previous: Option<DecisionId>,
 }
 
-/// The plan must be consumed under the same protection as its checks.
-pub(super) struct ContentCommit<'held>(ResolvedContentEvidence<'held>);
+/// The original decision keeps its immutable terms through this Turn.
+/// Cancellation conveys no permission to publish a content result.
+pub(in crate::basis::flat) struct Settlement<'turn, Exit> {
+    id: DecisionId,
+    exit: Exit,
+    _turn: TurnScope<'turn>,
+}
+
+pub(super) type ContentCommit<'turn> = Settlement<'turn, CareResult>;
+pub(in crate::basis::flat) type ContentCancellation<'turn> = Settlement<'turn, ()>;
 
 impl ContentCommit<'_> {
     pub(super) fn result(&self) -> CareResult {
-        self.0.original.terms.action.result()
-    }
-
-    pub(super) fn release_boundary(&self) -> Boundary {
-        let spec = self.0.original.spec();
-        assert_eq!(spec.action.result(), CareResult::Released);
-        spec.boundary
+        self.exit
     }
 }
 
-/// The plan must be consumed under the same protection as its checks.
-pub(in crate::basis::flat) struct ContentCancellation<'held>(
-    DecisionId,
-    Boundary,
-    TurnScope<'held>,
-);
+impl ContentEvidenceBinding {
+    /// Resolve the actual receiver before looking up the Slot again. Only
+    /// the check of that same binding can authorize a commit in this Turn.
+    pub(super) fn resolve<'turn>(
+        self,
+        held: &mut TurnAccess<'turn>,
+        proof: &Evidence,
+        boundary: Boundary,
+        stable: CarePhase,
+    ) -> Result<
+        impl FnOnce(
+            &ContentIndex,
+            &Data,
+            Phase,
+            CareResult,
+        ) -> Result<ContentCommit<'turn>, ContentError>
+        + use<'turn>,
+        ContentError,
+    > {
+        self.check_evidence(held, proof)?;
+        let turn = TurnScope::new(held);
+        Ok(move |index: &ContentIndex, data: &Data, phase, exit| {
+            // The decision key supplies the original Flat. Checking the
+            // pending record also compares the complete scoped boundary.
+            let record = index.original(self.id)?;
+            let expected = record.pending(self.id, boundary, data.publication)?;
+            if data.pending(index.scope()) != Some(self.id) || self != expected {
+                return Err(ContentError::Scope);
+            }
+            Data::check_stable(expected.spec(), stable)?;
+            if record.terms.action.admit(phase, data.publication)? != exit {
+                return Err(ContentError::Action);
+            }
+            Ok(Settlement {
+                id: self.id,
+                exit,
+                _turn: turn,
+            })
+        })
+    }
+}
 
 impl Data {
     fn check_stable(spec: Spec, phase: CarePhase) -> Result<(), ContentError> {
@@ -287,44 +328,16 @@ impl Data {
         ContentEvidenceBinding { id, terms, issue }
     }
 
-    /// Resolve the exact evidence before any real Cell/Open/Release write.
-    pub(super) fn plan_commit<'held>(
-        &self,
-        index: &ContentIndex,
-        held: HeldAt,
-        phase: Phase,
-        stable: CarePhase,
-        boundary: Boundary,
-        id: DecisionId,
-        exit: CareResult,
-        evidence: ResolvedContentEvidence<'held>,
-    ) -> Result<ContentCommit<'held>, ContentError> {
-        index.check_boundary(held, boundary)?;
-        let record = index.original(id)?;
-        let expected = record.pending(id, boundary, self.publication)?;
-        if self.pending(index.scope()) != Some(id) || evidence.original != expected {
-            return Err(ContentError::Scope);
-        }
-        Self::check_stable(expected.spec(), stable)?;
-        if record.terms.action.admit(phase, self.publication)? != exit {
-            return Err(ContentError::Action);
-        }
-        Ok(ContentCommit(evidence))
-    }
-
     /// Commit together with the Cell gate, Slot disposition or removal,
     /// return position where applicable, and the original request result.
     pub(super) fn publish_commit<'turn>(
         &mut self,
         index: &mut ContentIndex,
         _turn: TurnScope<'turn>,
-        held: HeldAt,
+        boundary: Boundary,
         plan: ContentCommit<'turn>,
     ) {
-        let id = plan.0.original.id;
-        let spec = plan.0.original.spec();
-        assert_eq!(held, spec.boundary.held);
-        self.settle(index, id, spec.boundary, Some(plan));
+        self.settle(index, plan.id, boundary, Some(plan.exit));
     }
 
     /// A new exception, withdrawal or end of the old round invalidates an
@@ -343,19 +356,21 @@ impl Data {
         index
             .original(id)?
             .pending(id, boundary, self.publication)?;
-        Ok(Some(ContentCancellation(id, boundary, turn)))
+        Ok(Some(Settlement {
+            id,
+            exit: (),
+            _turn: turn,
+        }))
     }
 
     pub(super) fn publish_cancel<'turn>(
         &mut self,
         index: &mut ContentIndex,
         _turn: TurnScope<'turn>,
-        held: HeldAt,
+        boundary: Boundary,
         plan: ContentCancellation<'turn>,
     ) {
-        let ContentCancellation(id, boundary, _) = plan;
-        assert_eq!(held, boundary.held);
-        self.settle(index, id, boundary, None);
+        self.settle(index, plan.id, boundary, None);
     }
 
     /// Replacement, explicit cancellation and execution consume one exact
@@ -365,7 +380,7 @@ impl Data {
         index: &mut ContentIndex,
         id: DecisionId,
         boundary: Boundary,
-        commit: Option<ContentCommit<'_>>,
+        commit: Option<CareResult>,
     ) {
         assert_eq!(self.pending(index.scope()), Some(id));
         let record = index.original_mut(id);
@@ -373,7 +388,7 @@ impl Data {
             .pending(id, boundary, self.publication)
             .expect("original preparation");
         record.state = if let Some(commit) = commit {
-            assert!(commit.0.original == expected);
+            assert_eq!(commit, expected.terms.action.result());
             if let DecisionState::Restored(publication) | DecisionState::Resumed(publication) =
                 record.committed(id)
             {

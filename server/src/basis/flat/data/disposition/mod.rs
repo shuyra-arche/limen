@@ -24,7 +24,7 @@ impl Flat {
         let phase = cell.maintenance_phase(held, boundary.maintenance)?;
         let state = self.locked(held)?;
         let binding = state.content_index()?.evidence(decision, state.phase())?;
-        let evidence = binding.resolve(held, evidence)?;
+        let authorize = binding.resolve(held, evidence, boundary, phase)?;
         let state = self.locked(held)?;
         let (index, data) = state.decisions_and_data(boundary.held)?;
         let exit = match release {
@@ -34,16 +34,7 @@ impl Flat {
             }
             Some(_) => CareResult::Released,
         };
-        Ok(data.plan_commit(
-            index,
-            boundary.held,
-            state.phase(),
-            phase,
-            boundary,
-            decision,
-            exit,
-            evidence,
-        )?)
+        Ok(authorize(index, data, state.phase(), exit)?)
     }
 
     fn recovery_control(

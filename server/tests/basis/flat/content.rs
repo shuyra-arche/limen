@@ -464,24 +464,17 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         let bound = index.evidence(id, Phase::Living).unwrap();
         assert_eq!(
-            resolve(bound, &first_proof, |_, verified| data
-                .plan_commit(
-                    &index,
-                    before.held,
-                    Phase::Living,
-                    stable(after),
-                    after,
-                    id,
-                    CareResult::Opened,
-                    verified,
-                )
-                .err())
-            .unwrap(),
+            with_proof(&first_proof, |held, proof| {
+                let authorize = bound.resolve(held, proof, after, stable(after)).unwrap();
+                authorize(&index, &data, Phase::Living, CareResult::Opened).err()
+            }),
             Some(ContentError::Scope)
         );
         first_revoker.revoke().unwrap();
         assert_eq!(
-            resolve(bound, &first_proof, |_, _| ()).err(),
+            with_proof(&first_proof, |held, proof| bound
+                .resolve(held, proof, after, stable(after))
+                .err()),
             Some(ContentError::Pend(pend::Error::Revoked))
         );
         with_turn(|turn| {
@@ -489,7 +482,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                 .plan_cancel(&index, turn, before.held, before)
                 .unwrap()
                 .unwrap();
-            data.publish_cancel(&mut index, turn, before.held, plan);
+            data.publish_cancel(&mut index, turn, before, plan);
         });
         let cancelled = index.inspect(id, Phase::Living).unwrap();
         assert_eq!(cancelled.spec, first);
@@ -513,46 +506,30 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         let bound = index.evidence(restored, Phase::Living).unwrap();
         let (unrelated, revoker) = issue(second, |_, _| {});
         assert_eq!(
-            resolve(bound, &unrelated, |_, _| ()).err(),
+            with_proof(&unrelated, |held, proof| bound
+                .resolve(held, proof, after, stable(after))
+                .err()),
             Some(ContentError::Pend(pend::Error::Receiver))
         );
         revoker.revoke().unwrap();
         assert_eq!(
-            resolve(bound, &first_proof, |_, _| ()).err(),
+            with_proof(&first_proof, |held, proof| bound
+                .resolve(held, proof, after, stable(after))
+                .err()),
             Some(ContentError::Pend(pend::Error::Receiver))
         );
         assert_eq!(
-            resolve(bound, &restored_proof, |_, verified| data
-                .plan_commit(
-                    &index,
-                    before.held,
-                    Phase::Living,
-                    stable(after),
-                    after,
-                    restored,
-                    CareResult::Released,
-                    verified,
-                )
-                .err())
-            .unwrap(),
+            with_proof(&restored_proof, |held, proof| {
+                let authorize = bound.resolve(held, proof, after, stable(after)).unwrap();
+                authorize(&index, &data, Phase::Living, CareResult::Released).err()
+            }),
             Some(ContentError::Action)
         );
-        resolve(bound, &restored_proof, |turn, verified| {
-            let plan = data
-                .plan_commit(
-                    &index,
-                    before.held,
-                    Phase::Living,
-                    stable(after),
-                    after,
-                    restored,
-                    CareResult::Opened,
-                    verified,
-                )
-                .unwrap();
-            data.publish_commit(&mut index, turn, before.held, plan);
-        })
-        .unwrap();
+        with_proof(&restored_proof, |held, proof| {
+            let authorize = bound.resolve(held, proof, after, stable(after)).unwrap();
+            let plan = authorize(&index, &data, Phase::Living, CareResult::Opened).unwrap();
+            data.publish_commit(&mut index, TurnScope::new(held), after, plan);
+        });
         let publication = Publication {
             decision: restored,
             version,
@@ -647,19 +624,10 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         let bound = index.evidence(resumed, Phase::Living).unwrap();
         assert_eq!(
-            resolve(bound, &resume_proof, |_, verified| data
-                .plan_commit(
-                    &index,
-                    before.held,
-                    Phase::Retiring,
-                    stable(after),
-                    after,
-                    resumed,
-                    CareResult::Opened,
-                    verified,
-                )
-                .err())
-            .unwrap(),
+            with_proof(&resume_proof, |held, proof| {
+                let authorize = bound.resolve(held, proof, after, stable(after)).unwrap();
+                authorize(&index, &data, Phase::Retiring, CareResult::Opened).err()
+            }),
             Some(ContentError::Action)
         );
         // Retirement cancels Resume for observers, but a failed replacement
@@ -702,25 +670,16 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             publish_prepared(&mut index, &mut data, Phase::Retiring, discard);
         let bound = index.evidence(discarded, Phase::Retiring).unwrap();
         assert_eq!(
-            resolve(bound, &resume_proof, |_, _| ()).err(),
+            with_proof(&resume_proof, |held, proof| bound
+                .resolve(held, proof, after, stable(after))
+                .err()),
             Some(ContentError::Pend(pend::Error::Receiver))
         );
-        resolve(bound, &discard_proof, |turn, verified| {
-            let plan = data
-                .plan_commit(
-                    &index,
-                    before.held,
-                    Phase::Retiring,
-                    stable(after),
-                    after,
-                    discarded,
-                    CareResult::Released,
-                    verified,
-                )
-                .unwrap();
-            data.publish_commit(&mut index, turn, before.held, plan);
-        })
-        .unwrap();
+        with_proof(&discard_proof, |held, proof| {
+            let authorize = bound.resolve(held, proof, after, stable(after)).unwrap();
+            let plan = authorize(&index, &data, Phase::Retiring, CareResult::Released).unwrap();
+            data.publish_commit(&mut index, TurnScope::new(held), after, plan);
+        });
         assert_eq!(
             index.inspect(discarded, Phase::Retiring).unwrap().state,
             DecisionState::Discarded
@@ -822,18 +781,13 @@ fn publish_prepared(
     (id.unwrap(), proof, revoke)
 }
 
-fn resolve<R>(
-    binding: ContentEvidenceBinding,
+fn with_proof<R>(
     proof: &Evidence,
-    operation: impl for<'held> FnOnce(TurnScope<'held>, ResolvedContentEvidence<'held>) -> R,
-) -> Result<R, ContentError> {
+    operation: impl for<'turn> FnOnce(&mut TurnAccess<'turn>, &Evidence) -> R,
+) -> R {
     let mut workspace = TurnWorkspace::<{ consent::RECEIPT_TURNS }>::new();
     let mut pins = [const { None }; consent::RECEIPT_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     proof.plan(&mut plan).unwrap();
-    plan.acquire(Fast, |held| {
-        let turn = TurnScope::new(held);
-        binding.resolve(held, proof).map(|p| operation(turn, p))
-    })
-    .unwrap()
+    plan.acquire(Fast, |held| operation(held, proof)).unwrap()
 }

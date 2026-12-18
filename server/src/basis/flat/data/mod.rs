@@ -34,7 +34,7 @@ pub use contract::{
 pub use index::{ContentHistoryCursor, ContentHistoryDiscovery, ContentStorage};
 
 pub use decision::{Action, Boundary, Decision, DecisionId, DecisionState, Spec, Version};
-use evidence::{ContentEvidenceBinding, ResolvedContentEvidence};
+use evidence::ContentEvidenceBinding;
 pub use evidence::{
     ContentEvidenceConsent, ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer,
     ContentEvidencePermit, ContentEvidenceReceiver, ContentEvidenceRole, Evidence,
