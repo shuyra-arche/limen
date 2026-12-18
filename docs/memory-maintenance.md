@@ -21,13 +21,21 @@ The following describes the Rust implementation.
   checks overlap independently.
 - `flat/mod.rs` gets the Flat namespace from its Space. One key contains
   the Flat, position and generation. `HeldAt::flat()` projects that namespace.
-  The start remains part of the exact input after removal. The construction
-  namespace comes from the stable Slot supply. The FlatStorage reference
-  separately identifies the actual lock to plan.
-- `nest/mod.rs` issues the Nest generation once. Private Span, Memo, Deck
-  and View positions are local. Validate the supplied parent at the original
-  owner before using a local key. A View retains both endpoints through
-  unlink, so their slots suffice inside the joint Turn. A Link keeps its Deck.
+  The start remains part of the exact input after removal. Construction
+  binds the space to the permanent FlatStorage and its issued generation.
+  That position identifies the lock. The last generation remains in the
+  space after retirement. The initial supply can move before first issue.
+- Flat, request and decision identities share the opaque `Id`. A local
+  decision keeps the content role when its enclosing Flat is implicit.
+  An ordinary Slot key alone cannot stand for a content decision.
+- `nest/mod.rs` issues the Nest generation once. `EntryId` uses a location
+  for the Nest itself and typed directory keys for Span, Memo, Deck and
+  recovery requests. A first management holding contains that exact NestId.
+  Resolve the live branch before acting on the identity. Private Span,
+  Memo, Deck and View positions are local. Validate the supplied parent
+  at the original owner before using a local key. A View retains both
+  endpoints through unlink, so their slots suffice inside the joint Turn.
+  A Link keeps its Deck.
   Cross-Turn locators, retirement receipts and exclusions keep full keys.
 - `RegionStorage`, `TableStorage`, `Supply` and `OrderedSupply` carry the
   actual typed records and any required links. A supplier can construct
@@ -40,6 +48,9 @@ The following describes the Rust implementation.
 
 `flat/slot/request.rs` and `flat/care/request/` specialize the same prepaid
 request and ticket. The owner admits the exact input and chooses its result.
+The Flat state, requests and synchronous receipts all use the same protected
+position. Conversion and confirmation each need one independently occupied
+receipt, while only the requests retain observers across cancellation.
 Hold and Transfer replace a destination coordinate with the newly issued
 HeldAt. Release adds the original Cell identity. The retained operation
 can reproduce both input and receipt after the source disappears. A reader
@@ -103,7 +114,10 @@ starts. Cell identities retain the exact storage addresses for equality
 checks. They never allow dereferencing an integer. Merge keeps ordered input
 keys, requests, control identities and physical boundaries for exact replay.
 
-`flat/data/` owns the source, decisions and evidence. The prepared decision
+`flat/data/` owns the source, decisions and evidence. The original issuer
+offers the full `Spec`. A role alone cannot substitute for the action,
+version and boundary. A declared specification grants no access without
+the original issuance, consent and live receipt. The prepared decision
 records its original residence, including the publication identity. An equal
 version from a different decision is insufficient. Discovery examines at
 most sixteen history positions per call and uses an exact Flat generation
@@ -184,14 +198,25 @@ pins. A consent receipt reserves four nodes and one pin.
 | DELETE acceptance / maintenance discovery / ordinary handoff | 6 / 3 / 5 | 1 / 0 / 0 |
 | Controlled / DELETE Resident exit | 16 / 9 | 3 / 1 |
 | Recovery request admission | 23 | 10 |
+| Ordinary / Resident / recovered CPU mapping | 17 / 26 / 39 | 8 / 10 / 18 |
+| Content history discovery | 5 | 1 |
 
 Scope and generation checks and known table positions take constant work.
 Interval lookup and conflict checks use the corresponding balanced tree.
 A retained View unlinks from its two membership lists in constant work.
 Publication and final Memo removal can also visit the Span tree. Lookup by
-source on a Deck walks that Deck's links. Discovery by Span can scan all
-prepaid request positions. A bound on one operation says nothing about how
-many attempts a busy native effect, revoked grant or late reader may require.
+source on a Deck walks that Deck's links. For dispatch, check draining
+owners first, then the original source generation, then the matching Link.
+A stale source needs no list walk. One held Turn covers the parent gates,
+Link, qualification and installation. A shared offer borrows the prefix
+of caller scratch that it completely overwrote. Keep one count in the
+counted profile or the exact Unit positions in a tracked snapshot. Native
+and logical Peer positions have equal capacity but distinct return duties.
+A return between reap and a new offer still needs the original Link.
+
+Discovery by Span can scan all prepaid request positions. The bound
+on one step does not limit the number of attempts needed for a busy
+native effect, revoked grant or late reader.
 
 ## Executable RAM publication
 
