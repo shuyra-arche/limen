@@ -258,7 +258,13 @@ pub(super) fn check(
             Exhaustion::NearDeadline,
         )
     };
-    assert_eq!(paid.excess, Duration::ZERO);
+    assert_eq!(
+        paid.excess,
+        Duration::ZERO,
+        "near-deadline preparation measured {:?} with {:?} free and ceiling {ceiling:?}",
+        paid.evidence.maximum,
+        unused.free,
+    );
     assert_eq!((paid.period, paid.occupancy.unit()), (period, unit));
     assert_ne!(paid.occupancy, unused.occupancy);
     assert_eq!(paid.occupancy.admission(), unused.occupancy.admission());
@@ -296,7 +302,13 @@ pub(super) fn check(
             Exhaustion::PendingOnTarget,
         )
     };
-    assert_eq!(expired.excess, Duration::ZERO);
+    assert_eq!(
+        expired.excess,
+        Duration::ZERO,
+        "pending-on-target preparation measured {:?} with {:?} free and ceiling {ceiling:?}",
+        expired.evidence.maximum,
+        paid.free,
+    );
     assert_eq!((expired.period, expired.occupancy.unit()), (period, unit));
     assert_eq!(expired.occupancy.admission(), paid.occupancy.admission());
     assert_ne!(expired.occupancy, paid.occupancy);
@@ -320,16 +332,18 @@ pub(super) fn check(
         "PASS rooted-fund-target-expiry original-stip-on-t=1 restore-before-leave=1 irq-on-k=1 no-unit-entry=1\n",
     );
 
-    let enter = |stage: &str| {
+    let enter = |stage: &str, free: Duration| {
         let before = clock.sample().unwrap().elapsed_since(start).unwrap();
         enter_funded(units, room, set, execution.terminal, fund, sign)
             .unwrap_or_else(|error| {
                 let after = clock.sample().unwrap().elapsed_since(start).unwrap();
-                panic!("Fund {stage} at {before:?}..{after:?} of {width:?}: {error:?}");
+                panic!(
+                    "Fund {stage} at {before:?}..{after:?} of {width:?} with {free:?} free of {quota:?}, ceiling {ceiling:?}: {error:?}"
+                );
             })
             .unwrap()
     };
-    let first = enter("initial entry");
+    let first = enter("initial entry", expired.free);
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), unused.occupancy.admission());
     assert_ne!(first, unused.occupancy);
@@ -362,7 +376,7 @@ pub(super) fn check(
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
 
     RELEASE.store(1, Release);
-    let second = enter("resume after stop");
+    let second = enter("resume after stop", first_meter.free);
     assert_eq!(second.unit(), unit);
     assert_ne!(second, first);
     assert_eq!(set.pending_leave().unwrap(), Some(second));
@@ -443,7 +457,7 @@ pub(super) fn check(
     );
     assert_eq!(WAIT_RETURNED.load(Acquire), 0);
     write("PASS rooted-fund-early budget-irq=1 still-waiting=1 exact-tock-irq=1\n");
-    let third = enter("resume after Tock");
+    let third = enter("resume after Tock", second_meter.free);
     assert_eq!(third.unit(), unit);
     assert_eq!(third.admission(), second.admission());
     assert_ne!(third, second);

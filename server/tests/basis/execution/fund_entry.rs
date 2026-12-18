@@ -141,7 +141,11 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     assert_eq!(Context::current(), Some(native));
     assert_eq!(unsafe { (address as *const u64).read_volatile() }, witness);
     let appeared = clock.sample().unwrap();
-    assert!(appeared.count() < armed_count);
+    assert!(
+        appeared.count() < armed_count,
+        "target installed at {} with original comparison {armed_count}",
+        appeared.count()
+    );
     assert_eq!(sstc_comparison(), armed_count);
     assert_eq!(local.accounting().observed(), Ok(Some(original)));
     // Neither attempt can publish a Leave on the actual T hardware root.
