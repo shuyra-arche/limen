@@ -24,9 +24,12 @@ type Members = GenerationTable<'static, (), Member>;
 
 /// Every prepared or published Seat retains this Nest. With a supplied
 /// directory the original reservation already owns that contribution.
-pub(super) enum Seats {
+/// The same choice applies to a read-only snapshot. A tracked set
+/// carries its members, so it needs no second cardinality there.
+#[derive(Eq, PartialEq)]
+pub(crate) enum Seats<Directory = Members> {
     Counted(usize),
-    Tracked(Members),
+    Tracked(Directory),
 }
 
 impl Seats {
@@ -143,30 +146,30 @@ impl super::super::State {
     /// supplied. The counted profile is only usable with an open subject
     /// selection; source_audience still rejects an unprovable closed selection.
     pub(crate) fn shared_members<const N: usize>(
-        &mut self,
+        &self,
         deck: DeckId,
-    ) -> Result<(usize, Option<[Option<UnitId>; N]>), Error> {
+    ) -> Result<Seats<[Option<UnitId>; N]>, Error> {
         let count = self.deck(deck)?.published;
         let Some(members) = self.decks.seats.members() else {
-            return Ok((count, None));
+            return Ok(Seats::Counted(count));
         };
         if members.capacity() > N || count > N {
             return Err(Error::Capacity);
         }
         let mut snapshot = [None; N];
         let mut retained = 0;
-        for position in 0..members.capacity() {
+        for (position, entry) in snapshot.iter_mut().take(members.capacity()).enumerate() {
             if let Some((_, member)) = members.published_at(position)
                 && member.deck == deck.local().slot()
             {
-                snapshot[position] = Some(member.unit);
+                *entry = Some(member.unit);
                 retained += 1;
             }
         }
         if retained != count {
             return Err(Error::Busy);
         }
-        Ok((count, Some(snapshot)))
+        Ok(Seats::Tracked(snapshot))
     }
 
     /// All Units, including Ending and in-flight links, remain in the

@@ -65,7 +65,7 @@ impl Placement {
         let prepared = initialized.as_ref().expect("unpublished snapshot");
         let bytes = prepared.physical().length();
         let length: u64 = length.try_into().map_err(|_| Error::Scope)?;
-        if length == 0 || length > bytes.get() || bytes.get() % GRANULE.get() != 0 {
+        if length == 0 || length > bytes.get() || !bytes.get().is_multiple_of(GRANULE.get()) {
             return Err(Error::Scope);
         }
         let pages = GRANULE.covering(bytes);

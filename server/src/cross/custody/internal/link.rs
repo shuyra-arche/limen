@@ -628,7 +628,7 @@ pub struct PreparedSharedOffer<'obs, const P: usize, const U: usize> {
     deck: DeckId,
     views: crate::basis::nest::view::DeckViews<P>,
     associations: &'obs SharedAssociations,
-    members: (usize, Option<[Option<crate::basis::unit::UnitId>; U]>),
+    members: crate::basis::nest::deck::seat::Seats<[Option<crate::basis::unit::UnitId>; U]>,
 }
 
 impl<const P: usize, const U: usize> PreparedSharedOffer<'_, P, U> {

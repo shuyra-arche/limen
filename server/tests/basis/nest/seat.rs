@@ -101,6 +101,18 @@ fn retained_preparation(tracked: bool) {
             })
             .unwrap();
         assert_eq!(nest.locate(parent).observe().unwrap().seats, 2);
+        nest.state.acquire(|state| {
+            // A private Seat retains the owner without appearing in the
+            // shared dispatch set. A foreign Deck shares only the bank.
+            if tracked {
+                assert!(matches!(state.shared_members::<1>(id), Err(Error::Capacity)));
+                assert!(matches!(state.shared_members::<2>(id), Ok(Seats::Tracked([Some(member), None])) if member == first));
+                assert!(matches!(state.shared_members::<2>(other), Ok(Seats::Tracked([None, None]))));
+            } else {
+                assert!(matches!(state.shared_members::<0>(id), Ok(Seats::Counted(1))));
+                assert!(matches!(state.shared_members::<0>(other), Ok(Seats::Counted(0))));
+            }
+        }).unwrap();
         if tracked {
             assert_eq!(nest.deck_member_at(id, 0), Ok(Some(first)));
             assert_eq!(nest.deck_member_at(id, 1), Ok(None));

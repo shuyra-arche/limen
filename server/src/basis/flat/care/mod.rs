@@ -200,7 +200,7 @@ impl Flat {
         proposed: CareControl,
     ) -> Result<(), Error> {
         let Some(round) = round else {
-            return Ok(ticket.accept(held, at, proposed.successor())?);
+            return ticket.accept(held, at, proposed.successor());
         };
         self.bound_care(held, at, cell, ticket)?
             .takeover(held, cell, round, proposed)
