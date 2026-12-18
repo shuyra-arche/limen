@@ -81,6 +81,13 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
             Err(Error::Conflict)
         ));
         assert_eq!(original.phase(), Ok(Phase::Living));
+        // A spent issuance budget closes only new claims, not this generation.
+        original.limit_slot_issues(0);
+        assert_eq!(
+            slot.state.acquire(|s| s.issued()),
+            Ok(Ok(Some(Generation::LAST)))
+        );
+        assert_eq!(original.phase(), Ok(Phase::Living));
         assert!(matches!(
             original.retirement_maintenance(delete, TurnMode::Fast),
             Err(Error::Scope)
@@ -94,6 +101,7 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         assert_eq!(resumed.id(), original.id());
         resumed.begin_delete(grant, TurnMode::Fast).unwrap();
         assert_eq!(original.phase(), Ok(Phase::Retiring));
+        assert_eq!(slot.state.acquire(|s| s.issued()), Ok(Err(Error::Shut)));
         let (closing, closing_grant) = first.resume().unwrap().unwrap();
         assert_eq!(closing.id(), original.id());
         closing.begin_delete(closing_grant, TurnMode::Fast).unwrap();
@@ -108,6 +116,7 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
             Ok(RetirementProgress::Retired)
         );
         assert_eq!(original.phase(), Ok(Phase::Retired));
+        assert_eq!(slot.state.acquire(|s| s.issued()), Ok(Err(Error::Shut)));
         assert!(first.resume().unwrap().is_none());
         assert!(
             original
@@ -148,6 +157,7 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         delete.acknowledge(receipt, TurnMode::Fast).unwrap();
         assert_eq!(delete.receipt(), Err(Error::Gone));
         assert_eq!(next.phase(), Ok(Phase::Living));
+        assert_eq!(slot.state.acquire(|s| s.issued()), Ok(Ok(None)));
         next.begin_delete(next_delete, TurnMode::Fast).unwrap();
         assert_eq!(
             next.advance_retirement(next_delete, TurnMode::Fast),
@@ -271,8 +281,9 @@ impl Flat {
                 let instance = state.instance_mut().unwrap();
                 let last = core::num::NonZeroU64::new(u64::from(u32::MAX - remaining)).unwrap();
                 let issued = Generation::try_from(last).unwrap();
-                assert!(instance.issued < Some(issued));
-                instance.issued = Some(issued);
+                let budget = instance.issuance.ready_mut().unwrap();
+                assert!(*budget < Some(issued));
+                *budget = Some(issued);
             })
             .unwrap();
     }

@@ -1,7 +1,7 @@
 //! Construction and reuse of an original Flat generation.
 use super::{
     Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatStorage, Generation, Instance,
-    PageCount, PageOffset, PageRange, PageSize, Phase, SlotStorage, Source, State, TurnLock,
+    Outcome, PageCount, PageOffset, PageRange, PageSize, SlotStorage, Source, State, TurnLock,
     TurnMode, TurnWorkspace,
 };
 use crate::{
@@ -266,8 +266,7 @@ impl Flat {
                 .expect("settled Flat storage");
         }
         state.instance = Some(Instance {
-            issued: None,
-            phase: Phase::Living,
+            issuance: Outcome::Ready(None),
             retirement,
             source,
         });

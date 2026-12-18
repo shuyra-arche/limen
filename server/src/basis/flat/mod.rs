@@ -10,7 +10,7 @@ use super::{
     pend::{self, HoldingAccess},
 };
 use crate::utils::{
-    identity::treaty::Generation,
+    identity::treaty::{Generation, Outcome},
     index::space::Space,
     sync::treaty::{
         TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnScope, TurnWorkspace,
@@ -127,12 +127,10 @@ pub enum Phase {
 }
 
 struct Instance {
-    // All placements share this issuance budget, including replacements.
-    // Removing a Slot only returns its storage, never an issuance.
-    issued: Option<Generation>,
-    // Publication starts at Living. Vacant is observed only in the
-    // absence of an Instance, before its first publication.
-    phase: Phase,
+    // Every placement, including replacement, spends this common budget.
+    // DELETE closes issuance before any exit. No count can be spent after
+    // that transition, even if every physical Slot becomes available.
+    issuance: Outcome<core::convert::Infallible, Option<Generation>, ()>,
     retirement: &'static FlatRetirement,
     // A content source fixes the interpretation of this generation's
     // coordinates even before the first Slot or after the last Span.
@@ -169,9 +167,20 @@ impl State {
     }
 
     fn phase(&self) -> Phase {
-        self.instance
-            .as_ref()
-            .map_or(Phase::Vacant, |instance| instance.phase)
+        match self.instance.as_ref().map(|instance| instance.issuance) {
+            None => Phase::Vacant,
+            Some(Outcome::Ready(_)) => Phase::Living,
+            Some(Outcome::Closing(())) => Phase::Retiring,
+            Some(Outcome::Vacant) => Phase::Retired,
+        }
+    }
+
+    fn issued(&self) -> Result<Option<Generation>, Error> {
+        self.instance()?
+            .issuance
+            .ready()
+            .copied()
+            .ok_or(Error::Shut)
     }
 
     // The instance fixes the mode of every Slot until the index is

@@ -90,7 +90,7 @@ impl State {
         turn: TurnScope<'held>,
         range: PageRange,
     ) -> Result<SlotInsertion<'held>, Error> {
-        Generation::next(self.instance()?.issued).ok_or(Error::Exhausted)?;
+        Generation::next(self.issued()?).ok_or(Error::Exhausted)?;
         let position = self.slots.position(range).map_err(|_| Error::Conflict)?;
         let key = self.slots.records().next_key().map_err(reserve_error)?;
         Ok((position, key, turn))
@@ -103,10 +103,16 @@ impl State {
         cell: Cell,
         request: Option<super::super::CareRequestId>,
     ) -> HeldAt {
-        let issued = Generation::next(self.instance().expect("preflighted Flat").issued)
-            .expect("preflighted Flat issuance");
         // Every Recoverable placement begins under its original Care.
         assert_eq!(self.recoverable(), Ok(request.is_some()));
+        let last = self
+            .instance
+            .as_mut()
+            .expect("preflighted Flat")
+            .issuance
+            .ready_mut()
+            .expect("open issuance");
+        let issued = Generation::next(*last).expect("preflighted Flat issuance");
         let slot = SlotRecord {
             range: position.range(),
             cell,
@@ -115,7 +121,7 @@ impl State {
         };
         let at = Self::held_at(key, &slot);
         self.slots.publish(key, position, slot);
-        self.instance_mut().expect("preflighted Flat").issued = Some(issued);
+        *last = Some(issued);
         at
     }
 
@@ -137,7 +143,7 @@ impl State {
             input_end = range.end();
         }
         let mut output_end = start;
-        let mut last = self.instance()?.issued;
+        let mut last = self.issued()?;
         for range in outputs {
             if output_end != range.start() || range.start() >= range.end() {
                 return Err(Error::Scope);

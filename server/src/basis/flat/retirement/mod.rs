@@ -42,8 +42,7 @@ pub struct RetirementMaintenance {
 impl State {
     fn begin_retirement(&mut self) {
         let instance = self.instance_mut().expect("preflighted Flat");
-        assert!(instance.phase == Phase::Living);
-        instance.phase = Phase::Retiring;
+        assert!(instance.issuance.forget(|_| Some(())));
     }
 
     fn finish_retirement(&mut self) -> Result<(), Error> {
@@ -59,7 +58,7 @@ impl State {
         {
             return Err(Error::Conflict);
         }
-        self.instance_mut()?.phase = Phase::Retired;
+        self.instance_mut()?.issuance.finish_closing();
         Ok(())
     }
 
