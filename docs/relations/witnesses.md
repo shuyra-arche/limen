@@ -15,17 +15,17 @@ Check the assertions in the linked routine as well.
 | H02 | [`final_flat_instance_retires_even_when_no_successor_can_publish`](../../server/tests/basis/flat/instance.rs#L207) | `basis/flat/instance` |
 | H03 | [`same_flat_slot_rejects_old_held_at_while_original_returns_are_pending`](../../server/tests/basis/flat/instance_reuse.rs#L56) | `basis/flat/instance_reuse` |
 | H04 | [`delete_rechecks_the_first_remaining_range_after_a_blocked_return_and_an_independent_exit`](../../server/tests/basis/flat/instance_reuse.rs#L135) | `basis/flat/instance_reuse` |
-| H05 | [`flat_transfers_original_disposition_and_preserves_preparations`](../../server/tests/utils/allocator/source.rs#L1065) | `utils/allocator/source` |
+| H05 | [`flat_transfers_original_disposition_and_preserves_preparations`](../../server/tests/utils/allocator/source.rs#L1074) | `utils/allocator/source` |
 | H06 | [`shared_cell_can_leave_both_flats_after_the_original_cage_retires`](../../server/tests/basis/flat/shared.rs#L597) | `basis/flat/shared` |
 | H07 | [`cancellation_blocks_reuse_until_the_last_waiter_returns`](../../server/tests/basis/flat/result.rs#L5) | `basis/flat/result` |
 | H08 | [`only_a_readable_result_survives_settlement_and_waiters_block_acknowledgement`](../../server/tests/basis/flat/result.rs#L28) | `basis/flat/result` |
 | H09 | [`exhausted_observers_leave_work_and_the_prior_count_intact`](../../server/tests/basis/flat/result.rs#L59) | `basis/flat/result` |
 | H10 | [`flat_maintenance_delivery_preserves_authority_and_holding_identity`](../../server/tests/basis/flat/cage_maintenance.rs#L19) | `basis/flat/cage_maintenance` |
-| H11 | [`flat_maintenance_drains_reopens_and_releases_the_original_round`](../../server/tests/utils/allocator/source.rs#L1077) | `utils/allocator/source` |
-| H12 | [`maintenance_copy_preflights_both_real_cells_and_settles_their_original_accesses`](../../server/tests/utils/allocator/source.rs#L3429) | `utils/allocator/source` |
-| H13 | [`maintenance_copy_rejects_one_shared_edge_slot_without_adopting_either_side`](../../server/tests/utils/allocator/source.rs#L3457) | `utils/allocator/source` |
-| H14 | [`maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants`](../../server/tests/utils/allocator/source.rs#L3447) | `utils/allocator/source` |
-| H15 | [`maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient`](../../server/tests/utils/allocator/source.rs#L3436) | `utils/allocator/source` |
+| H11 | [`flat_maintenance_drains_reopens_and_releases_the_original_round`](../../server/tests/utils/allocator/source.rs#L1086) | `utils/allocator/source` |
+| H12 | [`maintenance_copy_preflights_both_real_cells_and_settles_their_original_accesses`](../../server/tests/utils/allocator/source.rs#L3438) | `utils/allocator/source` |
+| H13 | [`maintenance_copy_rejects_one_shared_edge_slot_without_adopting_either_side`](../../server/tests/utils/allocator/source.rs#L3466) | `utils/allocator/source` |
+| H14 | [`maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants`](../../server/tests/utils/allocator/source.rs#L3456) | `utils/allocator/source` |
+| H15 | [`maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient`](../../server/tests/utils/allocator/source.rs#L3445) | `utils/allocator/source` |
 | H16 | [`flat_conversion_retains_original_results_and_exact_refunds`](../../server/tests/utils/allocator/flat_conversion.rs#L726) | `utils/allocator/flat_conversion` |
 | H17 | [`multiway_conversion_preserves_order_and_refunds_the_original_source`](../../server/tests/utils/allocator/flat_conversion.rs#L747) | `utils/allocator/flat_conversion` |
 | H18 | [`replacement_charges_every_output_before_consuming_any_slot`](../../server/tests/utils/allocator/flat_conversion.rs#L736) | `utils/allocator/flat_conversion` |
@@ -84,7 +84,7 @@ Check the assertions in the linked routine as well.
 | H71 | [`failed_cancellation_and_withdrawal_keep_distinct_effect_slots`](../../server/tests/basis/cell/mod.rs#L396) | `basis/cell/mod` |
 | H72 | [`equal_directory_keys_cannot_exchange_use_targets_or_parents`](../../server/tests/basis/nest/memo.rs#L16) | `basis/nest/memo` |
 | H73 | [`the_same_pool_retains_ended_records_for_inspect_grants`](../../server/tests/basis/unit/record.rs#L280) | `basis/unit/record` |
-| H74 | [`closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation`](../../server/tests/basis/copy/mod.rs#L539) | `basis/copy/mod` |
+| H74 | [`closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation`](../../server/tests/basis/copy/mod.rs#L544) | `basis/copy/mod` |
 | H75 | [`control_publication_is_unique_and_original_roots_retire_after_shut`](../../server/tests/basis/ordinary_ram/control_publication.rs#L13) | `basis/ordinary_ram/control_publication` |
 
 ## RV64 guest

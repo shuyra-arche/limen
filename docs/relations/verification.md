@@ -58,7 +58,7 @@ from `&[const { None }; N]` coerced to `&internal::SharedAssociations`.
 ## Stack evidence
 
 The RV64 Release Server object reports 2,202 static frames at baseline and
-2,218 after the change. The largest falls from 12,080 to 11,360 bytes.
+2,216 after the change. The largest falls from 12,080 to 11,360 bytes.
 Frames of at least 4,096 bytes fall from 14 to 9. Some individual frames
 grow. In external custody `advance_view` grows from 544 to 2,624 bytes
 and `project_audience` from 1,392 to 2,048. Code previously emitted in
@@ -73,13 +73,13 @@ paths independently before drawing a conclusion about stack headroom.
 ## Rechecking the decisions
 
 - Run `RUSTFLAGS=-Dwarnings cargo test --locked -p limen-server` for the
-  public boundary and host owner tests. The reviewed source passed 444
+  public boundary and host owner tests. The reviewed source passed 445
   tests here. The broader workspace run includes these cases. Do not add the
   two totals.
 - Run `bash server/tests/entry/boot/contracts.sh` with each target from
   the layout list. In addition to the accepted fixture and the 30 single-case
   rejection cases, the [relationship contracts](../../server/tests/basis/relations.rs)
-  check 45 groups with 158 expected diagnostics per target. These checks
+  check 46 groups with 161 expected diagnostics per target. These checks
   count the exact error code per group, so unrelated compilation failures
   cannot satisfy the expectation.
 - Run the [Target workflow](../../.github/workflows/target.yml) in both

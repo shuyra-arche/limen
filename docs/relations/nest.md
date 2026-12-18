@@ -374,5 +374,5 @@ RV64 guest checks. A test may exercise several parts of a single transaction.
 [H71]: ../../server/tests/basis/cell/mod.rs#L396 "failed_cancellation_and_withdrawal_keep_distinct_effect_slots"
 [H72]: ../../server/tests/basis/nest/memo.rs#L16 "equal_directory_keys_cannot_exchange_use_targets_or_parents"
 [H73]: ../../server/tests/basis/unit/record.rs#L280 "the_same_pool_retains_ended_records_for_inspect_grants"
-[H74]: ../../server/tests/basis/copy/mod.rs#L539 "closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation"
+[H74]: ../../server/tests/basis/copy/mod.rs#L544 "closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation"
 [H75]: ../../server/tests/basis/ordinary_ram/control_publication.rs#L13 "control_publication_is_unique_and_original_roots_retire_after_shut"

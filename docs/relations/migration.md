@@ -41,6 +41,20 @@ implementation details. Do not persist them as a wire format.
   custody re-export `InstallationProgress`. Retiring a logical owner does
   not certify that another owner's native material was returned.
 
+## Preserve each caller's role
+
+- Keep using the opaque `Participation` returned by a Room or occupancy.
+  Charging requires the `FundId` issued by funded attachment. Both refer
+  to a Room, a slot and a non-reused round. They remain distinct Rust types.
+  The optional Fund selects the dispatch queue. Closing new admissions to
+  a Fund leaves existing admissions eligible for their own queue.
+- A `PullKey` can acknowledge one request. Retain the original `PullSlot`
+  separately to recover a lost reply with `current()`. After reuse, the old
+  key cannot discover or acknowledge its successor.
+- A cancelled wait can have a source. Preserve the returned source index
+  for source cancellation and its absence for target cancellation. Taking
+  the result once still leaves the Unit's retained stack.
+
 ## Follow the caller's scan position
 
 Keep a mutable `Option<ContentHistoryCursor>` initialized to `None` and pass

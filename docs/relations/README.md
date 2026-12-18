@@ -70,8 +70,8 @@ seen by a waiting observer can predate both and remains in the receipt.
 ## Scope and counts
 
 The comparison starts at [migration after #703](https://github.com/shuyra-arche/limen/tree/6ac762a37f20b9bce66c1873b52665f3a1566271).
-The reviewed Server source tree is `15deaaf735aff6b0fbb7d7c84a16d1cb4a0f0ed9`.
-The test tree is `ff96834a9fffe6335b595f0eb87d0b408335a350`. Compare these
+The reviewed Server source tree is `cf367a29f25c2044881e87adec7ba731c1c79be4`.
+The test tree is `decddd848941be7994f47e6ed049d20ac53d6fb4`. Compare these
 with `git rev-parse HEAD:server/src HEAD:server/tests` at the reviewed revision.
 
 | Owner | Structs and enums | Type aliases | Traits | Names removed | Converted to aliases |
