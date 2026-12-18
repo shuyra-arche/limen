@@ -1,5 +1,5 @@
 //! Preflight and publish private Table material under the original joint Turn.
-use super::{Admission, CellPage, PreparedPage, TableError, TableMaterial, TableRecord};
+use super::{CellPage, PreparedPage, TableError, TableMaterial, TableRecord};
 use crate::basis::{
     cell::{Cell, CellId, CellLocator, CellStorage, Error, SlotBody},
     pend::initial::Handle,
@@ -103,7 +103,7 @@ pub fn publish<F: TableFormat>(
             PreparedPage {
                 cell,
                 owner: id,
-                admission: Admission::Open,
+                closed: false,
             },
         );
         Ok(id)

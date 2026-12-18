@@ -79,20 +79,15 @@ pub struct CellPage {
 pub struct PreparedPage {
     cell: Cell,
     owner: TableId,
-    admission: Admission,
-}
-
-enum Admission {
-    Open,
-    Shut,
+    closed: bool,
 }
 
 impl PreparedPage {
     fn check_open(&self) -> Result<(), MaterialError> {
-        match self.admission {
-            Admission::Open => Ok(()),
-            Admission::Shut => Err(Error::Shut.into()),
+        if self.closed {
+            return Err(Error::Shut.into());
         }
+        Ok(())
     }
 }
 
@@ -226,7 +221,7 @@ unsafe impl MmuTableMaterial for CellPage {
     }
 
     fn shut(prepared: &mut PreparedPage) {
-        prepared.admission = Admission::Shut;
+        prepared.closed = true;
     }
 
     fn bytes<'held>(
