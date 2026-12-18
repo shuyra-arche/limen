@@ -39,6 +39,7 @@ mod handle;
 mod lifecycle;
 mod object;
 pub use super::pend::RootIndex as ObjectRoots;
+pub(crate) use object::ObjectKey;
 pub use object::{Directory, ObjectProgress, ObjectSlot, PrivateCage, Published, ReturnedObject};
 pub(super) use object::{DirectoryAppointment, IssueSeal, PublicationSeal};
 mod permit;

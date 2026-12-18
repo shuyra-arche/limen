@@ -70,29 +70,73 @@ impl<T> ReturnCustody for ObjectSlot<T> {
     }
 }
 
-impl<T: Send + 'static> ObjectSlot<T> {
-    pub(in crate::basis) fn plan_resident(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        self.plan(plan);
+/// An issuer can give out an exact resident lookup without the ability to
+/// change its coordinates, manage the publication or take its return.
+pub(crate) struct ObjectKey<T: 'static>(Location<ObjectSlot<T>>);
+
+impl<T> Copy for ObjectKey<T> {}
+impl<T> Clone for ObjectKey<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> PartialEq for ObjectKey<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+impl<T> Eq for ObjectKey<T> {}
+
+impl<T: Send> ObjectKey<T> {
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        self.0.storage.plan(plan);
     }
 
-    pub(in crate::basis) fn resident_at<'a>(
-        &'a self,
+    pub(in crate::basis) fn resident_mut<'a>(
+        self,
         held: &'a mut TurnAccess<'_>,
-        key: RootRef,
-    ) -> Result<&'a T, Error> {
-        self.resident_mut_at(held, key).map(|value| &*value)
-    }
-
-    // An issuer can finish already accepted obligations after the
-    // directory detaches its authority. This is not resident admission.
-    pub(in crate::basis) fn retained_mut_at<'a>(
-        &'a self,
-        held: &'a mut TurnAccess<'_>,
-        key: RootRef,
     ) -> Result<&'a mut T, Error> {
-        match held.access(&self.custody).ok_or(Error::Protection)? {
+        match held
+            .access(&self.0.storage.custody)
+            .ok_or(Error::Protection)?
+        {
+            Outcome::Ready((generation, value)) if *generation == self.0.generation => Ok(value),
+            _ => Err(Error::Gone),
+        }
+    }
+}
+
+impl<T: Send + 'static> ObjectSlot<T> {
+    /// Only the producing group has this original root before installation.
+    pub(in crate::basis) fn object_key(
+        &'static self,
+        original: RootRef,
+    ) -> Result<ObjectKey<T>, Error> {
+        let generation = self.origin.local(original).ok_or(Error::Gone)?;
+        Ok(ObjectKey(Location {
+            storage: self,
+            generation,
+        }))
+    }
+}
+
+impl<T: Send + 'static> Published<T> {
+    pub(in crate::basis) fn object_key(&self) -> ObjectKey<T> {
+        ObjectKey(self.position)
+    }
+
+    /// Only the original issuer can finish accepted obligations after
+    /// detachment, until the material is taken from its return position.
+    pub(in crate::basis) fn retained_mut<'a>(
+        &self,
+        held: &'a mut TurnAccess<'_>,
+    ) -> Result<&'a mut T, Error> {
+        match held
+            .access(&self.position.storage.custody)
+            .ok_or(Error::Protection)?
+        {
             Outcome::Ready((generation, value)) | Outcome::Closing((generation, Some(value)))
-                if self.origin.local(key) == Some(*generation) =>
+                if *generation == self.position.generation =>
             {
                 Ok(value)
             }
@@ -100,21 +144,29 @@ impl<T: Send + 'static> ObjectSlot<T> {
         }
     }
 
-    pub(in crate::basis) fn resident_mut_at<'a>(
-        &'a self,
-        held: &'a mut TurnAccess<'_>,
-        key: RootRef,
-    ) -> Result<&'a mut T, Error> {
-        match held.access(&self.custody).ok_or(Error::Protection)? {
-            Outcome::Ready((generation, value)) if self.origin.local(key) == Some(*generation) => {
-                Ok(value)
+    pub(in crate::basis) fn take_returned_if(
+        &self,
+        ready: impl FnOnce(&T) -> bool,
+    ) -> Result<(ReturnedObject<T>, Option<T>), Error> {
+        self.position.storage.custody.acquire(|state| {
+            let Outcome::Closing((generation, value)) = state else {
+                return Err(Error::Pending);
+            };
+            if *generation != self.position.generation {
+                return Err(Error::Gone);
             }
-            _ => Err(Error::Gone),
-        }
+            if value.as_ref().is_some_and(|value| !ready(value)) {
+                return Err(Error::Pending);
+            }
+            Ok((
+                ReturnedObject {
+                    position: self.position,
+                },
+                value.take(),
+            ))
+        })?
     }
-}
 
-impl<T: Send + 'static> Published<T> {
     pub(in crate::basis) fn plan_custody(&self, plan: &mut TurnPlan<'_, '_>) {
         self.position.storage.plan(plan);
     }
@@ -123,7 +175,7 @@ impl<T: Send + 'static> Published<T> {
         &self,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a T, Error> {
-        self.position.storage.resident_at(held, self.origin())
+        self.object_key().resident_mut(held).map(|value| &*value)
     }
 
     /// Edit only the domain object in the exact protected resident custody.
@@ -133,10 +185,7 @@ impl<T: Send + 'static> Published<T> {
         held: &mut TurnAccess<'_>,
         update: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Error> {
-        self.position
-            .storage
-            .resident_mut_at(held, self.origin())
-            .map(update)
+        self.object_key().resident_mut(held).map(update)
     }
 }
 
@@ -173,33 +222,6 @@ impl<T> ObjectSlot<T> {
             }),
             _ => None,
         })?)
-    }
-
-    pub(in crate::basis) fn take_returned_if(
-        &'static self,
-        original: RootRef,
-        ready: impl FnOnce(&T) -> bool,
-    ) -> Result<(ReturnedObject<T>, Option<T>), Error> {
-        self.custody.acquire(|state| {
-            let Outcome::Closing((generation, value)) = state else {
-                return Err(Error::Pending);
-            };
-            if self.origin.local(original) != Some(*generation) {
-                return Err(Error::Gone);
-            }
-            if value.as_ref().is_some_and(|value| !ready(value)) {
-                return Err(Error::Pending);
-            }
-            Ok((
-                ReturnedObject {
-                    position: Location {
-                        storage: self,
-                        generation: *generation,
-                    },
-                },
-                value.take(),
-            ))
-        })?
     }
 
     pub(super) fn is_returned(&self, generation: Generation) -> Result<bool, Error> {

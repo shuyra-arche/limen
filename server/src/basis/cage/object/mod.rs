@@ -9,6 +9,7 @@ mod custody;
 mod publication;
 mod retirement;
 
+pub(crate) use custody::ObjectKey;
 pub use custody::ObjectSlot;
 use custody::ReturnCustody;
 pub(in crate::basis) use publication::{IssueSeal, PublicationSeal};

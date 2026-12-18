@@ -491,19 +491,16 @@ fn one_local_generation_cannot_identify_another_object_or_a_later_return() {
         .publish_cage(space(), second, Slow)
         .unwrap();
     let right_id = right.reference().unwrap();
+    let left_key = first.object_key(left.origin()).unwrap();
+    assert!(left_key == left.object_key());
+    assert!(left_key != right.object_key());
     let mut work = TurnWorkspace::<2>::new();
     let mut plan = work.plan();
     left.plan_custody(&mut plan);
     right.plan_custody(&mut plan);
     plan.acquire(Slow, |held| {
-        assert!(matches!(
-            first.resident_at(held, right.origin()),
-            Err(Error::Gone)
-        ));
-        assert!(matches!(
-            second.retained_mut_at(held, left.origin()),
-            Err(Error::Gone)
-        ));
+        assert!(matches!(first.object_key(right.origin()), Err(Error::Gone)));
+        assert!(matches!(second.object_key(left.origin()), Err(Error::Gone)));
         assert!(right.resident(held).unwrap().reference() == right_id);
     })
     .unwrap();
@@ -513,9 +510,16 @@ fn one_local_generation_cannot_identify_another_object_or_a_later_return() {
     assert!(second.returned().unwrap().is_none());
     assert!(right.reference().unwrap() == right_id);
     let stale = first.returned().unwrap().unwrap();
+    let mut plan = work.plan();
+    left_key.plan(&mut plan);
+    plan.acquire(Slow, |held| {
+        assert!(matches!(left_key.resident_mut(held), Err(Error::Gone)));
+        assert!(left.retained_mut(held).is_ok());
+    })
+    .unwrap();
     assert!(matches!(
-        first.take_returned_if(right.origin(), |_| panic!("foreign object")),
-        Err(Error::Gone)
+        left.take_returned_if(|_| false),
+        Err(Error::Pending)
     ));
     let returned = stale.take().unwrap();
     stale.retire(Slow).unwrap();
@@ -525,10 +529,22 @@ fn one_local_generation_cannot_identify_another_object_or_a_later_return() {
         .unwrap();
     let fresh_id = replacement.reference().unwrap();
     assert!(fresh_id != returned.reference());
+    let mut plan = work.plan();
+    left_key.plan(&mut plan);
+    plan.acquire(Slow, |held| {
+        assert!(matches!(left_key.resident_mut(held), Err(Error::Gone)));
+        assert!(matches!(left.retained_mut(held), Err(Error::Gone)));
+        assert!(replacement.resident(held).unwrap().reference() == fresh_id);
+    })
+    .unwrap();
     assert!(left.revoke(Slow).is_err());
     assert_eq!(left.advance(Slow), Err(Error::Gone));
     replacement.revoke(Slow).unwrap();
     assert_eq!(replacement.advance(Slow), Ok(ObjectProgress::Detached));
+    assert!(matches!(
+        left.take_returned_if(|_| panic!("later return")),
+        Err(Error::Gone)
+    ));
     assert!(matches!(stale.take(), Err(Error::Gone)));
     assert_eq!(stale.retire(Slow), Err(Error::Gone));
     let fresh = first.returned().unwrap().unwrap();
