@@ -508,10 +508,16 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
         }
         Step::Deliver => {
             let leave = LEAVE.acquire(|s| s.unwrap()).unwrap();
-            let r = Stopped::discover(&exec.units, &exec.room, &exec.dispatchers, leave)
-                .unwrap()
-                .deliver_peer(slot, smp::fault_sign(), Fast);
+            let stopped =
+                Stopped::discover(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
+            let r = stopped.deliver_peer(slot, smp::fault_sign(), Fast);
             if let Ok(attempt) = r {
+                // Replaying this leave must reuse its notice and cannot
+                // reserve another request, holding use or queue cell.
+                assert_eq!(
+                    stopped.deliver_peer(slot, smp::fault_sign(), Fast),
+                    Ok(attempt)
+                );
                 let previous = LAST_DELIVERED
                     .acquire(|old| old.replace(leave.unit()))
                     .unwrap();
@@ -526,7 +532,9 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
             let stopped =
                 Stopped::discover(&exec.units, &exec.room, &exec.dispatchers, original).unwrap();
+            let attempt = ORIGINAL.request_for(original.unit()).unwrap().unwrap();
             stopped.arm(smp::fault_sign()).unwrap();
+            assert_eq!(ORIGINAL.request_for(original.unit()), Ok(Some(attempt)));
         }
         Step::Redeliver => {
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
@@ -540,6 +548,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                     Err(fault_protocol::Error::Gone)
                 );
                 assert_eq!(ORIGINAL.request(), Ok(Some(successor)));
+                assert_eq!(ORIGINAL.request_for(original.unit()), Ok(Some(successor)));
             }
             RESULT
                 .acquire(|s| assert!(s.replace(next).is_none()))
@@ -600,7 +609,9 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 assert_eq!(exec.dispatchers.pending_leave(), Ok(None));
                 assert_eq!(ORIGINAL.request(), Ok(Some(attempt)));
             }
+            let attempt = ORIGINAL.request_for(original.unit()).unwrap().unwrap();
             let next = parked.resume(&exec.dispatchers, smp::fault_sign()).unwrap();
+            assert_eq!(ORIGINAL.request_for(original.unit()), Ok(Some(attempt)));
             assert_eq!(ORIGINAL.restoring(), Ok(None));
             if let Some(value) = expected {
                 let next = next.expect("original frame re-entered");
@@ -617,6 +628,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, next).unwrap();
                 ending::finish_end(&exec.units, &exec.room, next.unit()).unwrap();
                 assert_eq!(exec.units.reap(next.unit()), Ok(End::Returned { value }));
+                assert_eq!(ORIGINAL.request_for(next.unit()), Ok(None));
                 LEAVE.acquire(|s| s.take().unwrap()).unwrap();
                 if let Some(cage) = USER_OWNER.acquire(Option::take).unwrap() {
                     cage.begin_close().unwrap();
@@ -1014,7 +1026,7 @@ pub(super) fn check(
         });
     }
     metal::boot::treaty::write(
-        "PASS fault-continuation original-leave=1 wait=1 early-expiry-denied=1 cancellation=1 stale-wake-denied=1 original-instruction=1 deadline=1 retry=1 full-preserves-attempt=1 publish-before-arm=1 foreign-sign-denied=1\n",
+        "PASS fault-continuation original-leave=1 wait=1 early-expiry-denied=1 cancellation=1 stale-wake-denied=1 original-instruction=1 deadline=1 retry=1 full-preserves-attempt=1 publish-before-arm=1 foreign-sign-denied=1 replay=1 notice-terms=1\n",
     );
     smp::fault_work(Step::Start(nest, peer.0, peer.1, previous, page + 8));
     assert_eq!(deliver(), Err(fault_protocol::Error::Gone));

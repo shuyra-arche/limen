@@ -146,9 +146,12 @@ fn end_stopped(
                         return Err(Error::Busy);
                     }
                 }
+                let span = state.span();
+                let deadline = state.deadline();
+                let request = state.notice().map(|notice| notice.attempt().request);
                 let end = if phase != Lifecycle::Living {
                     End::Cancelled
-                } else if source_shut(held, binding, state.span)? {
+                } else if source_shut(held, binding, span)? {
                     fault_end(report, FaultReason::SourceShut)
                 } else if let Some(last) = rejected {
                     // Delivery may have failed before the final Turn. A
@@ -156,26 +159,25 @@ fn end_stopped(
                     // when selecting a permanent reason for this access.
                     let terms = RecoveryAddress {
                         deck: binding,
-                        span: state.span,
+                        span,
                         address: limen_treaty::model::NestAddress::new(report.address.get()),
                         access: nest::recovery::fault::access(report.cause),
                     };
                     let nest = held.access(binding.state()).expect("original Nest");
                     let (_, extent, _) = nest.checked_recovery_extent(terms)?;
                     nest.check_fault_position(terms, extent.range)?;
-                    let reason =
-                        if last.clock.sample().ok_or(Error::Timing)?.count() >= state.deadline {
-                            FaultReason::TimedOut
-                        } else if last.error == Error::Timing {
-                            return Err(Error::Timing);
-                        } else {
-                            FaultReason::DeliveryUnavailable
-                        };
+                    let reason = if last.clock.sample().ok_or(Error::Timing)?.count() >= deadline {
+                        FaultReason::TimedOut
+                    } else if last.error == Error::Timing {
+                        return Err(Error::Timing);
+                    } else {
+                        FaultReason::DeliveryUnavailable
+                    };
                     fault_end(report, reason)
                 } else {
                     End::Cancelled
                 };
-                (end, state.notice().map(|notice| notice.attempt().request))
+                (end, request)
             }
         };
         let (units, room) = held

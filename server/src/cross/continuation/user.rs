@@ -227,7 +227,10 @@ pub(in crate::cross) fn run(
                     })
             {
                 if let Some(source) = source
-                    && !matches!(source.delivered(running.occupancy), Ok(None))
+                    && !matches!(
+                        source.delivery(running.occupancy),
+                        Ok(core::ops::ControlFlow::Continue(_))
+                    )
                 {
                     // This one prepaid attempt already owns a receipt. The
                     // regular End path settles it, not a second fault.
