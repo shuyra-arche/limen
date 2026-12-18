@@ -36,11 +36,24 @@ pub struct HeldAt {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SlotObservation {
-    pub held: HeldAt,
+pub struct SlotObservation<Slot = HeldAt> {
+    pub held: Slot,
     pub range: PageRange,
     pub cell: CellId,
     pub physical: PhysicalRange,
+}
+
+impl SlotObservation<Key<()>> {
+    /// A completed conversion shares the Flat across all its Slots. The
+    /// inserted range supplies the start for the public projection.
+    pub(super) fn observe(self, flat: FlatId) -> SlotObservation {
+        SlotObservation {
+            held: HeldAt::at(flat, (self.range.start(), self.held)),
+            range: self.range,
+            cell: self.cell,
+            physical: self.physical,
+        }
+    }
 }
 
 impl HeldAt {
@@ -115,13 +128,13 @@ impl super::State {
         turn: super::TurnScope<'_>,
         range: PageRange,
         cell: Cell,
-    ) -> SlotObservation {
+    ) -> SlotObservation<Key<()>> {
         let insertion = self
             .prepare(turn, range)
             .expect("preflighted replacement coverage");
         let (id, physical) = (cell.id(), cell.physical());
         SlotObservation {
-            held: self.publish(turn, insertion, cell),
+            held: self.publish(turn, insertion, cell).key.local(),
             range,
             cell: id,
             physical,

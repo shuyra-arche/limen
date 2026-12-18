@@ -550,6 +550,35 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
                 assert_ne!(key.1, previous.1);
                 assert_eq!(allocation_at(source, id, part.physical), None);
             }
+            // The public projection carries both starts. Neither an altered
+            // start nor a different generation at the same offset can clear
+            // a result, even after the original output has been replaced.
+            let mut wrong = split_outputs;
+            wrong[1].held.start = start;
+            assert_eq!(
+                split_receipt.acknowledge(ConversionReceipt::Split {
+                    original,
+                    outputs: wrong
+                }),
+                Err(flat::Error::Scope)
+            );
+            wrong = split_outputs;
+            wrong[0].held = output.held;
+            assert_eq!(
+                split_receipt.acknowledge(ConversionReceipt::Split {
+                    original,
+                    outputs: wrong
+                }),
+                Err(flat::Error::Scope)
+            );
+            assert_eq!(split_receipt.observe(), Ok(Some(split)));
+            assert_eq!(
+                merge_receipt.acknowledge(ConversionReceipt::Merge {
+                    originals,
+                    output: flat::SlotObservation { held, ..output }
+                }),
+                Err(flat::Error::Scope)
+            );
             assert_eq!(merge_receipt.acknowledge(split), Err(flat::Error::Scope));
             assert_eq!(merge_receipt.observe(), Ok(Some(merged)));
             assert_eq!(
@@ -643,6 +672,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         }
         assert_eq!(split_receipt.observe(), Ok(Some(split)));
         split_receipt.acknowledge(split).unwrap();
+        assert_eq!(split_receipt.acknowledge(split), Err(flat::Error::Scope));
         assert_eq!(
             flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
             Err(flat::Error::Gone)

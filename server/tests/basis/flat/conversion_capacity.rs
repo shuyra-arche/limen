@@ -288,6 +288,17 @@ pub(crate) fn check(boot: &Boot<'_>) {
         converted(input, false);
     }
     assert_eq!(allowance.balance(), Ok(charged));
+    // All thirty-two transient outputs and every source are gone. Both
+    // directions must still reproduce the exact scoped public positions.
+    assert_eq!(
+        flat.split_many(source, &cuts, outputs, split, &SPLIT, Fast),
+        Ok(split_receipt)
+    );
+    assert_eq!(
+        flat.merge_many(inputs, slots[SLOTS - 1], merge, &MERGE, Fast),
+        Ok(merged)
+    );
+    assert_eq!(allowance.balance(), Ok(charged));
     SPLIT.acknowledge(split_receipt).unwrap();
     MERGE.acknowledge(merged).unwrap();
     flat.begin_delete(delete, Fast).unwrap();

@@ -41,7 +41,7 @@ impl ConversionSource {
         Ok(self.control.plan(plan)?)
     }
 
-    /// Every output preserves the Flat namespace. The checked round owns
+    /// The result preserves one Flat namespace. The checked round owns
     /// the Cell namespace, even after both original positions are reused.
     fn history(self) -> RecordedInput {
         RecordedInput {
@@ -70,30 +70,30 @@ impl RecordedInput {
 /// The prepaid position retains their exact requests and maintenance
 /// boundaries until acknowledgement, even after all inputs have left.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConversionReceipt<const N: usize = 2, Original = HeldAt> {
+pub enum ConversionReceipt<const N: usize = 2, Original = HeldAt, Output = SlotObservation> {
     Split {
         original: Original,
-        outputs: [SlotObservation; N],
+        outputs: [Output; N],
     },
     Merge {
         originals: [Original; N],
-        output: SlotObservation,
+        output: Output,
     },
 }
 
-type History<const N: usize> = ConversionReceipt<N, RecordedInput>;
-type Position<const N: usize> = Option<(HoldingIdentity, History<N>)>;
+type History<const N: usize> = ConversionReceipt<N, RecordedInput, SlotObservation<Key<()>>>;
+type Position<const N: usize> = Option<(FlatId, HoldingIdentity, History<N>)>;
 
 impl<const N: usize> History<N> {
-    fn receipt(&self) -> ConversionReceipt<N> {
+    fn receipt(&self, flat: FlatId) -> ConversionReceipt<N> {
         match self {
             Self::Split { original, outputs } => ConversionReceipt::Split {
-                original: HeldAt::at(outputs[0].held.flat(), original.held),
-                outputs: *outputs,
+                original: HeldAt::at(flat, original.held),
+                outputs: array::from_fn(|i| outputs[i].observe(flat)),
             },
             Self::Merge { originals, output } => ConversionReceipt::Merge {
-                originals: array::from_fn(|i| HeldAt::at(output.held.flat(), originals[i].held)),
-                output: *output,
+                originals: array::from_fn(|i| HeldAt::at(flat, originals[i].held)),
+                output: output.observe(flat),
             },
         }
     }
@@ -102,6 +102,7 @@ impl<const N: usize> History<N> {
     // cuts. Each output Cell names its supplied storage, even after reuse.
     fn matches_split(
         &self,
+        flat: FlatId,
         source: ConversionSource,
         cuts: &[PageOffset],
         slots: &[&CellStorage; N],
@@ -109,18 +110,23 @@ impl<const N: usize> History<N> {
         let Self::Split { original, outputs } = self else {
             return false;
         };
-        original.matches(outputs[0].held.flat(), &source)
+        original.matches(flat, &source)
             && cuts
                 .iter()
                 .copied()
-                .eq(outputs.iter().skip(1).map(|part| part.held.start))
+                .eq(outputs.iter().skip(1).map(|part| part.range.start()))
             && outputs
                 .iter()
                 .zip(slots)
                 .all(|(part, slot)| part.cell.names_storage(slot))
     }
 
-    fn matches_merge(&self, sources: &[ConversionSource; N], slot: &CellStorage) -> bool {
+    fn matches_merge(
+        &self,
+        flat: FlatId,
+        sources: &[ConversionSource; N],
+        slot: &CellStorage,
+    ) -> bool {
         let Self::Merge { originals, output } = self else {
             return false;
         };
@@ -128,7 +134,7 @@ impl<const N: usize> History<N> {
             && originals
                 .iter()
                 .zip(sources)
-                .all(|(original, source)| original.matches(output.held.flat(), source))
+                .all(|(original, source)| original.matches(flat, source))
     }
 }
 
@@ -142,16 +148,18 @@ impl<const N: usize> FlatConversion<N> {
     }
 
     pub fn observe(&self) -> Result<Option<ConversionReceipt<N>>, Error> {
-        Ok(self
-            .0
-            .acquire(|result| result.as_ref().map(|(_, history)| history.receipt()))?)
+        Ok(self.0.acquire(|result| {
+            result
+                .as_ref()
+                .map(|(flat, _, history)| history.receipt(*flat))
+        })?)
     }
 
     pub fn acknowledge(&self, original: ConversionReceipt<N>) -> Result<(), Error> {
         self.0.acquire(|result| {
             if result
                 .as_ref()
-                .is_none_or(|(_, history)| history.receipt() != original)
+                .is_none_or(|(flat, _, history)| history.receipt(*flat) != original)
             {
                 return Err(Error::Scope);
             }
@@ -167,12 +175,12 @@ impl<const N: usize> FlatConversion<N> {
     fn original(
         position: &Position<N>,
         authority: HoldingIdentity,
-        matches: impl FnOnce(&History<N>) -> bool,
+        matches: impl FnOnce(FlatId, &History<N>) -> bool,
     ) -> Result<Option<ConversionReceipt<N>>, Error> {
         match position {
             None => Ok(None),
-            Some((grant, history)) if *grant == authority && matches(history) => {
-                Ok(Some(history.receipt()))
+            Some((flat, grant, history)) if *grant == authority && matches(*flat, history) => {
+                Ok(Some(history.receipt(*flat)))
             }
             Some(_) => Err(Error::Conflict),
         }
@@ -181,7 +189,7 @@ impl<const N: usize> FlatConversion<N> {
     fn replay(
         &self,
         authority: HoldingIdentity,
-        matches: impl FnOnce(&History<N>) -> bool,
+        matches: impl FnOnce(FlatId, &History<N>) -> bool,
     ) -> Result<Option<ConversionReceipt<N>>, Error> {
         self.0
             .acquire(|position| Self::original(position, authority, matches))?
@@ -191,7 +199,7 @@ impl<const N: usize> FlatConversion<N> {
         &self,
         held: &mut TurnAccess<'_>,
         authority: HoldingIdentity,
-        matches: impl FnOnce(&History<N>) -> bool,
+        matches: impl FnOnce(FlatId, &History<N>) -> bool,
     ) -> Result<Option<ConversionReceipt<N>>, Error> {
         Self::original(
             held.access(&self.0).expect("original conversion result"),
@@ -203,12 +211,13 @@ impl<const N: usize> FlatConversion<N> {
     fn finish(
         &self,
         held: &mut TurnAccess<'_>,
+        flat: FlatId,
         authority: HoldingIdentity,
         history: History<N>,
     ) -> ConversionReceipt<N> {
         let result = held.access(&self.0).expect("original conversion result");
         assert!(result.is_none());
-        result.insert((authority, history)).1.receipt()
+        result.insert((flat, authority, history)).2.receipt(flat)
     }
 }
 
@@ -251,7 +260,7 @@ impl Flat {
             return Err(Error::Scope);
         }
         let grant = authority.identity();
-        let matches = |done: &History<N>| done.matches_split(source, cuts, &outputs);
+        let matches = |flat, done: &History<N>| done.matches_split(flat, source, cuts, &outputs);
         replay_attempt(
             || receipt.replay(grant, matches),
             || {
@@ -345,6 +354,7 @@ impl Flat {
                     });
                     Ok(receipt.finish(
                         held,
+                        self.id,
                         grant,
                         History::Split {
                             original: source.history(),
@@ -385,7 +395,7 @@ impl Flat {
             return Err(Error::Scope);
         }
         let grant = authority.identity();
-        let matches = |done: &History<N>| done.matches_merge(&sources, output);
+        let matches = |flat, done: &History<N>| done.matches_merge(flat, &sources, output);
         replay_attempt(
             || receipt.replay(grant, matches),
             || {
@@ -489,6 +499,7 @@ impl Flat {
                         .publish_replacement(turn, range, cell);
                     Ok(receipt.finish(
                         held,
+                        self.id,
                         grant,
                         History::Merge {
                             originals: sources.map(ConversionSource::history),

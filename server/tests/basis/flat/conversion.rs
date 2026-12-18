@@ -16,8 +16,8 @@ pub(crate) fn interleave_split(
 ) -> Result<ConversionReceipt, Error> {
     replay_attempt(
         || {
-            receipt.replay(authority.identity(), |done| {
-                done.matches_split(source, &[cut], &outputs)
+            receipt.replay(authority.identity(), |id, done| {
+                done.matches_split(id, source, &[cut], &outputs)
             })
         },
         || {
@@ -38,8 +38,8 @@ pub(crate) fn interleave_merge(
 ) -> Result<ConversionReceipt, Error> {
     replay_attempt(
         || {
-            receipt.replay(authority.identity(), |done| {
-                done.matches_merge(&sources, output)
+            receipt.replay(authority.identity(), |id, done| {
+                done.matches_merge(id, &sources, output)
             })
         },
         || {
