@@ -1,5 +1,5 @@
 //! A Link keeps its Deck alive, even while either gate is closed.
-use super::{Error, LinkId};
+use super::{Error, LinkId, Phase};
 use crate::{
     basis::nest::{
         PierId, QualificationId,
@@ -39,15 +39,29 @@ fn close_rechecks_both_original_endpoints_before_touching_a_reused_position() {
                 let mut foreign = id;
                 foreign.source.slot = NonZeroUsize::new(12).unwrap();
                 assert_eq!(state.close_link(slot, foreign), Err(Error::Gone));
+                let (_, phase, mut attached) = state.retained_links(deck).unwrap();
+                assert_eq!(phase, Phase::Living);
+                assert_eq!(attached.next(), Some(id));
+                assert_eq!(attached.next(), None);
                 assert!(!state.link(id).unwrap().2);
                 (deck, other, id, slot)
             })
             .unwrap();
         nest.close_deck(first).unwrap();
+        nest.state
+            .acquire(|state| {
+                let (_, phase, mut attached) = state.retained_links(first).unwrap();
+                assert_eq!(phase, Phase::Closing);
+                assert_eq!(attached.next(), Some(id));
+                assert_eq!(attached.next(), None);
+            })
+            .unwrap();
         assert_eq!(nest.retire_empty_deck(first), Err(Error::Busy));
         nest.state
             .acquire(|state| {
                 assert!(state.link(id).unwrap().2);
+                // Draining rejects even a stale attempt before walking the Links.
+                assert_eq!(state.retained_links(first).err(), Some(Error::Shut));
                 state.detach_link(slot, id);
             })
             .unwrap();
@@ -68,6 +82,8 @@ fn close_rechecks_both_original_endpoints_before_touching_a_reused_position() {
                 // The same numeric Deck slot, Pier and source generation are insufficient.
                 assert_eq!(state.close_link(slot, id), Err(Error::Gone));
                 assert!(!state.link(next).unwrap().2);
+                assert_eq!(state.retained_links(first).err(), Some(Error::Gone));
+                assert_eq!(state.retained_links(replacement).unwrap().1, Phase::Living);
                 state.detach_link(slot, next);
                 let successor = LinkId {
                     generation: Generation::next(Some(next.generation)).unwrap(),
@@ -126,6 +142,17 @@ fn parent_closure_covers_every_link_without_overwriting_individual_requests() {
         assert_eq!(nest.retire_empty_deck(first), Err(Error::State));
         nest.close_deck(first).unwrap();
         nest.close_deck(first).unwrap();
+        nest.state
+            .acquire(|state| {
+                let (_, phase, attached) = state.retained_links(first).unwrap();
+                assert_eq!(phase, Phase::Closing);
+                assert!(attached.eq(links.into_iter().rev().map(|(_, id)| id)));
+                assert_eq!(
+                    state.retained_links(peer.1.deck()).unwrap().1,
+                    Phase::Living
+                );
+            })
+            .unwrap();
         assert_eq!(nest.retire_empty_deck(first), Err(Error::Busy));
         nest.state
             .acquire(|state| {

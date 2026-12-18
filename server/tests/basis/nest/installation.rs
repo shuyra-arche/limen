@@ -18,7 +18,17 @@ pub fn check_replaced_binding(old: Binding, current: Binding) {
     assert!(old != current);
     assert_ne!(old.link(), current.link());
     assert_eq!(old.native(), Err(Error::Gone));
-    assert!(current.native().unwrap().is_current());
+    let native = current.native().unwrap();
+    assert!(native.is_current());
+    let mut work = super::TurnWorkspace::<3>::new();
+    let mut plan = work.plan();
+    current.plan(&mut plan).unwrap();
+    plan.acquire(Fast, |held| {
+        assert_eq!(old.check_admission(held), Err(Error::Gone));
+        assert_eq!(old.check_execution(held), Err(Error::Gone));
+        assert_eq!(current.check_admission(held), Ok(native));
+        assert_eq!(current.check_execution(held), Ok(native));
+    }).unwrap();
 }
 
 pub fn check_unchanged_binding(old: Binding, current: Binding) {

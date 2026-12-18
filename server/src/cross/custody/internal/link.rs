@@ -6,7 +6,7 @@ use {
         basis::{
             cell::table::CellPage,
             nest::{
-                DeckId, DeckPermit, Error, LinkId, NestStorage, Phase, PierId, PreparedSeat,
+                DeckId, DeckPermit, Error, LinkId, Nest, NestStorage, Phase, PierId, PreparedSeat,
                 ProjectRequest, ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput,
                 ViewId, ViewProgress,
             },
@@ -55,6 +55,28 @@ pub(super) struct SourceState {
     pub(super) peers: &'static mut [Option<&'static Peer>],
     pub(super) boot_words: Option<&'static metal::memory::mmu::internal::BootWords>,
 }
+
+impl SourceState {
+    fn native(&self, admitting: bool) -> Result<Context, Error> {
+        let native = match self.residence {
+            Residence::Installed(native) => native,
+            _ => return Err(Error::Scope),
+        };
+        if let Some((peer, native)) = self
+            .peers
+            .iter()
+            .flatten()
+            .find_map(|&peer| peer.native_here().map(|n| (peer, n)))
+        {
+            if admitting && peer.closing() {
+                return Err(Error::Shut);
+            }
+            return Ok(native);
+        }
+        Ok(native)
+    }
+}
+
 /// The permanent source slot uses its original Turn for generation and handoff.
 /// No native material or return position is stored in the logical Nest.
 pub struct Source {
@@ -289,23 +311,7 @@ impl Binding {
         held: &mut TurnAccess<'_>,
         admitting: bool,
     ) -> Result<Context, Error> {
-        let state = self.state(held)?;
-        let native = match state.residence {
-            Residence::Installed(native) => native,
-            _ => return Err(Error::Scope),
-        };
-        if let Some((peer, native)) = state
-            .peers
-            .iter()
-            .flatten()
-            .find_map(|&peer| peer.native_here().map(|n| (peer, n)))
-        {
-            if admitting && peer.closing() {
-                return Err(Error::Shut);
-            }
-            return Ok(native);
-        }
-        Ok(native)
+        self.state(held)?.native(admitting)
     }
     pub(crate) fn native(self) -> Result<Context, Error> {
         let mut space = TurnWorkspace::<3>::new();
@@ -313,14 +319,33 @@ impl Binding {
         self.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| self.native_held(held, false))?
     }
-    pub(crate) fn check_retained(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.logical.check_retained(held)?;
-        self.state(held)?;
-        held.access(self.logical.state())
-            .expect("Nest")
-            .link(self.link())?;
-        Ok(())
+    // All three positions stay protected through the caller's decision.
+    // Sample the stable gate before borrowing the other two together, but
+    // report its refusal only after the exact logical and native identities.
+    fn attached<'a>(
+        self,
+        held: &'a mut TurnAccess<'_>,
+        accepts: impl FnOnce(&Nest) -> bool,
+    ) -> Result<(&'a mut crate::basis::nest::State, &'a SourceState), Error> {
+        let qualified = self.qualification().is_open(held);
+        let (state, slot) = held
+            .access_pair(self.logical.state(), &self.source.storage.state)
+            .expect("original Nest and source");
+        let source = {
+            let (parent, phase, mut links) = state.retained_links(self.deck())?;
+            let source = self.current(slot)?;
+            let original = self.link();
+            if !links.any(|id| id == original) {
+                return Err(Error::Gone);
+            }
+            if phase != Phase::Living || !accepts(parent) || !qualified {
+                return Err(Error::Shut);
+            }
+            source
+        };
+        Ok((state, source))
     }
+
     pub(crate) fn boot_words(
         self,
         held: &mut TurnAccess<'_>,
@@ -329,31 +354,24 @@ impl Binding {
     }
 
     pub(crate) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.check_retained(held)?;
-        self.logical.check_open(held)?;
-        self.qualification().check_open(held)
+        self.attached(held, Nest::is_open).map(|_| ())
     }
     pub(crate) fn check_continuation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.check_retained(held)?;
-        self.logical.check_continuation(held)?;
-        self.qualification().check_open(held)
+        self.attached(held, Nest::allows_continuation).map(|_| ())
     }
 
     pub(crate) fn check_admission(self, held: &mut TurnAccess<'_>) -> Result<Context, Error> {
-        self.check_open(held)?;
-        self.current_held(held)
+        self.current_held(held, Nest::is_open)
     }
 
     pub(crate) fn check_execution(self, held: &mut TurnAccess<'_>) -> Result<Context, Error> {
-        self.check_continuation(held)?;
-        self.current_held(held)
+        self.current_held(held, Nest::allows_continuation)
     }
 
     /// The exact published peer may be prepared before its hardware root
     /// is current. The original Source and Nest retain both associations.
     pub(crate) fn check_peer(self, held: &mut TurnAccess<'_>, peer: &Peer) -> Result<(), Error> {
-        self.check_continuation(held)?;
-        let native = self.state(held)?;
+        let (state, native) = self.attached(held, Nest::allows_continuation)?;
         if !matches!(native.residence, Residence::Installed(_))
             || !native
                 .peers
@@ -366,34 +384,30 @@ impl Binding {
         if peer.closing() || peer.returned() {
             return Err(Error::Shut);
         }
-        held.access(self.logical.state())
-            .expect("Nest")
-            .check_shared_dispatch(self.deck())
+        state.check_shared_dispatch(self.deck())
     }
 
-    fn current_held(self, held: &mut TurnAccess<'_>) -> Result<Context, Error> {
-        let (fixed, shared) = {
-            let state = self.state(held)?;
-            let Residence::Installed(native) = state.residence else {
-                return Err(Error::Scope);
-            };
-            (
-                native.root().is_none(),
-                state.peers.iter().flatten().any(|peer| !peer.returned()),
-            )
+    fn current_held(
+        self,
+        held: &mut TurnAccess<'_>,
+        accepts: impl FnOnce(&Nest) -> bool,
+    ) -> Result<Context, Error> {
+        let (state, source) = self.attached(held, accepts)?;
+        let Residence::Installed(native) = source.residence else {
+            return Err(Error::Scope);
         };
-        if fixed {
-            self.logical.check_open(held)?;
+        let fixed = native.root().is_none();
+        if fixed && !state.nest(self.deck().nest())?.is_open() {
+            return Err(Error::Shut);
         }
-        let state = held.access(self.logical.state()).expect("Nest");
-        state.link(self.link())?;
+        let shared = source.peers.iter().flatten().any(|peer| !peer.returned());
         // Only these actual native paths require every retained view to be
         // stable before dispatch. Ordinary independent admission keeps its
         // original per-view checks and their error contract.
         if fixed || shared {
             state.check_shared_dispatch(self.deck())?;
         }
-        let native = self.native_held(held, true)?;
+        let native = source.native(true)?;
         if !native.is_current() {
             return Err(Error::Scope);
         }

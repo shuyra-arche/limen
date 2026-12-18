@@ -144,8 +144,11 @@ impl Nest {
     pub(crate) fn window(&self) -> Option<NestRange> {
         self.domain
     }
-    fn allows_continuation(&self) -> bool {
-        self.phase == Phase::Living || (self.phase == Phase::Closing && self.domain.is_none())
+    pub(crate) fn is_open(&self) -> bool {
+        self.phase == Phase::Living
+    }
+    pub(crate) fn allows_continuation(&self) -> bool {
+        self.is_open() || (self.phase == Phase::Closing && self.domain.is_none())
     }
     pub(crate) fn close(&mut self) {
         self.phase.close();

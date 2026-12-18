@@ -224,9 +224,7 @@ impl DeckId {
 
     pub(crate) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = held.access(self.state()).expect("original Nest protection");
-        if state.nest(self.nest())?.phase != Phase::Living
-            || state.deck(self)?.phase() != Phase::Living
-        {
+        if !state.nest(self.nest())?.is_open() || state.deck(self)?.phase() != Phase::Living {
             return Err(Error::Shut);
         }
         Ok(())
@@ -244,15 +242,5 @@ impl DeckId {
         } else {
             Err(Error::Shut)
         }
-    }
-
-    pub(crate) fn check_retained(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let state = held.access(self.state()).expect("original Nest protection");
-        if state.nest(self.nest())?.phase == Phase::Draining
-            || state.deck(self)?.phase() == Phase::Draining
-        {
-            return Err(Error::Shut);
-        }
-        Ok(())
     }
 }

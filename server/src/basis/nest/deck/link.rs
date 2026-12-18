@@ -3,7 +3,7 @@
 use super::{DeckId, Error, Phase};
 use crate::{
     basis::{
-        nest::{LinkId, PierId, State},
+        nest::{LinkId, Nest, PierId, State},
         pend::{RegisteredUse, Registration},
     },
     utils::{
@@ -50,11 +50,18 @@ impl State {
         &self,
         id: DeckId,
     ) -> Result<impl Iterator<Item = (Slot, LinkId, &Link, bool)>, Error> {
-        let deck = self.deck(id)?;
+        Ok(self.follow_links(id, self.deck(id)?))
+    }
+
+    fn follow_links<'a>(
+        &'a self,
+        id: DeckId,
+        deck: &'a super::Deck,
+    ) -> impl Iterator<Item = (Slot, LinkId, &'a Link, bool)> + 'a {
         let closed = deck.phase != Phase::Living;
         let mut cursor = deck.links.head();
         let links = &self.decks.links;
-        Ok(core::iter::from_fn(move || {
+        core::iter::from_fn(move || {
             let slot = cursor?;
             let original = &links[slot];
             cursor = original.links.next;
@@ -64,7 +71,26 @@ impl State {
                 original,
                 closed || original.close_requested,
             ))
-        }))
+        })
+    }
+
+    /// Reject draining owners first. Preserve the exact parent and Deck
+    /// gates while the source checks its own generation. A stale source
+    /// need not walk the Link list at all.
+    pub(crate) fn retained_links(
+        &self,
+        id: DeckId,
+    ) -> Result<(&Nest, Phase, impl Iterator<Item = LinkId> + '_), Error> {
+        let parent = self.nest(id.nest())?;
+        if parent.phase == Phase::Draining {
+            return Err(Error::Shut);
+        }
+        let deck = self.decks.records.get(id.local()).ok_or(Error::Gone)?;
+        if deck.phase == Phase::Draining {
+            return Err(Error::Shut);
+        }
+        let links = self.follow_links(id, deck).map(|(_, link, _, _)| link);
+        Ok((parent, deck.phase, links))
     }
 
     pub(crate) fn link(&self, id: LinkId) -> Result<(Slot, &Link, bool), Error> {
