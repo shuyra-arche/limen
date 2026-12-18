@@ -1327,9 +1327,11 @@ fn check_group_refuses_a_missing_repeated_reversed_or_spent_prefix_without_an_ed
     right.plan(&mut plan).unwrap();
     plan.acquire(TurnMode::Fast, |held| {
         let a = left.prepare_use(held, target(0)).unwrap();
-        let b = left.prepare_use_after(held, target(1), 1).unwrap();
-        let repeated = left.prepare_use(held, target(1)).unwrap();
         let peer = right.prepare_use(held, target(1)).unwrap();
+        let b = left
+            .prepare_use_after(held, target(1), [&a, &peer].into_iter())
+            .unwrap();
+        let repeated = left.prepare_use(held, target(1)).unwrap();
         // A different branch on the same pool cannot supply the missing prefix.
         for bad in [[&peer, &b], [&a, &repeated], [&b, &a]] {
             assert_eq!(

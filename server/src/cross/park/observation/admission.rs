@@ -9,7 +9,7 @@ use crate::{
         cell::CareObservation,
         copy::{Permit, QueueId},
         nest::{DeckOperation, DeckPermit, view::ViewAdmission},
-        pend::{self, HoldingAccess, PreparedUse, ShutBranch, ShutPermit, UseTarget},
+        pend::{HoldingAccess, PreparedUse, ShutBranch, ShutPermit, UseTarget},
         sign::{SignPermit, WaitOutcome},
         unit::{UnitId, UnitPermit, UnitRights},
     },
@@ -38,48 +38,19 @@ pub(in crate::cross::park) enum Pending {
     Cell(CareObservation),
 }
 
-enum Granted {
-    Trusted,
-    Listen(HoldingAccess<SignPermit>),
-    Copy(HoldingAccess<Permit>),
-    Inspect(HoldingAccess<UnitPermit>),
-    Observe(HoldingAccess<ShutPermit>),
-    Deck(HoldingAccess<DeckPermit>),
-}
-
-impl Granted {
-    fn prepare<'a>(
-        self,
-        held: &mut TurnAccess<'_>,
-        target: UseTarget,
-        earlier: impl Iterator<Item = &'a PreparedUse>,
-        destination: &mut Option<PreparedUse>,
-    ) -> Result<(), Error> {
-        let prepare = match self {
-            Self::Trusted => return Ok(()),
-            Self::Listen(holding) => prepare_grant(holding, held, target, earlier, destination),
-            Self::Copy(holding) => prepare_grant(holding, held, target, earlier, destination),
-            Self::Inspect(holding) => prepare_grant(holding, held, target, earlier, destination),
-            Self::Observe(holding) => prepare_grant(holding, held, target, earlier, destination),
-            Self::Deck(holding) => prepare_grant(holding, held, target, earlier, destination),
-        };
-        Ok(prepare?)
-    }
-}
-
+/// A condition probe has no reservation and consumes no use supply.
+/// During Arm the checked holding prepares its edge directly.
 fn prepare_grant<'a, Permit: Copy>(
     holding: HoldingAccess<Permit>,
     held: &mut TurnAccess<'_>,
-    target: UseTarget,
+    reservation: Option<(&Prepared, UseTarget)>,
     earlier: impl Iterator<Item = &'a PreparedUse>,
-    destination: &mut Option<PreparedUse>,
-) -> Result<(), pend::Error> {
-    let branch = holding.pend_id();
-    let count = earlier
-        .filter(|use_record| use_record.pend_id() == branch)
-        .count();
-    *destination = Some(holding.prepare_use_after(held, target, count)?);
-    Ok(())
+) -> Result<Option<PreparedUse>, Error> {
+    let Some((prepared, tock_use)) = reservation else {
+        return Ok(None);
+    };
+    let target = prepared.use_target(held, tock_use);
+    Ok(Some(holding.prepare_use_after(held, target, earlier)?))
 }
 
 impl WaitSource<'_> {
@@ -197,7 +168,7 @@ impl Pending {
         held: &mut TurnAccess<'_>,
         probe: Option<&ViewAdmission>,
     ) -> Result<Option<WaitOutcome>, Error> {
-        self.admit(held)?;
+        self.admit(held, None, core::iter::empty())?;
         self.source().condition(held, probe)
     }
 
@@ -209,22 +180,31 @@ impl Pending {
         earlier: impl Iterator<Item = &'a PreparedUse>,
         destination: &mut Option<PreparedUse>,
     ) -> Result<(), Error> {
-        let grant = self.admit(held)?;
-        let target = prepared.use_target(held, tock_use);
-        grant.prepare(held, target, earlier, destination)
+        *destination = self.admit(held, Some((prepared, tock_use)), earlier)?;
+        Ok(())
     }
 
-    fn admit(&self, held: &mut TurnAccess<'_>) -> Result<Granted, Error> {
-        Ok(match self {
+    fn admit<'a>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        reservation: Option<(&Prepared, UseTarget)>,
+        earlier: impl Iterator<Item = &'a PreparedUse>,
+    ) -> Result<Option<PreparedUse>, Error> {
+        match self {
             Self::Tick(tick) => {
                 tick.check_trusted(held)?;
-                Granted::Trusted
+                if let Some((prepared, tock_use)) = reservation {
+                    // Still validate the private Tick registration. A trusted
+                    // listener has no independent Pend use.
+                    prepared.use_target(held, tock_use);
+                }
+                Ok(None)
             }
-            Self::Flat(_) | Self::Cell(_) => Granted::Trusted,
+            Self::Flat(_) | Self::Cell(_) => Ok(None),
             Self::Listen(tick, authority) => {
                 let holding = authority.holding(held)?;
                 tick.listen(held, holding)?;
-                Granted::Listen(holding)
+                prepare_grant(holding, held, reservation, earlier)
             }
             Self::Copy {
                 authority,
@@ -234,7 +214,7 @@ impl Pending {
             } => {
                 let holding = authority.holding(held)?;
                 holding.resolve(held)?.check(*id, interest.right())?;
-                Granted::Copy(holding)
+                prepare_grant(holding, held, reservation, earlier)
             }
             Self::Unit {
                 authority, unit, ..
@@ -243,14 +223,14 @@ impl Pending {
                 if subject != *unit {
                     return Err(Error::Denied);
                 }
-                Granted::Inspect(holding)
+                prepare_grant(holding, held, reservation, earlier)
             }
             Self::Pend(branch, authority) => {
                 let holding = authority.holding(held)?;
                 if holding.resolve(held)?.branch() != *branch {
                     return Err(Error::Denied);
                 }
-                Granted::Observe(holding)
+                prepare_grant(holding, held, reservation, earlier)
             }
             Self::Nest(source, authority) => {
                 let holding = authority.holding(held)?;
@@ -260,8 +240,8 @@ impl Pending {
                 {
                     return Err(Error::Denied);
                 }
-                Granted::Deck(holding)
+                prepare_grant(holding, held, reservation, earlier)
             }
-        })
+        }
     }
 }

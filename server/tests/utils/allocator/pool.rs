@@ -2176,7 +2176,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
             Err(pend::Error::Pool(Error::Full))
         );
         assert!(matches!(
-            first.prepare_use_after(held, target, 1),
+            first.prepare_use_after(held, target, core::iter::once(&left)),
             Err(pend::Error::Pool(Error::Full))
         ));
     })
