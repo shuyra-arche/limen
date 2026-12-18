@@ -136,21 +136,22 @@ impl Custody<'_, '_> {
             .with_refreshed_view(id, self.qualification(), mode, |original, _| {
                 if original.view().phase() != ViewPhase::Active
                     || original.view().rights() != Rights::READ_WRITE
-                    || !original.stack_payload
+                    || !original.stack_payload()
                 {
                     return Err(Error::State);
                 }
                 let effect = work.retained(original.view().effect_position(id)?)?;
                 if effect.phase() != TranslationPhase::Active
-                    || crate::basis::nest::logical_range(effect.range()) != original.range
+                    || crate::basis::nest::logical_range(effect.range()) != original.range()
                     || effect.access() != LeafAccess::ReadWrite
                     || effect.privilege() != Privilege::Kernel
                 {
                     return Err(Error::State);
                 }
                 Ok(
-                    usize::try_from(original.range.start().get()).map_err(|_| Error::Scope)?
-                        ..usize::try_from(original.range.end().get()).map_err(|_| Error::Scope)?,
+                    usize::try_from(original.range().start().get()).map_err(|_| Error::Scope)?
+                        ..usize::try_from(original.range().end().get())
+                            .map_err(|_| Error::Scope)?,
                 )
             })
     }

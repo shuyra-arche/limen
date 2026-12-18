@@ -287,15 +287,35 @@ impl View {
     }
 }
 
+/// A View cannot change its removing count independently of its Memo.
+/// Keep the two original borrows together. Only consumers that need the
+/// reservation look it up, under the same Nest Turn as both endpoints.
 pub(crate) struct ViewEdit<'a> {
-    pub(crate) stack_payload: bool,
     memo: &'a mut Memo,
-    pub(crate) placement: Option<SpanId>,
-    pub(crate) range: NestRange,
     view: &'a mut View,
+    spans: &'a super::Space<(), super::span::Span>,
+    nest: NestId,
 }
 
 impl ViewEdit<'_> {
+    pub(crate) fn range(&self) -> NestRange {
+        self.memo.range
+    }
+
+    fn reservation(&self) -> Option<(Key<()>, &super::span::Span)> {
+        self.spans.containing(self.range().start())
+    }
+
+    pub(super) fn placement(&self) -> Option<SpanId> {
+        self.reservation()
+            .map(|(position, _)| SpanId(position.in_scope(self.nest)))
+    }
+
+    pub(crate) fn stack_payload(&self) -> bool {
+        self.reservation()
+            .is_some_and(|(_, span)| span.is_stack_payload(self.range()))
+    }
+
     pub(crate) fn view(&self) -> &View {
         self.view
     }
@@ -532,24 +552,15 @@ impl State {
         self.deck(id.deck())?;
         let local = self.local_region(id.memo().0)?;
         let memo = self.memos.get_mut(local).ok_or(Error::Gone)?;
-        let range = memo.range;
         let view = self
             .views
             .get_mut(id.position)
             .filter(|view| view.connects(id))
             .ok_or(Error::Gone)?;
-        let (placement, stack_payload) = match self.spans.containing(range.start()) {
-            None => (None, false),
-            Some((position, span)) => (
-                Some(SpanId(position.in_scope(id.memo().nest()))),
-                span.is_stack_payload(range),
-            ),
-        };
         Ok(ViewEdit {
-            stack_payload,
             memo,
-            placement,
-            range,
+            spans: &self.spans,
+            nest: id.memo().nest(),
             view,
         })
     }
@@ -557,7 +568,7 @@ impl State {
     pub(crate) fn view_observation(&mut self, id: ViewId) -> Result<ViewObservation, Error> {
         self.nest(id.memo().nest())?;
         let edit = self.refresh_view(id)?;
-        Ok(edit.view.observation(edit.placement, edit.range))
+        Ok(edit.view.observation(edit.placement(), edit.range()))
     }
 
     pub(crate) fn revoke_view(
@@ -671,7 +682,7 @@ impl State {
         reservation: Option<LinkId>,
     ) -> Result<NestRange, Error> {
         let original = self.refresh_view(id)?;
-        let range = original.range;
+        let range = original.range();
         if !original
             .view
             .access

@@ -81,7 +81,7 @@ impl State {
         }
         check_change(edit.view.rights(), target, replacement.is_some())?;
         let ticket = edit.view.effect_position(id)?;
-        let (range, rights) = (edit.range, edit.view.rights());
+        let (range, rights) = (edit.range(), edit.view.rights());
         let custody = self.custody_position(id.deck())?.ok_or(Error::Scope)?;
         Ok((ticket, custody.slot, range, rights))
     }
@@ -138,7 +138,7 @@ impl NestLocator<'static> {
                 return Err(Error::Busy);
             }
             let slot = original.view.access.slot();
-            let placement = original.placement;
+            let placement = original.placement();
             Ok::<_, Error>((
                 slot,
                 state.view_grants(id)?,
@@ -217,8 +217,8 @@ impl NestLocator<'static> {
                 {
                     return Err(Error::Cell(cell::Error::Shut));
                 }
-                let placement = original.placement;
-                if original.range != range {
+                let placement = original.placement();
+                if original.range() != range {
                     return Err(Error::Scope);
                 }
                 if input.is_some() {

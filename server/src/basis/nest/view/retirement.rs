@@ -86,7 +86,7 @@ impl NestLocator<'static> {
             }
             state.custody_position(id.deck())?.ok_or(Error::Scope)?;
             let edit = state.refresh_view(id)?;
-            if edit.view.phase() != ViewPhase::Removing || edit.range != range {
+            if edit.view.phase() != ViewPhase::Removing || edit.range() != range {
                 return Err(Error::State);
             }
             if edit.view.retirement.map(ptr::from_ref) != view_retirement.map(ptr::from_ref) {
@@ -98,7 +98,7 @@ impl NestLocator<'static> {
             }
             let memo_receipt = MemoRetired {
                 memo: memo_id,
-                placement: edit.placement,
+                placement: edit.placement(),
                 range,
             };
             // Admission checked the exact Cell generation and successor.

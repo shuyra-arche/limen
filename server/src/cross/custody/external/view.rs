@@ -261,7 +261,10 @@ impl Custody {
                 let ticket = edit.view().effect_position(id)?;
                 let (physical, rights) = edit.initial_extent(id, cell)?;
                 Ok(ControlFlow::Continue((
-                    ticket, edit.range, physical, rights,
+                    ticket,
+                    edit.range(),
+                    physical,
+                    rights,
                 )))
             })?;
         let (ticket, range, physical, rights) = match removal {

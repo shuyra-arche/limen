@@ -150,7 +150,7 @@ impl super::super::State {
         &mut self,
         id: super::super::ViewId,
     ) -> Result<crate::basis::flat::RecoveryWindow, Error> {
-        let placement = self.original_view(id)?.placement;
+        let placement = self.original_view(id)?.placement();
         Ok(self
             .placement_source(placement)?
             .ok_or(Error::State)?

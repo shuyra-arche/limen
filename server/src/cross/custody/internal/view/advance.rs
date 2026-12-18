@@ -33,7 +33,7 @@ impl Work {
             ViewPhase::Active => {
                 let effect = self.retained(ticket)?;
                 if effect.phase() != TranslationPhase::Active
-                    || crate::basis::nest::logical_range(effect.range()) != original.range
+                    || crate::basis::nest::logical_range(effect.range()) != original.range()
                     || rights(effect.access()) != original.view().rights()
                 {
                     return Err(Error::State);
@@ -151,7 +151,7 @@ impl Editor<'_, '_, '_> {
             .finish_protect(id, self.qualification, mode, move |original| {
                 let translation = work.retained(ticket)?;
                 if original.view().effect_position(id)? != ticket
-                    || original.range != crate::basis::nest::logical_range(translation.range())
+                    || original.range() != crate::basis::nest::logical_range(translation.range())
                 {
                     return Err(Error::State);
                 }
