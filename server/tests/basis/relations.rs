@@ -109,6 +109,33 @@ pub fn duplicate_issuer(flat: flat::FlatIssuer, unit: unit::PublishedUnit) {
     let _ = (unit, unit);
 }
 
+#[cfg(contract = "basis-position-roles")]
+pub fn swap_positions(
+    flat: flat::FlatId, decision: flat::data::DecisionId, slot: flat::SlotRequestId,
+    nest: nest::NestId, deck: nest::DeckId,
+) {
+    let _: flat::data::DecisionId = flat;
+    let _: flat::data::DecisionId = slot;
+    let _: flat::FlatId = decision;
+    let _: nest::DeckId = nest;
+    let _: nest::NestId = deck;
+}
+
+#[cfg(contract = "basis-position-keys")]
+pub fn detach_positions(decision: flat::data::DecisionId, nest: nest::NestId) {
+    let _ = decision.0;
+    let _ = nest.0;
+}
+
+#[cfg(contract = "basis-position-issuers")]
+pub fn split_positions(decision: flat::data::DecisionId, nest: nest::NestId) {
+    let _ = decision.key();
+    let _ = decision.local();
+    let _ = flat::data::DecisionId::issued;
+    let _ = nest.storage();
+    let _ = nest.generation();
+}
+
 #[cfg(contract = "basis-nest-authority")]
 pub fn observe_as_management(
     id: nest::NestId,

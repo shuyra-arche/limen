@@ -36,7 +36,9 @@ impl ContentIndex {
         let remaining = capacity - scan.position();
         for _ in 0..remaining.min(budget.get()).min(MAX_SLOTS) {
             if let Some((key, record)) = self.published_at(scan.advance()) {
-                return Ok(Discovery::Found(record.observed(DecisionId(key), phase)));
+                return Ok(Discovery::Found(
+                    record.observed(DecisionId::issued(key), phase),
+                ));
             }
         }
         if scan.position() == capacity {
@@ -62,7 +64,7 @@ impl ContentIndex {
             return Err(ContentError::Scope);
         }
         let record = self
-            .remove_settled(expected.id.0)
+            .remove_settled(expected.id.key())
             .expect("validated content history");
         Ok(record.pending_slot(self.scope()))
     }

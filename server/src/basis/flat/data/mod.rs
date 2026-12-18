@@ -8,7 +8,7 @@
 
 use crate::{basis::pend, utils::identity::treaty::Key};
 
-use super::{CareResult, FlatId, HeldAt, Phase};
+use super::{CareResult, FlatId, HeldAt, Phase, identity::Id};
 
 mod confirmation;
 mod construction;
@@ -48,17 +48,17 @@ pub struct Publication {
 // A live Slot, the content directory and a retained recovery result
 // each name their original Flat. The decision key survives acknowledgments,
 // so an equal version on a reused position cannot substitute for it.
-pub(in crate::basis) type LocalPublication = (Key<()>, Version);
+pub(in crate::basis) type LocalPublication = (Id<Key<()>>, Version);
 
 impl Publication {
     pub(in crate::basis) fn local(self, flat: FlatId) -> LocalPublication {
-        assert_eq!(self.decision.0.scope(), flat);
-        (self.decision.0.local(), self.version)
+        assert_eq!(self.decision.key().scope(), flat);
+        (self.decision.local(), self.version)
     }
 
     pub(in crate::basis) fn at(flat: FlatId, (decision, version): LocalPublication) -> Self {
         Self {
-            decision: DecisionId(decision.in_scope(flat)),
+            decision: decision.in_scope(flat),
             version,
         }
     }
@@ -79,7 +79,7 @@ pub enum ContentError {
 /// prepared decision per Slot, while terminal decisions are independent.
 pub(super) struct Data {
     publication: Option<LocalPublication>,
-    prepared: Option<Key<()>>,
+    prepared: Option<Id<Key<()>>>,
 }
 
 impl Data {
@@ -96,7 +96,7 @@ impl Data {
     }
 
     fn pending(&self, flat: FlatId) -> Option<DecisionId> {
-        self.prepared.map(|key| DecisionId(key.in_scope(flat)))
+        self.prepared.map(|key| key.in_scope(flat))
     }
 
     pub(super) fn has_pending(&self) -> bool {

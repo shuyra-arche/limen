@@ -41,7 +41,7 @@ pub struct ContentEvidenceBinding {
 
 impl ContentEvidenceBinding {
     pub(super) fn spec(self) -> Spec {
-        self.terms.spec(self.id.0.scope())
+        self.terms.spec(self.id.key().scope())
     }
 
     pub(super) fn check_evidence(

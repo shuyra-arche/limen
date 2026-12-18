@@ -8,15 +8,17 @@ use core::{fmt, marker::PhantomData, num::NonZeroUsize};
 
 /// A stable position with one issued generation. It conveys no right
 /// to observe or use the protected state.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub struct NestId(Location<NestStorage>);
+pub type NestId = EntryId<NestStorage, Location<NestStorage>>;
 
 impl NestId {
     pub(super) fn at(storage: &'static NestStorage, generation: Generation) -> Self {
-        Self(Location {
-            storage,
-            generation,
-        })
+        Self(
+            Location {
+                storage,
+                generation,
+            },
+            PhantomData,
+        )
     }
 
     pub(super) fn storage(self) -> &'static NestStorage {
@@ -45,22 +47,23 @@ impl core::fmt::Debug for NestId {
     }
 }
 
-/// The directory's record type distinguishes equal local keys in the
-/// same Nest. An identity never owns a record, and can survive its return.
-pub struct EntryId<Record>(Key<NestId>, PhantomData<fn() -> Record>);
+/// Nest issues its own position and the positions in its directories.
+/// The record type separates equal keys in distinct directories. The
+/// original storage has a location, not a parent or a local slot.
+pub struct EntryId<Record, Position = Key<NestId>>(Position, PhantomData<fn() -> Record>);
 
-impl<Record> Copy for EntryId<Record> {}
-impl<Record> Clone for EntryId<Record> {
+impl<Record, P: Copy> Copy for EntryId<Record, P> {}
+impl<Record, P: Copy> Clone for EntryId<Record, P> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<Record> PartialEq for EntryId<Record> {
+impl<Record, P: PartialEq> PartialEq for EntryId<Record, P> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
     }
 }
-impl<Record> Eq for EntryId<Record> {}
+impl<Record, P: Eq> Eq for EntryId<Record, P> {}
 impl<Record> fmt::Debug for EntryId<Record> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EntryId")

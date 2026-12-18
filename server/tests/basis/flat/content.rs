@@ -460,7 +460,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         let (id, first_proof, first_revoker) =
             publish_prepared(&mut index, &mut data, Phase::Living, first);
-        let foreign_id = DecisionId(id.0.local().in_scope(foreign.held.flat()));
+        let foreign_id = id.local().in_scope(foreign.held.flat());
         assert_ne!(id, foreign_id);
         assert_eq!(
             index.inspect(foreign_id, Phase::Living),
@@ -653,7 +653,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                 }
                 .local(index.scope()),
             ),
-            prepared: Some(resumed.0.local()),
+            prepared: Some(resumed.local()),
         };
         assert_eq!(
             with_turn(|turn| unrelated.plan_cancel(&index, turn, after.held, after).err()),

@@ -18,8 +18,8 @@ use limen_treaty::model::PageOffset;
 
 pub type Version = NonZeroU64;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DecisionId(pub(super) Key<FlatId>);
+/// An issued position in the original Flat's content history.
+pub type DecisionId = super::super::identity::Id<Key<FlatId>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Boundary {
@@ -128,7 +128,7 @@ impl Record {
         boundary: Boundary,
         publication: Option<LocalPublication>,
     ) -> Result<ContentEvidenceBinding, ContentError> {
-        let spec = self.terms.spec(id.0.scope());
+        let spec = self.terms.spec(id.key().scope());
         match self.state {
             State::Prepared { original, issue }
                 if spec.boundary == boundary && original == publication =>
@@ -179,7 +179,7 @@ impl Record {
         };
         Decision {
             id,
-            spec: self.terms.spec(id.0.scope()),
+            spec: self.terms.spec(id.key().scope()),
             state,
         }
     }
@@ -320,7 +320,7 @@ impl Data {
                 issue,
             },
         });
-        self.prepared = Some(id.0.local());
+        self.prepared = Some(id.local());
         ContentEvidenceBinding { id, terms, issue }
     }
 
@@ -388,7 +388,7 @@ impl Data {
             if let DecisionState::Restored(publication) | DecisionState::Resumed(publication) =
                 record.committed(id)
             {
-                self.publication = Some(publication.local(id.0.scope()));
+                self.publication = Some(publication.local(id.key().scope()));
             }
             State::Committed
         } else {

@@ -29,14 +29,15 @@ impl ContentIndex {
     }
 
     pub(super) fn original(&self, id: DecisionId) -> Result<&Record, ContentError> {
-        if id.0.scope() != self.scope() {
+        if id.key().scope() != self.scope() {
             return Err(ContentError::Scope);
         }
-        self.get(id.0).ok_or(ContentError::Gone)
+        self.get(id.key()).ok_or(ContentError::Gone)
     }
 
     pub(super) fn original_mut(&mut self, id: DecisionId) -> &mut Record {
-        self.get_mut(id.0).expect("preflighted content decision")
+        self.get_mut(id.key())
+            .expect("preflighted content decision")
     }
 
     pub(super) fn check_capacity(&self) -> Result<(), ContentError> {
@@ -50,7 +51,7 @@ impl ContentIndex {
     /// has no independent lifetime or identity outside this publication.
     pub(super) fn publish_decision(&mut self, record: Record) -> DecisionId {
         let reservation = self.reserve().expect("preflighted content capacity");
-        let id = DecisionId(reservation.key());
+        let id = DecisionId::issued(reservation.key());
         assert!(self.publish(reservation, record).is_ok());
         id
     }
