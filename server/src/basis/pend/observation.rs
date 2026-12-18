@@ -142,18 +142,15 @@ impl PreparedShutObservation {
 /// A linear member of the observed branch and an independent grant use.
 /// Only the original observation can return the target membership.
 #[must_use]
-pub(crate) struct ShutObservation {
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct ShutObservation<Grant = RegisteredUse> {
     branch: ShutBranch,
-    grant: RegisteredUse,
+    grant: Grant,
 }
 
 /// Discovery and exact comparison of an accepted observation, without an
 /// additional retention or the right to settle it.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct ShutObservationLocator {
-    branch: ShutBranch,
-    grant: Registration,
-}
+pub(crate) type ShutObservationLocator = ShutObservation<Registration>;
 
 impl ShutObservation {
     pub(crate) fn locator(&self) -> ShutObservationLocator {

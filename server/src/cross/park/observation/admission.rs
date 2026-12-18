@@ -86,9 +86,8 @@ impl WaitSource<'_> {
     pub(in crate::cross::park) fn discover(
         &self,
         units: &'static UnitPool,
-        destination: &mut Option<Pending>,
-    ) -> Result<(), Error> {
-        *destination = Some(match self {
+    ) -> Result<Pending, Error> {
+        Ok(match self {
             Self::Tick(tick) => Pending::Tick(*tick),
             Self::Listen { tick, permit } => Pending::Listen(*tick, permit.discover()?),
             Self::Copy {
@@ -152,8 +151,7 @@ impl WaitSource<'_> {
             Self::FlatSlot(request) => Pending::Flat(FlatReceipt::Slot(*request)),
             Self::FlatMaintenance(request) => Pending::Flat(FlatReceipt::Maintenance(*request)),
             Self::CellQuiescent(observation) => Pending::Cell(*observation),
-        });
-        Ok(())
+        })
     }
 }
 

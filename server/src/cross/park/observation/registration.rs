@@ -22,32 +22,8 @@ use super::{
     TickSource, UnitPool,
 };
 
-/// A private reservation, consumed either by publication or by rollback.
-pub(in crate::cross::park) enum Prepared {
-    Tick {
-        tick: &'static dyn TickSource,
-        local: RegistrationId,
-    },
-    Copy {
-        queue: &'static dyn QueueSource,
-        id: QueueId,
-        waits: &'static dyn QueueRegistrations,
-        interest: CopyInterest,
-        local: RegistrationId,
-    },
-    Unit {
-        units: &'static UnitPool,
-        unit: UnitId,
-        slot: Slot,
-    },
-    Pend(PreparedShutObservation),
-    Nest(NestCondition),
-    Flat(FlatReceipt),
-    Cell(crate::basis::cell::CareObservation),
-}
-
-/// The same source route carries an actual accepted observation in the
-/// roster, or its non-retaining locator during discovery.
+/// The original route holds a private reservation, an accepted link, or a
+/// non-retaining locator. Only the last of these can be copied.
 #[derive(Clone, Copy)]
 pub(in crate::cross::park) enum Route<Pend, Grant> {
     Tick {
@@ -74,6 +50,10 @@ pub(in crate::cross::park) enum Route<Pend, Grant> {
     Flat(FlatReceipt),
     Cell(crate::basis::cell::CareObservation),
 }
+
+/// Reservation precedes admission of the separate Deck grant. The Pend
+/// preparation already pins its exact branch until publication or rollback.
+pub(in crate::cross::park) type Prepared = Route<PreparedShutObservation, ()>;
 
 /// The original route owns any actual source retention.
 pub(in crate::cross::park) type Link = Route<ShutObservation, RegisteredUse>;
@@ -125,7 +105,7 @@ impl Source {
             },
             Self::Nest(source) => {
                 source.retain(held)?;
-                Prepared::Nest(source)
+                Prepared::Nest { source, grant: () }
             }
             Self::Flat(receipt) => {
                 receipt.retain(held)?;
@@ -141,9 +121,11 @@ impl Prepared {
         match self {
             Self::Tick { tick, local } => tick.local(held).use_target(*local),
             Self::Copy { waits, local, .. } => waits.local(held).use_target(*local),
-            Self::Unit { .. } | Self::Pend(_) | Self::Nest(_) | Self::Flat(_) | Self::Cell(_) => {
-                tock_use
-            }
+            Self::Unit { .. }
+            | Self::Pend(_)
+            | Self::Nest { .. }
+            | Self::Flat(_)
+            | Self::Cell(_) => tock_use,
         }
     }
 
@@ -185,7 +167,7 @@ impl Prepared {
                 let grant = grant.expect("original Shut observation use").publish(held);
                 Link::Pend(prepared.publish(held, grant))
             }
-            Self::Nest(source) => Link::Nest {
+            Self::Nest { source, .. } => Link::Nest {
                 source,
                 grant: grant.expect("original Deck INSPECT use").publish(held),
             },
@@ -208,14 +190,14 @@ impl Prepared {
                 queue.release(held, id, waits.owner());
             }
             Self::Unit { .. } | Self::Pend(_) => {}
-            Self::Nest(source) => source.release(held),
+            Self::Nest { source, .. } => source.release(held),
             Self::Flat(receipt) => receipt.release(held),
             Self::Cell(_) => {}
         }
     }
 }
 
-impl Route<ShutObservation, RegisteredUse> {
+impl Link {
     pub(in crate::cross::park) fn locator(&self) -> LinkLocator {
         match self {
             Self::Tick { tick, local } => Route::Tick {
@@ -251,7 +233,7 @@ impl Route<ShutObservation, RegisteredUse> {
     }
 }
 
-impl Route<ShutObservationLocator, Registration> {
+impl LinkLocator {
     pub(in crate::cross::park) fn service(&self, member: Member) -> Result<(), Error> {
         match self {
             Self::Tick { tick, local } => tick.service(*local, member)?,
@@ -392,7 +374,7 @@ impl Route<ShutObservationLocator, Registration> {
     }
 }
 
-impl Route<ShutObservation, RegisteredUse> {
+impl Link {
     pub(in crate::cross::park) fn retire(
         self,
         held: &mut TurnAccess<'_>,

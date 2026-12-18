@@ -55,21 +55,29 @@ struct Scratch<const M: usize> {
     len: usize,
 }
 
-struct Candidate {
-    pending: Option<Pending>,
-    view: Option<ViewAdmission>,
-    prepared: Option<Prepared>,
-    grant: Option<PreparedUse>,
+/// The joint Turn consumes discovery before the source may publish. The
+/// same prepaid workspace can then retain its exact rollback obligation.
+#[derive(Default)]
+enum Candidate {
+    #[default]
+    Vacant,
+    Discovered(Pending, Option<ViewAdmission>),
+    Reserved(Prepared, Option<PreparedUse>),
 }
 
 impl Candidate {
-    const fn new() -> Self {
-        Self {
-            pending: None,
-            view: None,
-            prepared: None,
-            grant: None,
-        }
+    fn pending(&self) -> &Pending {
+        let Self::Discovered(source, _) = self else {
+            unreachable!("discovered source")
+        };
+        source
+    }
+
+    fn grant(&self) -> Option<&PreparedUse> {
+        let Self::Reserved(_, grant) = self else {
+            unreachable!("reserved prefix")
+        };
+        grant.as_ref()
     }
 }
 
@@ -86,7 +94,7 @@ impl<const M: usize> Preparation<M> {
         Self {
             busy: AtomicBool::new(false),
             storage: UnsafeCell::new(Scratch {
-                candidates: [const { Candidate::new() }; M],
+                candidates: [const { Candidate::Vacant }; M],
                 workspace: TurnWorkspace::new(),
                 pins: [const { [const { None }; ARM_TURNS_PER_SOURCE] }; M],
                 len: 0,
@@ -113,10 +121,11 @@ impl<const M: usize> Drop for Arm<'_, M> {
     fn drop(&mut self) {
         let storage = self.storage();
         for candidate in &mut storage.candidates[..storage.len] {
-            assert!(candidate.prepared.is_none(), "settled preparation");
-            candidate.pending = None;
-            candidate.view = None;
-            candidate.grant = None;
+            assert!(
+                !matches!(candidate, Candidate::Reserved(..)),
+                "settled preparation"
+            );
+            *candidate = Candidate::Vacant;
         }
         storage.len = 0;
         self.preparation.busy.store(false, Ordering::Release);
