@@ -1022,7 +1022,7 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
     );
     assert_eq!(
         pool.release_destroyed(&mut cursor, 1),
-        Ok(ReleaseProgress::Released)
+        Ok(ReleaseProgress::Found(()))
     );
     pool.reserve(&mut reserved).unwrap();
     reserved
@@ -1757,7 +1757,7 @@ fn recovery_releases_an_ordinary_object_after_its_destroyer_exits() {
     assert_eq!(pool.capacity().unwrap().free, slots - 1);
     assert_eq!(
         pool.release_destroyed(&mut ReleaseCursor::default(), 1),
-        Ok(ReleaseProgress::Released)
+        Ok(ReleaseProgress::Found(()))
     );
     assert_eq!(pool.capacity().unwrap().free, slots);
     assert_eq!(drops.load(Relaxed), 1);
@@ -1809,13 +1809,27 @@ fn a_direct_completion_beyond_the_scan_budget_cannot_release_a_later_object() {
     assert_eq!(original, address);
     let mut cursor = ReleaseCursor::default();
     assert_eq!(
-        pool.release_destroyed(&mut cursor, 64),
+        pool.release_destroyed(&mut cursor, usize::MAX),
         Ok(ReleaseProgress::More)
     );
+    assert_eq!(cursor.position(), 64);
+    let mut earlier = cursor;
+    assert_eq!(
+        pool.release_destroyed(&mut cursor, 0),
+        Ok(ReleaseProgress::More)
+    );
+    assert_eq!(cursor, earlier);
     assert_eq!(
         pool.release_destroyed(&mut cursor, 1),
-        Ok(ReleaseProgress::Released)
+        Ok(ReleaseProgress::Found(()))
     );
+    // A copied scan position confers no second release of the same slot.
+    assert_eq!(
+        pool.release_destroyed(&mut earlier, 1),
+        Ok(ReleaseProgress::More)
+    );
+    assert_eq!(cursor, earlier);
+    assert_eq!(pool.capacity().unwrap().free, slots - 64);
     let (reused, current) = destroy();
     assert_eq!(reused, address);
     let (old, error) = old.release().err().unwrap();
@@ -2152,7 +2166,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     derived.release().unwrap();
     assert_eq!(
         supply.advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
-        Ok(RetirementProgress::Reclaimed(original))
+        Ok(RetirementProgress::Found(original))
     );
     assert_eq!(pool.capacity().unwrap().free, 1);
 
@@ -2241,7 +2255,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     derived.release().unwrap();
     assert_eq!(
         supply.advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
-        Ok(RetirementProgress::Reclaimed(derived.pend_id()))
+        Ok(RetirementProgress::Found(derived.pend_id()))
     );
     assert_eq!(pool.capacity().unwrap().free, 1);
 
@@ -2394,7 +2408,7 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
     assert_eq!(discovered.pend_id(), second.pend_id());
     assert_eq!(
         supply.advance_child_reclamation(&mut pend::RecordCursor::default(), 64, Fast),
-        Ok(pend::RetirementProgress::Reclaimed(second.pend_id()))
+        Ok(pend::RetirementProgress::Found(second.pend_id()))
     );
     assert_eq!(discovered.reclaim(Fast), Err(pend::Error::Receiver));
     assert_eq!(edges_pool.capacity().unwrap().free, edge_capacity);

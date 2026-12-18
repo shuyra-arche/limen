@@ -14,17 +14,13 @@ use super::{
 /// A bounded pass through one actual shared supply and selection.
 /// Restart with a fresh cursor when changing the supply or Origin.
 /// It retains no object or retirement obligation.
-#[derive(Default)]
-pub struct RecordCursor(SlotCursor);
+pub type RecordCursor = SlotCursor;
 
 pub type RecordDiscovery<Permit> = Discovery<PooledRecord<Permit>>;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RetirementProgress {
-    Reclaimed(PendId),
-    More,
-    End,
-}
+/// Found(id) reports the original record only after successful reclamation.
+/// The id is not a grant and cannot name a replacement in the same slot.
+pub type RetirementProgress = Discovery<PendId>;
 
 /// An exact weak recovery observation, not a new base owner or held grant.
 pub struct PooledRecord<Permit: 'static> {
@@ -153,7 +149,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
     ) -> Result<RecordDiscovery<Permit>, Error> {
         let discovered = self
             .records()
-            .discover_managed(&mut cursor.0, budget, |record, phase| {
+            .discover_managed(cursor, budget, |record, phase| {
                 record.node.locator.belongs_to(self.scope()) && select(&record.node.ancestry, phase)
             })
             .map_err(lookup_error)?;
@@ -170,26 +166,24 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         budget: usize,
         mode: TurnMode,
     ) -> Result<RetirementProgress, Error> {
-        let child = match self.discover_child(cursor, budget)? {
-            RecordDiscovery::Found(child) => child,
-            RecordDiscovery::More => return Ok(RetirementProgress::More),
-            RecordDiscovery::End => return Ok(RetirementProgress::End),
-        };
-        let phase = self
-            .records()
-            .inspect_managed(child.key, |_, phase| phase)
-            .map_err(lookup_error)?;
-        if phase == StablePhase::Published
-            && !child.locator().inspect(|node| {
-                Ok(node.detached_parent().is_some()
-                    || (node.holding_count() == 0 && node.can_reclaim()))
-            })?
-        {
-            return Ok(RetirementProgress::More);
-        }
-        let id = child.pend_id();
-        child.reclaim(mode)?;
-        Ok(RetirementProgress::Reclaimed(id))
+        self.discover_child(cursor, budget)?
+            .try_filter_map(|child| {
+                let phase = self
+                    .records()
+                    .inspect_managed(child.key, |_, phase| phase)
+                    .map_err(lookup_error)?;
+                if phase == StablePhase::Published
+                    && !child.locator().inspect(|node| {
+                        Ok(node.detached_parent().is_some()
+                            || (node.holding_count() == 0 && node.can_reclaim()))
+                    })?
+                {
+                    return Ok(None);
+                }
+                let id = child.pend_id();
+                child.reclaim(mode)?;
+                Ok(Some(id))
+            })
     }
 
     /// Recover a previously accepted typed return even if its original
@@ -200,19 +194,16 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         cursor: &mut RecordCursor,
         budget: usize,
     ) -> Result<RetirementProgress, Error> {
-        let record =
-            match self.discover(cursor, budget, |_, phase| phase == StablePhase::Detached)? {
-                RecordDiscovery::Found(record) => record,
-                RecordDiscovery::More => return Ok(RetirementProgress::More),
-                RecordDiscovery::End => return Ok(RetirementProgress::End),
-            };
-        let id = record.pend_id();
-        let original = self
-            .records()
-            .take_managed(record.key)
-            .map_err(lookup_error)?;
-        drop(original);
-        Ok(RetirementProgress::Reclaimed(id))
+        self.discover(cursor, budget, |_, phase| phase == StablePhase::Detached)?
+            .try_filter_map(|record| {
+                let id = record.pend_id();
+                let original = self
+                    .records()
+                    .take_managed(record.key)
+                    .map_err(lookup_error)?;
+                drop(original);
+                Ok(Some(id))
+            })
     }
 
     /// End lookup and settle the original relationship together. The base

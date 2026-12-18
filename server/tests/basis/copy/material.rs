@@ -84,7 +84,7 @@ fn reclaim_detached<P: Copy + Send + Sync>(supply: &'static PendPool<P>, expecte
             .advance_detached_reclamation(&mut cursor, 64)
             .unwrap()
         {
-            RetirementProgress::Reclaimed(_) => reclaimed += 1,
+            RetirementProgress::Found(_) => reclaimed += 1,
             RetirementProgress::More => {}
             RetirementProgress::End => {
                 assert_eq!(reclaimed, expected);

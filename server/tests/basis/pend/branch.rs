@@ -1231,7 +1231,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
         .unwrap();
     assert_eq!(
         pool.advance_child_reclamation(&mut RecordCursor::default(), 64, TurnMode::Fast),
-        Ok(RetirementProgress::Reclaimed(child.pend_id()))
+        Ok(RetirementProgress::Found(child.pend_id()))
     );
     let (replacement, _) = issue(pool, child_slot).unwrap();
     assert_ne!(replacement.pend_id(), child.pend_id());

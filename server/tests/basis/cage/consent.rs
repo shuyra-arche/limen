@@ -337,7 +337,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
                 .advance_detached_reclamation(&mut cursor, 64)
                 .unwrap()
             {
-                crate::basis::pend::RetirementProgress::Reclaimed(_) => reclaimed += 1,
+                crate::basis::pend::RetirementProgress::Found(_) => reclaimed += 1,
                 crate::basis::pend::RetirementProgress::More => {}
                 crate::basis::pend::RetirementProgress::End => break,
             }
@@ -410,7 +410,7 @@ fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
                 .advance_detached_reclamation(&mut cursor, 64)
                 .unwrap()
             {
-                crate::basis::pend::RetirementProgress::Reclaimed(_) => reclaimed += 1,
+                crate::basis::pend::RetirementProgress::Found(_) => reclaimed += 1,
                 crate::basis::pend::RetirementProgress::More => {}
                 crate::basis::pend::RetirementProgress::End => break,
             }

@@ -70,7 +70,7 @@ pub(super) fn reclaim_children(expected: usize) {
             .advance_child_reclamation(&mut cursor, 64, TurnMode::Fast)
             .unwrap()
         {
-            RetirementProgress::Reclaimed(_) => count += 1,
+            RetirementProgress::Found(_) => count += 1,
             RetirementProgress::More => {}
             RetirementProgress::End => {
                 assert_eq!(count, expected);

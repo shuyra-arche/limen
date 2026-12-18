@@ -1,6 +1,28 @@
 use super::*;
 use std::boxed::Box;
 
+#[test]
+fn a_bounded_pass_only_reclaims_the_one_accepted_candidate() {
+    use Discovery::{End, Found, More};
+    let mut visited = 0;
+    let mut step = |candidate: Discovery<usize>| {
+        candidate.try_filter_map(|position| {
+            visited += 1;
+            match position {
+                0 => Ok(None),
+                1 => Err("busy"),
+                other => Ok(Some(other * 2)),
+            }
+        })
+    };
+    assert_eq!(step(More), Ok(More));
+    assert_eq!(step(End), Ok(End));
+    assert_eq!(step(Found(0)), Ok(More));
+    assert_eq!(step(Found(1)), Err("busy"));
+    assert_eq!(step(Found(2)), Ok(Found(4)));
+    assert_eq!(visited, 3);
+}
+
 fn verify(tree: &Tree, live: &[bool; 7]) {
     fn walk(
         tree: &Tree,

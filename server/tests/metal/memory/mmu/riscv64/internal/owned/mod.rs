@@ -2392,7 +2392,7 @@ fn check_cage_pooled_record(
         // One actual group: this bound covers every slot and the end.
         for _ in 0..slots + 2 {
             match supply.advance_child_reclamation(&mut cursor, 64, Fast)? {
-                RetirementProgress::Reclaimed(id) => {
+                RetirementProgress::Found(id) => {
                     assert_eq!(id, child_id);
                     return Ok(1);
                 }

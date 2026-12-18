@@ -240,7 +240,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     let mut cursor = RecordCursor::default();
     assert!(matches!(
         supply.advance_child_reclamation(&mut cursor, 64, Slow),
-        Ok(RetirementProgress::Reclaimed(_))
+        Ok(RetirementProgress::Found(_))
     ));
     grant.release().unwrap();
     let RecordDiscovery::Found(record) = published

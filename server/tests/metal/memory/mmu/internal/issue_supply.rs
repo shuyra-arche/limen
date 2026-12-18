@@ -39,7 +39,7 @@ pub(super) fn drain<P: Copy + Send + Sync>(supply: &'static PendPool<P>) -> usiz
             .advance_detached_reclamation(&mut cursor, 64)
             .unwrap()
         {
-            RetirementProgress::Reclaimed(_) => count += 1,
+            RetirementProgress::Found(_) => count += 1,
             RetirementProgress::More => {}
             RetirementProgress::End => return count,
         }

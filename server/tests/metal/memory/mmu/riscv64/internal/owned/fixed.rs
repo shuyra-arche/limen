@@ -595,7 +595,7 @@ fn retire(
         fixed
             .deck_supply
             .advance_child_reclamation(&mut RecordCursor::default(), 64, Fast),
-        Ok(RetirementProgress::Reclaimed(_))
+        Ok(RetirementProgress::Found(_))
     ));
     permit.release().unwrap();
     retirement_owner::root(permit.pend_id(), |cursor| {

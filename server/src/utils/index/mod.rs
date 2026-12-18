@@ -38,9 +38,10 @@ impl<Scope: Copy> Cursor<Scope> {
     }
 }
 
-/// The outcome of a bounded search. Finding a value conveys only the
-/// observation supplied by its owner. More cannot certify exhaustion.
-/// End is local to this pass, even if an earlier position has changed.
+/// One bounded scan. Found carries the result of the caller's step:
+/// an observation for discovery, a completed return for reclamation.
+/// More cannot certify exhaustion. End is local to this pass, even if
+/// an earlier position has changed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Discovery<T> {
     Found(T),
@@ -49,6 +50,19 @@ pub enum Discovery<T> {
 }
 
 impl<T> Discovery<T> {
+    /// Visit at most the one selected entry. A blocked entry is neither
+    /// a successful operation nor proof of exhaustion.
+    pub(crate) fn try_filter_map<U, E>(
+        self,
+        visit: impl FnOnce(T) -> Result<Option<U>, E>,
+    ) -> Result<Discovery<U>, E> {
+        Ok(match self {
+            Self::Found(value) => visit(value)?.map_or(Discovery::More, Discovery::Found),
+            Self::More => Discovery::More,
+            Self::End => Discovery::End,
+        })
+    }
+
     pub(crate) fn map<U>(self, found: impl FnOnce(T) -> U) -> Discovery<U> {
         match self {
             Self::Found(value) => Discovery::Found(found(value)),

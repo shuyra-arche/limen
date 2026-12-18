@@ -176,7 +176,7 @@ fn pooled_last_holding_settles_the_origin_before_returning_material() {
         assert_eq!(material.capacity().unwrap().free, free - 1);
         assert_eq!(
             supply.advance_detached_reclamation(&mut RecordCursor::default(), 64),
-            Ok(RetirementProgress::Reclaimed(original))
+            Ok(RetirementProgress::Found(original))
         );
         assert_eq!(material.capacity().unwrap().free, free);
     });

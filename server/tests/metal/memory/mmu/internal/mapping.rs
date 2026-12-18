@@ -1332,7 +1332,7 @@ unsafe fn check_translations(
     assert_eq!(original_root.reclaim(Fast), Err(pend::Error::References));
     assert_eq!(
         reserve_supply.advance_child_reclamation(&mut pend::RecordCursor::default(), 64, Fast),
-        Ok(pend::RetirementProgress::Reclaimed(authorization.pend_id()))
+        Ok(pend::RetirementProgress::Found(authorization.pend_id()))
     );
     original_root.reclaim(Fast).unwrap();
     let next_span = owner
