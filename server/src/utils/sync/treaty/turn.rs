@@ -29,6 +29,11 @@ impl<T> TurnLock<T> {
         self.value.get_mut()
     }
 
+    /// Consume a privately owned lock. No borrowed plan can outlive it.
+    pub(crate) fn into_inner(self) -> T {
+        self.value.into_inner()
+    }
+
     /// Queue for this lock and borrow its value for one ordinary operation.
     pub fn acquire<R>(
         &self,
