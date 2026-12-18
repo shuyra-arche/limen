@@ -22,7 +22,10 @@ use crate::{
         sign::{DEADLINE_MEMBER, Sign, Tocks, WaitSetId},
         unit::Scope,
     },
-    utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPin, TurnPlan, TurnWorkspace},
+    utils::{
+        identity::treaty::Outcome,
+        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPin, TurnPlan, TurnWorkspace},
+    },
 };
 
 use crate::cross::holding::CAGE_HOLDING_TURNS;
@@ -55,31 +58,9 @@ struct Scratch<const M: usize> {
     len: usize,
 }
 
-/// The joint Turn consumes discovery before the source may publish. The
-/// same prepaid workspace can then retain its exact rollback obligation.
-#[derive(Default)]
-enum Candidate {
-    #[default]
-    Vacant,
-    Discovered(Pending, Option<ViewAdmission>),
-    Reserved(Prepared, Option<PreparedUse>),
-}
-
-impl Candidate {
-    fn pending(&self) -> &Pending {
-        let Self::Discovered(source, _) = self else {
-            unreachable!("discovered source")
-        };
-        source
-    }
-
-    fn grant(&self) -> Option<&PreparedUse> {
-        let Self::Reserved(_, grant) = self else {
-            unreachable!("reserved prefix")
-        };
-        grant.as_ref()
-    }
-}
+/// A private preparation replaces the discovery snapshot in place. The
+/// original reservation is now ready for exactly one publication or rollback.
+type Candidate = Outcome<(Pending, Option<ViewAdmission>), (Prepared, Option<PreparedUse>)>;
 
 struct Arm<'a, const M: usize> {
     preparation: &'a Preparation<M>,
@@ -121,10 +102,7 @@ impl<const M: usize> Drop for Arm<'_, M> {
     fn drop(&mut self) {
         let storage = self.storage();
         for candidate in &mut storage.candidates[..storage.len] {
-            assert!(
-                !matches!(candidate, Candidate::Reserved(..)),
-                "settled preparation"
-            );
+            assert!(candidate.ready().is_none(), "settled preparation");
             *candidate = Candidate::Vacant;
         }
         storage.len = 0;

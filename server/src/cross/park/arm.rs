@@ -89,13 +89,12 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
         let (earlier, vacant) = candidates.split_at_mut(*len);
         let source = source.discover(current.units)?;
         let candidate = source.source();
-        if earlier
-            .iter()
-            .any(|original| candidate.same(&original.pending().source()))
-        {
+        if earlier.iter().any(|original| {
+            candidate.same(&original.pending().expect("discovered source").0.source())
+        }) {
             return Err(Error::State);
         }
-        vacant[0] = Candidate::Discovered(source, None);
+        vacant[0] = Candidate::Pending((source, None));
         *len += 1;
     }
     let mut plan = workspace.plan_with_pins(pins.as_flattened_mut());
@@ -106,7 +105,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
         finite.map(|(sign, _)| sign),
     );
     for candidate in &mut candidates[..*len] {
-        let Candidate::Discovered(source, view) = candidate else {
+        let Candidate::Pending((source, view)) = candidate else {
             unreachable!("discovered source")
         };
         source.plan(&mut plan)?;
@@ -121,7 +120,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
         let mut shut = None;
         let mut event = None;
         for (index, candidate) in candidates[..*len].iter().enumerate() {
-            let Candidate::Discovered(source, view) = candidate else {
+            let Candidate::Pending((source, view)) = candidate else {
                 unreachable!("planned source")
             };
             match source.condition(held, view.as_ref())? {
@@ -251,6 +250,11 @@ fn arm_wait<const C: usize, const M: usize, const D: usize>(
     Ok(wait)
 }
 
+fn reserved_grant(candidate: &Candidate) -> Option<&crate::basis::pend::PreparedUse> {
+    let (_, grant) = candidate.ready().expect("reserved prefix");
+    grant.as_ref()
+}
+
 fn reserve_members(
     held: &mut TurnAccess<'_>,
     wait: TockId,
@@ -260,7 +264,7 @@ fn reserve_members(
     for index in 0..candidates.len() {
         let (earlier, rest) = candidates.split_at_mut(index);
         let candidate = &mut rest[0];
-        let source = candidate.pending();
+        let (source, _) = candidate.pending().expect("discovered source");
         let member = Member {
             wait,
             index: index as u8,
@@ -271,16 +275,16 @@ fn reserve_members(
             held,
             &prepared,
             tock_use,
-            earlier.iter().filter_map(Candidate::grant),
+            earlier.iter().filter_map(reserved_grant),
             &mut grant,
         );
         // Even a rejected grant must roll back this source in original order.
-        *candidate = Candidate::Reserved(prepared, grant);
+        candidate.resolve((prepared, grant));
         result?;
     }
     crate::basis::pend::PreparedUse::check_group(
         held,
-        candidates.iter().filter_map(Candidate::grant),
+        candidates.iter().filter_map(reserved_grant),
     )?;
     Ok(())
 }
@@ -294,18 +298,19 @@ fn publish_members<const C: usize, const M: usize>(
     candidates: &mut [Candidate],
 ) {
     for (index, candidate) in candidates.iter_mut().enumerate() {
-        let Candidate::Reserved(prepared, grant) = core::mem::take(candidate) else {
-            unreachable!("preflighted source registration")
-        };
-        let link = prepared.publish(
-            held,
-            Member {
-                wait,
-                index: index as u8,
-            },
-            grant,
-        );
-        held.access(&set.state).expect("Tock owner").rosters[wait.slot()].links[index] = Some(link);
+        assert!(candidate.forget(|(prepared, grant)| {
+            let link = prepared.publish(
+                held,
+                Member {
+                    wait,
+                    index: index as u8,
+                },
+                grant,
+            );
+            held.access(&set.state).expect("Tock owner").rosters[wait.slot()].links[index] =
+                Some(link);
+            None
+        }));
     }
 }
 
@@ -317,7 +322,7 @@ fn rollback_members<const C: usize, const M: usize>(
     candidates: &mut [Candidate],
 ) {
     for (index, candidate) in candidates.iter_mut().enumerate() {
-        if let Candidate::Reserved(prepared, grant) = core::mem::take(candidate) {
+        candidate.forget(|(prepared, grant)| {
             prepared.rollback(
                 held,
                 Member {
@@ -327,7 +332,8 @@ fn rollback_members<const C: usize, const M: usize>(
             );
             // The private registration has not published an edge.
             drop(grant);
-        }
+            None
+        });
     }
     let state = held.access(&set.state).expect("Tock owner");
     state.tocks.unarm(wait, original).expect("private Tock");
