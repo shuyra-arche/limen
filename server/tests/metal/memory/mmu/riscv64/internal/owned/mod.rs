@@ -1444,7 +1444,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     let cell_supply = cell_access::Supply::install(boot, edge_pool);
     let cell_pend = cell_supply.pend;
     static mut FLAT_RECORDS: record_supply::Storage<FlatPermit> = record_supply::Storage::new();
-    static mut MANAGEMENT_RECORDS: record_supply::Storage<nest::NestManagement> =
+    static mut MANAGEMENT_RECORDS: record_supply::Storage<nest::NestId> =
         record_supply::Storage::new();
     let flat_supply =
         unsafe { (&mut *(&raw mut FLAT_RECORDS)).install(boot, FLAT_PEND_BASE, edge_pool) };

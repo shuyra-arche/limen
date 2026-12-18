@@ -138,7 +138,7 @@ pub(super) fn distinct_nest(
     firmware: core::ops::Range<usize>,
     test: super::distinct::Peer,
     reserve_supply: &'static PendPool<NestReserve>,
-    management_supply: &'static PendPool<super::nest::NestManagement>,
+    management_supply: &'static PendPool<super::nest::NestId>,
     deck_supply: &'static PendPool<super::nest::DeckPermit>,
     inspect: impl FnOnce(),
 ) {

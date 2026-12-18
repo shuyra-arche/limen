@@ -109,6 +109,17 @@ pub fn duplicate_issuer(flat: flat::FlatIssuer, unit: unit::PublishedUnit) {
     let _ = (unit, unit);
 }
 
+#[cfg(contract = "basis-nest-authority")]
+pub fn observe_as_management(
+    id: nest::NestId,
+    deck: limen_server::basis::pend::HoldingAccess<nest::DeckPermit>,
+    management: limen_server::basis::pend::HoldingAccess<nest::NestId>,
+) {
+    let _: limen_server::basis::pend::HoldingAccess<nest::NestId> = id;
+    let _: limen_server::basis::pend::HoldingAccess<nest::NestId> = deck;
+    let _: limen_server::basis::pend::HoldingAccess<nest::DeckPermit> = management;
+}
+
 pub fn directory_entries(
     deck: nest::DeckId,
     memo: nest::MemoId,

@@ -4,8 +4,8 @@ use crate::{
     basis::{
         cage::{CageStorage, ObjectProgress},
         nest::{
-            DeckStorage, LinkStorage, MemoStorage, NestClose, NestManagement, NestPublication,
-            NestStorage, Progress, SpanStorage, ViewStorage,
+            DeckStorage, LinkStorage, MemoStorage, NestClose, NestPublication, NestStorage,
+            Progress, SpanStorage, ViewStorage,
         },
         pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
     },
@@ -60,7 +60,7 @@ pub(in crate::basis::nest) fn with_management<T>(
     nest: &'static NestStorage,
     test: impl FnOnce(&NestPublication) -> T,
 ) -> T {
-    let funding = fund_pend_pool::<NestManagement>();
+    let funding = fund_pend_pool::<NestId>();
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let close = Box::leak(Box::new(NestClose::new()));
     let receiver = Box::leak(Box::new(HoldingSlot::new()));

@@ -226,12 +226,12 @@ impl crate::basis::nest::NestLocator<'_> {
     }
 }
 
-use crate::basis::nest::NestManagement;
+use crate::basis::nest::NestId;
 impl NestStorage {
     /// Publish a logical Deck with its first grant and independent close position.
     pub fn create_empty_deck(
         &self,
-        management: HoldingAccess<NestManagement>,
+        management: HoldingAccess<NestId>,
         initial: DeckPublication,
         mode: TurnMode,
     ) -> Result<(DeckId, HoldingAccess<DeckPermit>, BranchRevoker), Error> {
@@ -242,10 +242,7 @@ impl NestStorage {
         management.plan_authority(&mut plan).map_err(Error::Pend)?;
         initial.plan(&mut plan);
         plan.acquire(mode, |held| {
-            let nest = management
-                .resolve_distribution(held)
-                .map_err(Error::Pend)?
-                .id();
+            let nest = management.resolve_distribution(held).map_err(Error::Pend)?;
             let id = held
                 .access(&self.state)
                 .expect("original Nest")

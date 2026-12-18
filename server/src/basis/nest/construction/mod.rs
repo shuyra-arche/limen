@@ -11,17 +11,19 @@ use limen_treaty::model::NestRange;
 
 pub(in crate::basis) struct FoundingSeal(());
 
-/// Initial authority to create logical Decks, attach the installed profile
-/// and close this exact Nest. Its stable storage pays for closure at publication.
-#[derive(Clone, Copy)]
-pub struct NestManagement(NestId);
-
-impl NestManagement {
-    pub(crate) fn id(self) -> NestId {
-        self.0
-    }
-    pub(crate) fn owns(self, nest: NestId) -> bool {
-        self.0 == nest
+impl HoldingAccess<NestId> {
+    /// A bare identity locates the original Nest but never proves access.
+    /// Resolve the held branch before comparing it with the target. New
+    /// Decks require the stronger distribution check at their own gate.
+    pub(crate) fn check_management(
+        self,
+        held: &mut TurnAccess<'_>,
+        target: NestId,
+    ) -> Result<(), Error> {
+        if self.resolve(held).map_err(Error::Pend)? != target {
+            return Err(Error::Scope);
+        }
+        Ok(())
     }
 }
 
@@ -118,7 +120,8 @@ impl NestOwner {
 
 pub struct NestPublication {
     pub locator: NestLocator<'static>,
-    pub management: HoldingAccess<NestManagement>,
+    /// The first holding authorizes management of this exact generation.
+    pub management: HoldingAccess<NestId>,
     pub revoker: BranchRevoker,
     pub object: Published<NestOwner>,
 }
@@ -267,7 +270,7 @@ impl NestStorage {
         &'static self,
         destination: Directory<'_>,
         domain: NestRange,
-        supply: RootSupply<NestManagement>,
+        supply: RootSupply<NestId>,
         close: &'static NestClose,
         mode: TurnMode,
     ) -> Result<NestPublication, Error> {
@@ -290,7 +293,7 @@ impl NestStorage {
                 id,
                 Some(domain),
                 supply,
-                NestManagement(id),
+                id,
                 FoundingSeal(()),
                 |_| {},
             )?;

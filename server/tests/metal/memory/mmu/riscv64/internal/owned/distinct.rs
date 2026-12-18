@@ -236,15 +236,15 @@ static mut PEER_NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 pub(super) struct Domain {
     nest: &'static NestStorage,
     id: nest::NestId,
-    management: pend::HoldingAccess<nest::NestManagement>,
+    management: pend::HoldingAccess<nest::NestId>,
     object: Published<nest::NestOwner>,
-    supply: &'static PendPool<nest::NestManagement>,
+    supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
 }
 
 #[inline(never)]
 pub(super) fn check_empty_domain(
-    supply: &'static PendPool<nest::NestManagement>,
+    supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
 ) -> Domain {
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
@@ -256,8 +256,8 @@ pub(super) fn check_empty_domain(
         limen_server::basis::cage::ObjectRoots::new();
     // These positions are lent once, exclusively to the stable Nest close receiver.
     static CLOSE: nest::NestClose = nest::NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
-    static MANAGEMENT: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
-    static NEXT: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
+    static MANAGEMENT: HoldingSlot<nest::NestId> = HoldingSlot::new();
+    static NEXT: HoldingSlot<nest::NestId> = HoldingSlot::new();
     static CONTROLS: [HoldingSlot<nest::DeckPermit>; 4] = [const { HoldingSlot::new() }; 4];
     static DECK_CLOSES: [DeckClose; 4] = [const { DeckClose::new() }; 4];
     static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<3> =
@@ -810,7 +810,7 @@ pub(super) fn check(
     range: PhysicalRange,
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-    management_supply: &'static PendPool<nest::NestManagement>,
+    management_supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     static mut MAJOR_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();

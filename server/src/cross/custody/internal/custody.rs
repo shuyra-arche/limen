@@ -9,8 +9,8 @@ use {
             cage::Published,
             cell::table::CellPage,
             nest::{
-                DeckId, DeckPermit, DeckPublication, Error, NestDestination, NestManagement,
-                NestOwner, NestStorage, Phase, Qualification,
+                DeckId, DeckPermit, DeckPublication, Error, NestDestination, NestId, NestOwner,
+                NestStorage, Phase, Qualification,
             },
             pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
@@ -234,7 +234,7 @@ impl<'c, 's> Custody<'c, 's> {
 #[derive(Clone, Copy)]
 enum Destination<'a> {
     New(NestDestination<'a>),
-    Existing(HoldingAccess<NestManagement>),
+    Existing(HoldingAccess<NestId>),
 }
 struct AdmittedUsage {
     deck: DeckId,
@@ -295,7 +295,7 @@ impl NestStorage {
     }
     pub fn attach_local_root<'c, 's, const E: usize>(
         &'static self,
-        management: HoldingAccess<NestManagement>,
+        management: HoldingAccess<NestId>,
         root: Usage<'c, 's, CellPage>,
         effects: &'static mut Effects<E>,
         source: &'static Source,
@@ -352,7 +352,7 @@ impl NestStorage {
             let nest = match destination {
                 Destination::New(_) => held.access(&self.state).expect("Nest").next_nest(self)?,
                 Destination::Existing(grant) => {
-                    let nest = grant.resolve_distribution(held).map_err(Error::Pend)?.id();
+                    let nest = grant.resolve_distribution(held).map_err(Error::Pend)?;
                     let state = held.access(&self.state).expect("Nest");
                     let record = state.nest(nest)?;
                     if record.phase != Phase::Living {

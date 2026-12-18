@@ -53,7 +53,7 @@ pub(super) struct Input {
     nest: &'static NestStorage,
     object: Published<CellObject>,
     supply: &'static PendPool<CellPermit>,
-    management_supply: &'static PendPool<nest::NestManagement>,
+    management_supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
     controls: &'static PendPool<Permit>,
     control: PublishedControl,
@@ -79,7 +79,7 @@ fn retain_byte(current: &mut Current) -> u64 {
 
 static HOME: CageStorage = CageStorage::new();
 static CLOSE: nest::NestClose = nest::NestClose::new();
-static MANAGE: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
+static MANAGE: HoldingSlot<nest::NestId> = HoldingSlot::new();
 static PROJECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
 static GRANT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
 static RETIRE: nest::MemoRetirement = nest::MemoRetirement::new();
@@ -89,8 +89,8 @@ struct Fixed<'control, 'scope> {
     custody: fixed_path::Custody<'control, 'scope>,
     nest: &'static NestStorage,
     owner: nest::NestId,
-    management: pend::HoldingAccess<nest::NestManagement>,
-    management_supply: &'static PendPool<nest::NestManagement>,
+    management: pend::HoldingAccess<nest::NestId>,
+    management_supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
     deck: nest::DeckId,
     permit: pend::HoldingAccess<nest::DeckPermit>,
@@ -840,7 +840,7 @@ pub(super) fn check(
     tree: &Tree<'_>,
     boot: &Boot<'_>,
     supply: &'static PendPool<CellPermit>,
-    management_supply: &'static PendPool<nest::NestManagement>,
+    management_supply: &'static PendPool<nest::NestId>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
     controls: &'static PendPool<Permit>,
 ) {

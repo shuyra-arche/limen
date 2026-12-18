@@ -103,7 +103,7 @@ pub fn report() {
         "CustodyPosition" => nest::CustodyPosition,
         "NestClose" => nest::NestClose,
         "DeckClose" => nest::DeckClose,
-        "HoldingSlot<NestManagement>" => pend::HoldingSlot<nest::NestManagement>,
+        "HoldingSlot<NestId>" => pend::HoldingSlot<nest::NestId>,
         "HoldingSlot<NestReserve>" => pend::HoldingSlot<nest::NestReserve>,
         "HoldingSlot<DeckPermit>" => pend::HoldingSlot<nest::DeckPermit>,
         "MemoRetirement" => nest::MemoRetirement,
@@ -239,7 +239,7 @@ pub fn report() {
     authority::<cage::CageBind>(&mut output, "CageBind");
     authority::<cell::CellPermit>(&mut output, "CellPermit");
     authority::<flat::FlatPermit>(&mut output, "FlatPermit");
-    authority::<nest::NestManagement>(&mut output, "NestManagement");
+    authority::<nest::NestId>(&mut output, "NestId");
     authority::<nest::NestReserve>(&mut output, "NestReserve");
     authority::<nest::DeckPermit>(&mut output, "DeckPermit");
     authority::<unit::UnitPermit>(&mut output, "UnitPermit");

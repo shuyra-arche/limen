@@ -1,8 +1,6 @@
 //! Address ownership and retirement of ordinary Memo relations.
 
-use super::{
-    Error, MemoRetirement, NestId, NestManagement, NestStorage, Phase, SpanId, ViewId, view::View,
-};
+use super::{Error, MemoRetirement, NestId, NestStorage, Phase, SpanId, ViewId, view::View};
 use crate::{
     basis::{
         cell,
@@ -313,7 +311,7 @@ impl NestStorage {
     /// Close the original Memo and attach its one-shot retirement receiver.
     pub fn unmap_observed(
         &self,
-        management: HoldingAccess<NestManagement>,
+        management: HoldingAccess<NestId>,
         id: MemoId,
         receipt: &'static MemoRetirement,
         mode: TurnMode,
@@ -325,13 +323,7 @@ impl NestStorage {
         receipt.plan(&mut plan);
         management.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
-            if !management
-                .resolve(held)
-                .map_err(Error::Pend)?
-                .owns(id.nest())
-            {
-                return Err(Error::Scope);
-            }
+            management.check_management(held, id.nest())?;
             let state = held.access(&self.state).expect("Nest");
             state.nest(id.nest())?;
             let record = state.memo(id)?;

@@ -17,7 +17,7 @@ use limen_server::{
             UseStorage,
         },
         nest::{
-            self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, NestClose, NestManagement,
+            self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, NestClose, NestId,
             NestStorage, Progress, SpanStorage, ViewProgress, ViewRetirement,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
@@ -61,8 +61,8 @@ static mut DECKS: DeckStorage<1> = DeckStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MEMOS: MemoStorage<1> = MemoStorage::new();
 static mut VIEWS: ViewStorage<1> = ViewStorage::new();
-static CONTROL: HoldingSlot<NestManagement> = HoldingSlot::new();
-static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestManagement> = pend_supply::Storage::new();
+static CONTROL: HoldingSlot<NestId> = HoldingSlot::new();
+static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestId> = pend_supply::Storage::new();
 static ADMIN: HoldingSlot<DeckPermit> = HoldingSlot::new();
 static mut DECK_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
 static HOME: CageStorage = CageStorage::new();
@@ -159,7 +159,7 @@ fn wait(
 
 struct Grants {
     nest: &'static NestStorage,
-    management: HoldingAccess<NestManagement>,
+    management: HoldingAccess<NestId>,
     admin: HoldingAccess<DeckPermit>,
     deck: nest::DeckId,
     withdrawal_error: Option<nest::Error>,
@@ -433,7 +433,7 @@ pub(crate) fn check_via(
     withdrawal_error: Option<nest::Error>,
     mut attach: impl FnMut(
         &'static NestStorage,
-        HoldingAccess<NestManagement>,
+        HoldingAccess<NestId>,
         OriginalRoot,
         DeckPublication,
         DeckRights,

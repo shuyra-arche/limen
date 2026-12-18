@@ -4,8 +4,8 @@ use {
         basis::{
             cell::{Rights, UseId, UseReceiver},
             nest::{
-                CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion,
-                NestManagement, NestStorage, Phase, Progress, ViewId, ViewPhase, ViewProgress,
+                CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion, NestId,
+                NestStorage, Phase, Progress, ViewId, ViewPhase, ViewProgress,
             },
             pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
@@ -42,7 +42,7 @@ pub type Custody<'control, 'scope> = super::Custody<Path<'control, 'scope>>;
 /// code, stacks and independently discoverable stop duties through retirement.
 pub unsafe fn attach<'control, 'scope>(
     nest: &'static NestStorage,
-    management: HoldingAccess<NestManagement>,
+    management: HoldingAccess<NestId>,
     initial: DeckPublication,
     control: &'control LocalContext<'scope>,
     source: &'static Source,
@@ -69,7 +69,7 @@ pub unsafe fn attach<'control, 'scope>(
     plan.acquire(mode, |held| {
         let grant = management.resolve_distribution(held).map_err(Error::Pend)?;
         let state = held.access(&nest.state).expect("original Nest");
-        let id = state.prepare_deck(grant.id())?;
+        let id = state.prepare_deck(grant)?;
         let association = state.prepare_link()?;
         let original = source.prepare(held, id)?;
         if control.current() != Some(native) || !native.is_current() {
@@ -272,7 +272,7 @@ impl Custody<'_, '_> {
     /// admitted supervisor entries must honor the complete physical grant.
     pub unsafe fn map(
         &self,
-        management: HoldingAccess<NestManagement>,
+        management: HoldingAccess<NestId>,
         deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         address: InternalAddress,
@@ -304,13 +304,7 @@ impl Custody<'_, '_> {
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             qualification.check_open(held)?;
-            if !management
-                .resolve(held)
-                .map_err(Error::Pend)?
-                .owns(deck.nest())
-            {
-                return Err(Error::Scope);
-            }
+            management.check_management(held, deck.nest())?;
             input.check_fixed_ram(held).map_err(Error::Cell)?;
             let state = held.access(binding.state()).expect("Nest");
             let current = state.deck(deck)?;

@@ -74,10 +74,7 @@ impl<const N: usize> sealed::Founding<super::sign::TickOwner<N>, super::sign::Si
     for super::sign::FoundingSeal
 {
 }
-impl sealed::Founding<super::nest::NestOwner, super::nest::NestManagement>
-    for super::nest::FoundingSeal
-{
-}
+impl sealed::Founding<super::nest::NestOwner, super::nest::NestId> for super::nest::FoundingSeal {}
 impl sealed::Founding<super::nest::NestOwner, super::nest::DeckPermit>
     for super::nest::DeckFoundingSeal
 {

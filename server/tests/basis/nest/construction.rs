@@ -52,7 +52,7 @@ impl NestId {
 #[test]
 fn management_shortage_preserves_publication_and_returned_origin_recovers_root() {
     local::supply::<8>();
-    let funding = fund_pend_pool::<NestManagement>();
+    let funding = fund_pend_pool::<NestId>();
     let nest = Box::leak(Box::new(
         NestStorage::new(
             Box::leak(Box::new(SpanStorage::<0>::new())),
@@ -184,7 +184,7 @@ fn deck_issue_and_derivation_settle_the_original_typed_pool() {
     use crate::basis::nest::{DeckOperation, DeckRights};
 
     let other = crate::basis::nest::address::tests::storage::<0, 0>();
-    let management = fund_pend_pool::<NestManagement>();
+    let management = fund_pend_pool::<NestId>();
     let decks = fund_pend_pool::<DeckPermit>();
     let nest = Box::leak(Box::new(
         NestStorage::new(
@@ -261,6 +261,10 @@ fn deck_issue_and_derivation_settle_the_original_typed_pool() {
             ));
         }
         assert_eq!(other.locate(current).observe(), Err(Error::Gone));
+        assert_eq!(
+            other.shut_empty(original.management, TurnMode::Slow),
+            Err(Error::Gone)
+        );
         assert_eq!(nest.locate(foreign).observe(), Err(Error::Gone));
         assert_eq!(close.shut(foreign, TurnMode::Slow), Err(Error::Gone));
         assert_eq!(close.acknowledge(foreign, TurnMode::Slow), Err(Error::Gone));
@@ -352,6 +356,20 @@ fn deck_issue_and_derivation_settle_the_original_typed_pool() {
         .root(&original.object, grant.pend_id())
         .reclaim(TurnMode::Slow)
         .unwrap();
+    assert_eq!(decks.records.capacity().unwrap().free, available);
+    // Sealing the directory rejects distribution. The same identity
+    // remains observable, but revoking the grant must also deny closure.
+    assert!(matches!(
+        nest.create_empty_deck(original.management, appointment(), TurnMode::Slow),
+        Err(Error::Pend(pend::Error::DistributionClosed))
+    ));
+    assert_eq!(deck_close.original(), Ok(None));
+    original.revoker.revoke().unwrap();
+    assert_eq!(
+        nest.shut_empty(original.management, TurnMode::Slow),
+        Err(Error::Pend(pend::Error::Revoked))
+    );
+    assert_eq!(original.locator.observe().unwrap().phase, Phase::Living);
     assert_eq!(decks.records.capacity().unwrap().free, available);
     original.management.release().unwrap();
     original.object.revoke(TurnMode::Slow).unwrap();

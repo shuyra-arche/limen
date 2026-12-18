@@ -4,9 +4,8 @@ use super::{Custody, RequesterSlot};
 use crate::basis::{
     cell::{Audience, Rights, UseId, UseReceiver},
     nest::{
-        CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, NestManagement, PierId,
-        ProjectRequest, Qualification, State, ViewId, ViewPhase, ViewProgress,
-        view::ProjectPosition,
+        CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, NestId, PierId, ProjectRequest,
+        Qualification, State, ViewId, ViewPhase, ViewProgress, view::ProjectPosition,
     },
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
@@ -297,7 +296,7 @@ impl Custody {
     /// that source is a later operation with its own continuous authorization.
     pub fn map_reserved(
         &mut self,
-        management: HoldingAccess<NestManagement>,
+        management: HoldingAccess<NestId>,
         permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         reservation: LinkId,
@@ -354,13 +353,7 @@ impl Custody {
             prepared.plan(&mut plan);
             plan.acquire(mode, |held| {
                 source.qualification().check_open(held)?;
-                if !management
-                    .resolve(held)
-                    .map_err(Error::Pend)?
-                    .owns(deck.nest())
-                {
-                    return Err(Error::Scope);
-                }
+                management.check_management(held, deck.nest())?;
                 crate::cross::custody::view::publish_map(
                     deck,
                     None,

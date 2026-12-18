@@ -3,8 +3,8 @@ use super::{Custody, Material, RequesterProvider, RootSlot, native};
 use crate::basis::{
     cell::table::CellPage,
     nest::{
-        DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, NestId,
-        NestManagement, NestStorage, Phase,
+        DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, NestId, NestStorage,
+        Phase,
     },
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
@@ -29,7 +29,7 @@ type Supplied<C> = (
 /// The tree is empty and exclusively owned. Earlier bindings, commands and walks have settled. Keep this custody reachable until native retirement and logical return.
 pub unsafe fn attach_provided<C: RequesterProvider>(
     nest: &'static NestStorage,
-    management: HoldingAccess<NestManagement>,
+    management: HoldingAccess<NestId>,
     root: Root<CellPage, C::Format>,
     slot: &'static mut RootSlot<CellPage, C>,
     initial: DeckPublication,
@@ -72,7 +72,7 @@ pub unsafe fn attach_owned_provided<C: RequesterProvider>(
 
 fn attach_managed<S>(
     nest: &'static NestStorage,
-    management: HoldingAccess<NestManagement>,
+    management: HoldingAccess<NestId>,
     source: S,
     initial: DeckPublication,
     rights: DeckRights,
@@ -87,12 +87,7 @@ fn attach_managed<S>(
         mode,
         material,
         |plan| management.plan(plan).map_err(Error::Pend),
-        |held| {
-            management
-                .resolve_distribution(held)
-                .map(|grant| grant.id())
-                .map_err(Error::Pend)
-        },
+        |held| management.resolve_distribution(held).map_err(Error::Pend),
     )
 }
 

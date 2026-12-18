@@ -30,8 +30,7 @@ pub use completion::{
     ViewRetirement,
 };
 pub use construction::{
-    DeckClose, DeckPublication, NestClose, NestDestination, NestManagement, NestOwner,
-    NestPublication,
+    DeckClose, DeckPublication, NestClose, NestDestination, NestOwner, NestPublication,
 };
 pub(super) use construction::{DeckFoundingSeal, DeckIssueSeal, FoundingSeal};
 use deck::Decks;
@@ -236,7 +235,7 @@ impl NestStorage {
 
     pub fn shut_empty(
         &self,
-        management: HoldingAccess<NestManagement>,
+        management: HoldingAccess<NestId>,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut space = TurnWorkspace::<{ 1 + HOLDING_AUTHORITY_TURNS }>::new();
@@ -245,7 +244,7 @@ impl NestStorage {
         plan.insert(&self.state).expect("original Nest");
         management.plan_authority(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
-            let id = management.resolve(held).map_err(Error::Pend)?.id();
+            let id = management.resolve(held).map_err(Error::Pend)?;
             held.access(&self.state)
                 .expect("original Nest")
                 .nest_mut(id)?
