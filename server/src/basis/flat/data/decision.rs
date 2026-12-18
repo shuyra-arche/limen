@@ -204,6 +204,8 @@ pub(in crate::basis::flat) struct Settlement<'turn, Exit> {
 pub(super) type ContentCommit<'turn> = Settlement<'turn, CareResult>;
 pub(in crate::basis::flat) type ContentCancellation<'turn> = Settlement<'turn, ()>;
 
+type Admission<'turn> = Result<ContentCommit<'turn>, ContentError>;
+
 impl ContentCommit<'_> {
     pub(super) fn result(&self) -> CareResult {
         self.exit
@@ -220,13 +222,7 @@ impl ContentEvidenceBinding {
         boundary: Boundary,
         stable: CarePhase,
     ) -> Result<
-        impl FnOnce(
-            &ContentIndex,
-            &Data,
-            Phase,
-            CareResult,
-        ) -> Result<ContentCommit<'turn>, ContentError>
-        + use<'turn>,
+        impl FnOnce(&ContentIndex, &Data, Phase, CareResult) -> Admission<'turn> + use<'turn>,
         ContentError,
     > {
         self.check_evidence(held, proof)?;
