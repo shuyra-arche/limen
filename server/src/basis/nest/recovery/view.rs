@@ -133,13 +133,7 @@ impl super::super::State {
         memo: MemoId,
         span: super::super::SpanId,
         target: crate::basis::cell::Slice,
-    ) -> Result<
-        (
-            limen_treaty::model::NestRange,
-            limen_treaty::model::NestRange,
-        ),
-        Error,
-    > {
+    ) -> Result<limen_treaty::model::NestRange, Error> {
         let original = self.memo(memo)?;
         if !original.admits_project()
             || original.placement(self, memo.nest()) != Some(span)
@@ -149,8 +143,7 @@ impl super::super::State {
         }
         let range = original.range;
         self.allows_new_effect(range)?;
-        let interval = self.span_observation(span)?.range;
-        Ok((range, interval))
+        Ok(range)
     }
 
     fn view_source(

@@ -1,7 +1,11 @@
 //! Actual Internal leaf preparation, editing, synchronization and completion.
 mod advance;
+mod map;
+mod recovery;
 
+use self::recovery::Publish;
 use super::Custody;
+use metal::model::{InternalAddress, PhysicalRange};
 use {
     crate::{
         basis::{
@@ -11,30 +15,23 @@ use {
             },
             flat::RecoveryWindow,
             nest::{
-                CustodyPosition, DeckId, DeckPermit, Error, MemoSource, Progress, ProjectRequest,
-                ProtectCompletion, ProtectId, ProtectRequest, Qualification, RecoveryAttempt,
-                RecoveryDecision, RecoveryInput, SpanId, ViewId, ViewPhase, ViewProgress,
+                DeckId, DeckPermit, Error, Progress, ProjectRequest, ProtectCompletion, ProtectId,
+                ProtectRequest, Qualification, RecoveryAttempt, RecoveryDecision, RecoveryInput,
+                SpanId, ViewId, ViewPhase, ViewProgress,
                 view::{EffectPosition, VIEW_PINS, VIEW_TURNS},
             },
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
-        cross::custody::{
-            effect::{EffectStorage, Effects as BorrowedEffects},
-            recovery::Publish,
-        },
+        cross::custody::effect::{EffectStorage, Effects as BorrowedEffects},
         utils::{
             identity::treaty::Slot,
-            sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+            sync::treaty::{TurnMode, TurnWorkspace},
         },
     },
     metal::memory::mmu::{
         internal::{PAGE_BYTES, Translation, TranslationPhase, Usage},
         treaty::{LeafAccess, Privilege},
     },
-};
-use {
-    limen_treaty::model::NestRange,
-    metal::model::{InternalAddress, PhysicalRange},
 };
 
 pub type Effects<const N: usize> = EffectStorage<Translation<CellPage>, N>;
@@ -60,14 +57,16 @@ fn rights(access: LeafAccess) -> Rights {
     }
 }
 
-pub(super) fn view_input(
+fn view_input(
     receiver: &'static UseReceiver,
     access: UseId,
 ) -> Result<(UseCandidate, LeafAccess), cell::Error> {
-    view_leaf(receiver.discover_access(access)?)
+    let input = receiver.discover_access(access)?;
+    let leaf = view_leaf(&input)?;
+    Ok((input, leaf))
 }
 
-fn view_leaf(input: UseCandidate) -> Result<(UseCandidate, LeafAccess), cell::Error> {
+fn view_leaf(input: &UseCandidate) -> Result<LeafAccess, cell::Error> {
     let physical = input.physical();
     if !physical.length().get().is_multiple_of(PAGE_BYTES) {
         return Err(cell::Error::Access);
@@ -75,54 +74,7 @@ fn view_leaf(input: UseCandidate) -> Result<(UseCandidate, LeafAccess), cell::Er
     if !physical.start().get().is_multiple_of(PAGE_BYTES) {
         return Err(cell::Error::Scope);
     }
-    let leaf = leaf(input.rights())?;
-    Ok((input, leaf))
-}
-
-impl Custody<'_, '_> {
-    /// Consume a Prepared access only if the selected placement, Cell authority,
-    /// Memo slot and retained native leaf can jointly admit it.
-    /// Failure leaves the original preparation in its original receiver.
-    ///
-    /// # Safety
-    /// The original source's mapped RAM has compatible Normal attributes.
-    /// The target interval is not required for the root's execution/stack
-    /// or table access continuity; this is the admitted exclusive local
-    /// Processor scope, not a remote or device translation.
-    pub unsafe fn map(
-        &mut self,
-        placement: impl Into<Option<SpanId>>,
-        address: InternalAddress,
-        receiver: &'static UseReceiver,
-        access: UseId,
-        mode: TurnMode,
-    ) -> Result<ViewId, Error> {
-        unsafe {
-            self.map_checked::<{ 5 + CHAIN_TURNS + HOLDING_TURNS }, { 2 * HOLDING_PINS }>(
-                placement.into(),
-                address,
-                receiver,
-                access,
-                None,
-                mode,
-            )
-        }
-    }
-
-    pub(crate) unsafe fn map_checked<const TURNS: usize, const PINS: usize>(
-        &mut self,
-        placement: Option<SpanId>,
-        address: InternalAddress,
-        receiver: &'static UseReceiver,
-        access: UseId,
-        source: Option<&dyn MemoSource>,
-        mode: TurnMode,
-    ) -> Result<ViewId, Error> {
-        unsafe {
-            self.view_editor()
-                .map_checked::<TURNS, PINS>(placement, address, receiver, access, source, mode)
-        }
-    }
+    leaf(input.rights())
 }
 
 impl Custody<'static, 'static> {
@@ -195,101 +147,7 @@ impl Custody<'_, '_> {
     }
 }
 
-/// The Cell preparation, selected logical range and original Span grant discovered
-/// before taking the joint Turn. Publication revalidates all three under protection.
-pub(crate) struct MapInput {
-    placement: Option<SpanId>,
-    range: NestRange,
-    access: cell::UseCandidate,
-    leaf: metal::memory::mmu::treaty::LeafAccess,
-    privilege: Privilege,
-    authorization: Option<crate::basis::pend::Registration>,
-    qualification: &'static Qualification,
-    custody: CustodyPosition,
-}
-
 impl Editor<'_, '_, '_> {
-    pub(crate) fn map_input(
-        &self,
-        placement: Option<SpanId>,
-        address: InternalAddress,
-        receiver: &'static UseReceiver,
-        access: UseId,
-        recovery: Option<Privilege>,
-        mode: TurnMode,
-    ) -> Result<MapInput, Error> {
-        let input = receiver.discover_access(access).map_err(Error::Cell)?;
-        let (input, leaf) = view_leaf(input).map_err(Error::Cell)?;
-        let physical = input.physical();
-        let range: limen_treaty::model::NestRange = crate::basis::nest::logical_range(
-            address.range(physical.length()).ok_or(Error::Scope)?,
-        );
-        let binding = self.binding;
-        let qualification = self.qualification;
-        let (authorization, custody) = binding.state().acquire(|state| {
-            state.memo_position(binding, placement, range, recovery.is_some())?;
-            // Existing address ownership keeps its Conflict result. A distinct
-            // address cannot enter this custody's unfinished native wave.
-            if self.work.has_preparation() || self.work.is_editing() {
-                return Err(Error::Busy);
-            }
-            state.prepare_memo(binding)?;
-            let authorization = match placement {
-                Some(span) => state.span_authorization(span)?,
-                None => None,
-            };
-            let custody = state.custody_position(binding)?.ok_or(Error::Scope)?;
-            Ok::<_, Error>((authorization, custody))
-        })??;
-        if self.root.has_pending_edit() {
-            return Err(Error::Table(TableError::State));
-        }
-        if !self
-            .root
-            .admits_span(super::range(range), mode)
-            .map_err(Error::Table)?
-        {
-            return Err(Error::Scope);
-        }
-        self.work.free_effect()?;
-        Ok(MapInput {
-            placement,
-            range,
-            access: input,
-            leaf,
-            privilege: recovery.unwrap_or(Privilege::Kernel),
-            authorization,
-            qualification,
-            custody,
-        })
-    }
-
-    pub(crate) fn stage_map<'a>(
-        &mut self,
-        input: &'a MapInput,
-        source: Option<&dyn MemoSource>,
-        plan: &mut TurnPlan<'a, '_>,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        plan.insert(self.binding.state()).expect("original Nest");
-        input.qualification.plan(plan)?;
-        input.access.plan_access(plan).map_err(Error::Cell)?;
-        if let Some(source) = source {
-            source.plan(plan)?;
-        }
-        if let Some(grant) = input.authorization {
-            grant.plan_admission(plan).map_err(Error::Pend)?;
-        }
-        let physical = input.access.physical();
-        let address = super::range(input.range).start();
-        let slot = self.work.free_effect()?;
-        let translation = self
-            .prepare_native(address, physical, input.leaf, input.privilege, mode)
-            .map_err(Error::Table)?;
-        self.work.stage(slot, input.access.id(), translation);
-        Ok(())
-    }
-
     fn prepare_native(
         &mut self,
         address: InternalAddress,
@@ -310,86 +168,6 @@ impl Editor<'_, '_, '_> {
             access,
             mode,
         )
-    }
-
-    pub(crate) fn publish_map(
-        &mut self,
-        held: &mut TurnAccess<'_>,
-        candidate: &MapInput,
-        source: Option<&dyn MemoSource>,
-        deck_permit: Option<crate::basis::pend::HoldingAccess<DeckPermit>>,
-    ) -> Result<ViewId, Error> {
-        let binding = self.binding;
-        let input = &candidate.access;
-        if !self.work.has_preparation() {
-            return Err(Error::State);
-        }
-        let root = &*self.root;
-        let work = &mut *self.work;
-        crate::cross::custody::view::publish_map(
-            binding,
-            candidate.placement,
-            candidate.range,
-            input,
-            candidate.qualification,
-            None,
-            deck_permit,
-            candidate.authorization,
-            candidate.custody,
-            deck_permit.is_some(),
-            held,
-            |held| {
-                root.installed().ok_or(Error::Scope)?;
-                if let Some(source) = source {
-                    let Some(span) = candidate.placement else {
-                        return Err(Error::Scope);
-                    };
-                    let interval = held
-                        .access(binding.state())
-                        .expect("original Nest")
-                        .span_observation(span)?
-                        .range;
-                    source.validate(held, interval, candidate.range, input.slice())?;
-                }
-                let translation = work.staged(input.id())?;
-                if translation.phase() != TranslationPhase::Prepared
-                    || translation.physical() != input.physical()
-                    || crate::basis::nest::logical_range(translation.range()) != candidate.range
-                    || translation.access() != candidate.leaf
-                    || translation.privilege() != candidate.privilege
-                {
-                    return Err(Error::Cell(cell::Error::Scope));
-                }
-                Ok(work)
-            },
-            |work, id, _| core::ops::ControlFlow::Break(work.accept(input.id(), id)),
-        )
-    }
-
-    pub(crate) unsafe fn map_checked<const TURNS: usize, const PINS: usize>(
-        &mut self,
-        placement: Option<SpanId>,
-        address: InternalAddress,
-        receiver: &'static UseReceiver,
-        access: UseId,
-        source: Option<&dyn MemoSource>,
-        mode: TurnMode,
-    ) -> Result<ViewId, Error> {
-        let candidate = self.map_input(placement, address, receiver, access, None, mode)?;
-        let mut workspace = TurnWorkspace::<TURNS>::new();
-        let mut pins = [const { None }; PINS];
-        let mut plan = workspace.plan_with_pins(&mut pins);
-        self.stage_map(&candidate, source, &mut plan, mode)?;
-        let result = plan
-            .acquire(mode, |held| {
-                self.publish_map(held, &candidate, source, None)
-            })
-            .map_err(Error::from)
-            .and_then(core::convert::identity);
-        if result.is_err() {
-            self.cancel_preparation(mode)?;
-        }
-        result
     }
 }
 
@@ -514,12 +292,12 @@ impl Editor<'_, '_, '_> {
     ) -> Result<ViewId, Error> {
         unsafe { self.project_checked(request, receiver, access, None, mode) }
     }
-    pub(crate) unsafe fn project_checked(
+    unsafe fn project_checked(
         &mut self,
         request: ProjectRequest,
         receiver: &'static UseReceiver,
         access: UseId,
-        publish: Option<&crate::cross::custody::recovery::Publish>,
+        publish: Option<&Publish>,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         if self.binding != request.deck || self.root.installed().is_none() {
@@ -568,7 +346,7 @@ impl Editor<'_, '_, '_> {
         request.permit.plan(&mut plan).map_err(Error::Pend)?;
         input.plan_access(&mut plan).map_err(Error::Cell)?;
         if let Some(publish) = publish {
-            MemoSource::plan(publish, &mut plan)?;
+            publish.plan(&mut plan)?;
         }
         if let Some(r) = recovery {
             r.plan(&mut plan).map_err(Error::Flat)?;
@@ -618,18 +396,7 @@ impl Editor<'_, '_, '_> {
                             if span != publish.span {
                                 return Err(Error::Scope);
                             }
-                            let interval = held
-                                .access(binding.state())
-                                .expect("original Nest")
-                                .span_observation(span)?
-                                .range;
-                            MemoSource::validate(
-                                publish,
-                                held,
-                                interval,
-                                relation.range,
-                                relation.target,
-                            )?;
+                            publish.validate(held, relation.range, &input)?;
                         }
                         Ok(work)
                     },
@@ -781,7 +548,7 @@ impl Editor<'_, '_, '_> {
 }
 
 impl Editor<'_, '_, '_> {
-    pub(crate) fn observe_recovery_memo(
+    fn observe_recovery_memo(
         &self,
         id: ViewId,
         publish: &Publish,
@@ -806,16 +573,16 @@ impl Editor<'_, '_, '_> {
             qualification.check_open(held)?;
             let state = held.access(binding.state()).expect("original Nest");
             let target = input.slice();
-            let (range, span) = state.recovery_memo_target(memo, publish.span, target)?;
+            let range = state.recovery_memo_target(memo, publish.span, target)?;
             let audience = state.source_audience(self.binding, qualification, input.audience)?;
             input.check_prepared(held, audience).map_err(Error::Cell)?;
-            publish.validate(held, span, range, target)?;
+            publish.validate(held, range, input)?;
             self.root.installed().ok_or(Error::Scope)?;
             let revision =
                 admission.with_refreshed_view(binding, held, qualification, |edit, _| {
                     let native = self.work.retained(edit.view().effect_position(id)?)?;
                     if edit.view().phase() != ViewPhase::Active
-                        || !edit.view().rights().covers(publish.rights)
+                        || !edit.view().rights().covers(input.rights())
                         || native.phase() != TranslationPhase::Active
                         || native.privilege() != publish.privilege
                     {
@@ -891,7 +658,6 @@ impl Editor<'_, '_, '_> {
             span: terms.span,
             grant: grant.ok_or(Error::Shut)?,
             input,
-            rights: prepared.rights(),
             privilege,
             permit,
         };
@@ -905,57 +671,25 @@ impl Editor<'_, '_, '_> {
             let project = ProjectRequest {
                 memo: existing,
                 deck: binding,
-                rights: work.rights,
+                rights: prepared.rights(),
                 permit,
             };
             return unsafe {
                 self.project_checked(project, receiver, input.access, Some(&work), mode)
             };
         }
-        self.publish_recovered_memo(
-            InternalAddress::new(extent.range.start().get()),
-            receiver,
-            &work,
-            mode,
-        )
-    }
 
-    // Only a new Memo needs this workspace. Leave it off the stack when
-    // the existing Memo's View or observation takes its own Turn.
-    #[inline(never)]
-    fn publish_recovered_memo(
-        &mut self,
-        address: InternalAddress,
-        receiver: &'static UseReceiver,
-        work: &Publish,
-        mode: TurnMode,
-    ) -> Result<ViewId, Error> {
-        let candidate = self.map_input(
-            Some(work.span),
-            address,
-            receiver,
-            work.input.access,
-            Some(work.privilege),
-            mode,
-        )?;
-        let mut workspace = TurnWorkspace::<
-            { 5 + RecoveryWindow::TURNS + 2 * CHAIN_TURNS + 2 * HOLDING_TURNS },
-        >::new();
-        let mut pins = [const { None }; RecoveryWindow::PINS + 4 * HOLDING_PINS];
-        let mut plan = workspace.plan_with_pins(&mut pins);
-        self.stage_map(&candidate, Some(work), &mut plan, mode)?;
-        let result = plan
-            .acquire(mode, |held| {
-                let view = self.publish_map(held, &candidate, Some(work), Some(work.permit))?;
-                work.record(held, view, 1);
-                Ok(view)
-            })
-            .map_err(Error::from)
-            .and_then(core::convert::identity);
-        if result.is_err() {
-            self.cancel_preparation(mode)?;
+        unsafe {
+            self.map_checked::<
+                { 5 + RecoveryWindow::TURNS + 2 * CHAIN_TURNS + 2 * HOLDING_TURNS },
+                { RecoveryWindow::PINS + 4 * HOLDING_PINS },
+            >(
+                map::Source::Recovery(&work),
+                InternalAddress::new(extent.range.start().get()),
+                &prepared,
+                mode,
+            )
         }
-        result
     }
 }
 

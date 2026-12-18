@@ -14,23 +14,11 @@ use crate::{
             list::Members,
             space::{Insertion, Ranged, RegionStorage},
         },
-        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+        sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
 use core::ptr;
 use limen_treaty::model::{NestAddress, NestRange};
-
-/// Additional source obligations held through the same Memo publication.
-pub(crate) trait MemoSource {
-    fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error>;
-    fn validate(
-        &self,
-        held: &mut TurnAccess<'_>,
-        span: NestRange,
-        target: NestRange,
-        slice: cell::Slice,
-    ) -> Result<(), Error>;
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MemoId(pub(super) Key<NestId>);
