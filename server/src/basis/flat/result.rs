@@ -23,6 +23,57 @@ pub(super) fn replay_attempt<T>(
     }
 }
 
+/// A synchronously committed receipt has no pending operation or registered
+/// readers. The original operation supplies the exact replay comparison and
+/// public projection. Only acknowledgement makes the position vacant again.
+pub struct Receipt<T>(TurnLock<Option<T>>);
+
+impl<T> Receipt<T> {
+    pub const fn new() -> Self {
+        Self(TurnLock::new(None))
+    }
+
+    pub(super) fn inspect<R>(&self, read: impl FnOnce(Option<&T>) -> R) -> Result<R, Error> {
+        Ok(self.0.acquire(|saved| read(saved.as_ref()))?)
+    }
+
+    pub(super) fn acknowledge_if(
+        &self,
+        mismatch: Error,
+        matches: impl FnOnce(&T) -> bool,
+    ) -> Result<(), Error> {
+        self.0.acquire(|saved| {
+            if !saved.as_ref().is_some_and(matches) {
+                return Err(mismatch);
+            }
+            *saved = None;
+            Ok(())
+        })?
+    }
+
+    pub(super) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
+        plan.insert(&self.0).expect("original Flat receipt");
+    }
+
+    pub(super) fn saved<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> Option<&'a T> {
+        held.access(&self.0)
+            .expect("original Flat receipt")
+            .as_ref()
+    }
+
+    pub(super) fn publish<'a>(&'a self, held: &'a mut TurnAccess<'_>, value: T) -> &'a T {
+        let saved = held.access(&self.0).expect("original Flat receipt");
+        assert!(saved.is_none());
+        saved.insert(value)
+    }
+}
+
+impl<T> Default for Receipt<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// A single prepaid operation. The concrete pending and terminal types
 /// distinguish the business protocols, even across a lost return.
 pub struct Request<P, R>(pub(super) TurnLock<Prepaid<P, R>>);

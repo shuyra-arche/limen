@@ -377,6 +377,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let lookup = confirmation.observe(abandoned.issue).unwrap().unwrap();
         assert_eq!(lookup, abandoned);
         confirmation.acknowledge(abandoned).unwrap();
+        assert_eq!(confirmation.acknowledge(abandoned), Err(flat::Error::Gone));
         let funding = Box::leak(Box::new(crate::utils::allocator::fund_pend_pool()));
         let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
             .claim(funding.supply)
@@ -600,6 +601,14 @@ fn try_confirm(
         flat.confirm_content(authority, changed, &issue, offer, consent, request, Fast),
         Err(flat::Error::Conflict)
     );
+    assert_eq!(
+        request.acknowledge(ContentConfirmationReceipt {
+            spec: changed,
+            ..receipt
+        }),
+        Err(flat::Error::Gone)
+    );
+    assert_eq!(request.observe(receipt.issue), Ok(Some(receipt)));
     // An acknowledged issuer may reuse its position. Replay still requires
     // that original issuer, without depending on its current generation.
     issue.acknowledge(offer, [receipt.evidence]).unwrap();
@@ -607,6 +616,15 @@ fn try_confirm(
         .offer_content_evidence(authority, spec, &issue, Fast)
         .unwrap();
     assert_ne!(later.id(), offer.id());
+    assert_eq!(request.observe(later.id()), Ok(None));
+    assert_eq!(
+        request.acknowledge(ContentConfirmationReceipt {
+            issue: later.id(),
+            ..receipt
+        }),
+        Err(flat::Error::Gone)
+    );
+    assert_eq!(request.observe(receipt.issue), Ok(Some(receipt)));
     let other = Box::leak(Box::new(ContentEvidenceIssue::new()))
         .claim(funding.supply)
         .unwrap();

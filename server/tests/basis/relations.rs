@@ -1,6 +1,35 @@
 //! External Rust boundary of the opaque supplies and typed requests.
 //! Compiled by the existing boot and resource compiler fixture.
 use limen_server::basis::{cage, cell, copy, flat, nest, sign, unit};
+pub static CONVERSION: flat::FlatConversion = flat::FlatConversion::new();
+pub static CONTENT: flat::ContentConfirmation = flat::ContentConfirmation::new();
+
+#[cfg(contract = "basis-receipt-kinds")]
+pub fn exchange_receipts(
+    conversion: flat::FlatConversion,
+    wider: flat::FlatConversion<32>,
+    content: flat::ContentConfirmation,
+) {
+    let _: flat::FlatConversion = content;
+    let _: flat::ContentConfirmation = conversion;
+    let _: flat::FlatConversion<32> = conversion;
+    let _: flat::FlatConversion = wider;
+}
+
+#[cfg(contract = "basis-receipt-fields")]
+pub fn open_receipts(conversion: flat::FlatConversion, content: flat::ContentConfirmation) {
+    let _ = conversion.0;
+    let _ = content.0;
+}
+
+#[cfg(contract = "basis-receipt-access")]
+pub fn edit_receipts(conversion: flat::FlatConversion, content: flat::ContentConfirmation) {
+    let _ = conversion.inspect(|_| ());
+    let _ = content.inspect(|_| ());
+    let _ = conversion.acknowledge_if(flat::Error::Scope, |_| true);
+    let _ = content.acknowledge_if(flat::Error::Gone, |_| true);
+}
+
 pub static CARE: flat::CareRequest = flat::CareRequest::new();
 pub static SLOT: flat::SlotRequest = flat::SlotRequest::new();
 

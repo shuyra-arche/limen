@@ -6,7 +6,7 @@ pub(in crate::basis) struct IssueSeal(());
 
 use crate::basis::cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 
-use super::super::{Error, Flat, State, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
+use super::super::{Error, Flat, State, TurnMode, TurnWorkspace, result::Receipt};
 use super::{
     Action, ContentEvidenceBinding, ContentEvidenceConsent, ContentEvidenceIssuer,
     ContentEvidenceOffer, ContentEvidencePermit, ContentHistoryCursor, ContentHistoryDiscovery,
@@ -39,32 +39,25 @@ impl ContentConfirmationReceipt {
 }
 
 /// Prepaid receipt storage for one original confirmation request.
-pub struct ContentConfirmation(TurnLock<Option<Saved>>);
+pub type ContentConfirmation = Receipt<Saved>;
 
 impl ContentConfirmation {
-    pub const fn new() -> Self {
-        Self(TurnLock::new(None))
-    }
-
     /// The trusted receipt owner may recover the result by exact issue.
     pub fn observe(&self, issue: IssueId) -> Result<Option<ContentConfirmationReceipt>, Error> {
-        Ok(self.0.acquire(|result| {
-            result
+        self.inspect(|saved| {
+            saved
+                .copied()
                 .filter(|(binding, _)| binding.issue == issue)
                 .map(ContentConfirmationReceipt::from_saved)
-        })?)
+        })
     }
 
     /// Return only this receipt position. This neither cancels the decision
     /// nor releases the delivered evidence's real data.
     pub fn acknowledge(&self, receipt: ContentConfirmationReceipt) -> Result<(), Error> {
-        self.0.acquire(|result| {
-            if result.map(ContentConfirmationReceipt::from_saved) != Some(receipt) {
-                return Err(Error::Gone);
-            }
-            *result = None;
-            Ok(())
-        })?
+        self.acknowledge_if(Error::Gone, |saved| {
+            ContentConfirmationReceipt::from_saved(*saved) == receipt
+        })
     }
 
     fn original(
@@ -80,16 +73,6 @@ impl ContentConfirmation {
             return Err(Error::Conflict);
         }
         Ok(saved)
-    }
-
-    fn locked<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut Option<Saved> {
-        held.access(&self.0).expect("original content receipt")
-    }
-}
-
-impl Default for ContentConfirmation {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -134,9 +117,9 @@ impl Flat {
         let issue = offer.id();
         let evidence = accepted.id();
         let replay = || -> Result<Option<ContentConfirmationReceipt>, Error> {
-            let original = receipt
-                .0
-                .acquire(|saved| ContentConfirmation::original(*saved, issue, spec, evidence))??;
+            let original = receipt.inspect(|saved| {
+                ContentConfirmation::original(saved.copied(), issue, spec, evidence)
+            })??;
             if original.is_some() {
                 self.check_recovery_role(authority, role, self.recovery_extent(), mode)?;
                 // Replays need the same issuer, even after it acknowledged
@@ -159,12 +142,12 @@ impl Flat {
             .expect("original recoverable Flat");
         cell.slot().plan(&mut plan);
         authority.plan(&mut plan)?;
-        plan.insert(&receipt.0).expect("original content receipt");
+        receipt.plan(&mut plan);
         issuer.plan(offer, &[accepted], &mut plan)?;
         plan.acquire(mode, |held| {
             self.check_recovery_role_locked(held, authority, role, self.recovery_extent())?;
             if let Some(original) =
-                ContentConfirmation::original(*receipt.locked(held), issue, spec, evidence)?
+                ContentConfirmation::original(receipt.saved(held).copied(), issue, spec, evidence)?
             {
                 return Ok(original);
             }
@@ -188,8 +171,7 @@ impl Flat {
                     let binding =
                         data.publish_prepared(index, turn, boundary.held, preparation, issue);
                     let saved = (binding, evidence);
-                    *receipt.locked(held) = Some(saved);
-                    ContentConfirmationReceipt::from_saved(saved)
+                    ContentConfirmationReceipt::from_saved(*receipt.publish(held, saved))
                 })?;
             Ok(result)
         })?

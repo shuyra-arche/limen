@@ -44,7 +44,7 @@ impl<Permit, Role> Eq for HoldingAccess<Permit, Role> {}
 /// (owner, epoch, slot, generation), including after a cancelled reservation.
 /// The acting access still needs the exact Pend to plan and recheck it.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis) struct HoldingIdentity {
+pub struct HoldingIdentity {
     namespace: usize,
     slot: Position,
 }

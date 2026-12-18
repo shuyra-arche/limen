@@ -7,10 +7,14 @@ use {
     metal::model::PhysicalAddress,
 };
 
-use super::{CareRequestId, FlatId, data::Boundary, result::replay_attempt};
+use super::{
+    CareRequestId, FlatId,
+    data::Boundary,
+    result::{Receipt, replay_attempt},
+};
 use super::{
     Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, SlotObservation, TurnAccess,
-    TurnLock, TurnMode, TurnPlan, TurnWorkspace,
+    TurnMode, TurnPlan, TurnWorkspace,
 };
 use crate::basis::cell::{CareId, CellStorage, UseId, conversion};
 use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingIdentity};
@@ -90,7 +94,7 @@ pub enum ConversionReceipt<const N: usize = 2, Original = HeldAt, Output = SlotO
 }
 
 type History<const N: usize> = ConversionReceipt<N, RecordedInput, SlotObservation<Key<()>>>;
-type Position<const N: usize> = Option<(FlatId, HoldingIdentity, History<N>)>;
+type Position<const N: usize> = (FlatId, HoldingIdentity, History<N>);
 
 impl<const N: usize> History<N> {
     fn receipt(&self, flat: FlatId) -> ConversionReceipt<N> {
@@ -148,40 +152,21 @@ impl<const N: usize> History<N> {
 
 /// A synchronous result needs neither a pending position nor a reader count.
 /// Replays compare identities only and never resolve a retired holding.
-pub struct FlatConversion<const N: usize = 2>(TurnLock<Position<N>>);
+pub type FlatConversion<const N: usize = 2> = Receipt<Position<N>>;
 
 impl<const N: usize> FlatConversion<N> {
-    pub const fn new() -> Self {
-        Self(TurnLock::new(None))
-    }
-
     pub fn observe(&self) -> Result<Option<ConversionReceipt<N>>, Error> {
-        Ok(self.0.acquire(|result| {
-            result
-                .as_ref()
-                .map(|(flat, _, history)| history.receipt(*flat))
-        })?)
+        self.inspect(|saved| saved.map(|(flat, _, history)| history.receipt(*flat)))
     }
 
     pub fn acknowledge(&self, original: ConversionReceipt<N>) -> Result<(), Error> {
-        self.0.acquire(|result| {
-            if result
-                .as_ref()
-                .is_none_or(|(flat, _, history)| history.receipt(*flat) != original)
-            {
-                return Err(Error::Scope);
-            }
-            *result = None;
-            Ok(())
-        })?
-    }
-
-    fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        plan.insert(&self.0).expect("original conversion result");
+        self.acknowledge_if(Error::Scope, |(flat, _, history)| {
+            history.receipt(*flat) == original
+        })
     }
 
     fn original(
-        position: &Position<N>,
+        position: Option<&Position<N>>,
         authority: HoldingIdentity,
         matches: impl FnOnce(FlatId, &History<N>) -> bool,
     ) -> Result<Option<ConversionReceipt<N>>, Error> {
@@ -199,8 +184,7 @@ impl<const N: usize> FlatConversion<N> {
         authority: HoldingIdentity,
         matches: impl FnOnce(FlatId, &History<N>) -> bool,
     ) -> Result<Option<ConversionReceipt<N>>, Error> {
-        self.0
-            .acquire(|position| Self::original(position, authority, matches))?
+        self.inspect(|saved| Self::original(saved, authority, matches))?
     }
 
     fn check(
@@ -209,11 +193,7 @@ impl<const N: usize> FlatConversion<N> {
         authority: HoldingIdentity,
         matches: impl FnOnce(FlatId, &History<N>) -> bool,
     ) -> Result<Option<ConversionReceipt<N>>, Error> {
-        Self::original(
-            held.access(&self.0).expect("original conversion result"),
-            authority,
-            matches,
-        )
+        Self::original(self.saved(held), authority, matches)
     }
 
     fn finish(
@@ -223,15 +203,9 @@ impl<const N: usize> FlatConversion<N> {
         authority: HoldingIdentity,
         history: History<N>,
     ) -> ConversionReceipt<N> {
-        let result = held.access(&self.0).expect("original conversion result");
-        assert!(result.is_none());
-        result.insert((flat, authority, history)).2.receipt(flat)
-    }
-}
-
-impl<const N: usize> Default for FlatConversion<N> {
-    fn default() -> Self {
-        Self::new()
+        self.publish(held, (flat, authority, history))
+            .2
+            .receipt(flat)
     }
 }
 

@@ -38,7 +38,7 @@ impl Sequence {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Slot(u32);
+pub struct Slot(u32);
 
 impl Slot {
     pub(crate) const fn new(index: usize) -> Option<Self> {
@@ -61,7 +61,7 @@ impl From<Slot> for usize {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct Generation(NonZeroU32);
+pub struct Generation(NonZeroU32);
 
 impl Generation {
     pub(crate) const FIRST: Self = Self(NonZeroU32::MIN);
@@ -102,7 +102,7 @@ impl TryFrom<core::num::NonZeroU64> for Generation {
 /// These two identity formats have different exhaustion boundaries.
 /// A local clock or wait set must keep its machine-word position and
 /// nonzero 64-bit generation. Compact coordinates retain both 32-bit limits.
-pub(crate) trait Stamp: Copy + Eq + Debug {
+pub trait Stamp: Copy + Eq + Debug {
     type Index: Copy + Eq + Debug + Into<usize>;
     const LAST: Self;
     const FIRST_INDEX: Self::Index;
@@ -141,7 +141,7 @@ impl Stamp for NonZeroU64 {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Key<Scope, G: Stamp = Generation> {
+pub struct Key<Scope, G: Stamp = Generation> {
     scope: Scope,
     slot: G::Index,
     generation: G,

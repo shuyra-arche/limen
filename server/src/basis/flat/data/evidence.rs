@@ -46,7 +46,7 @@ pub type Evidence = consent::Receiver<FlatId, ContentEvidencePermit, consent::Ha
 
 /// The original decision and its actual independently received evidence.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) struct ContentEvidenceBinding {
+pub struct ContentEvidenceBinding {
     pub(super) id: DecisionId,
     pub(super) terms: super::decision::Terms,
     pub(super) issue: IssueId,
