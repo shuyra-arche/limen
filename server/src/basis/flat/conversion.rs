@@ -7,7 +7,7 @@ use {
     metal::model::PhysicalAddress,
 };
 
-use super::{CareRequestId, result::replay_attempt};
+use super::{CareRequestId, FlatId, result::replay_attempt};
 use super::{
     Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, SlotObservation, TurnAccess,
     TurnLock, TurnMode, TurnPlan, TurnWorkspace,
@@ -15,20 +15,25 @@ use super::{
 use crate::basis::cell::{CareId, CellStorage, UseId, conversion};
 use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingIdentity};
 use crate::utils::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS};
+use crate::utils::identity::treaty::Key;
 
 #[cfg(test)]
 #[path = "../../../tests/basis/flat/conversion.rs"]
 pub(super) mod tests;
 
-/// The original maintained Slot and its live controller for conversion.
+/// Original input terms. A caller presents live authority. A completed
+/// conversion retains only the identities needed for exact replay.
 #[derive(Clone, Copy)]
-pub struct ConversionSource {
-    pub held: HeldAt,
+pub struct Input<Slot, Access, Control> {
+    pub held: Slot,
     pub round: CareId,
-    pub after: Option<UseId>,
+    pub after: Option<Access>,
     pub request: CareRequestId,
-    pub control: HoldingAccess<FlatPermit>,
+    pub control: Control,
 }
+
+pub type ConversionSource = Input<HeldAt, UseId, HoldingAccess<FlatPermit>>;
+type RecordedInput = Input<(PageOffset, Key<()>), Key<()>, HoldingIdentity>;
 
 impl ConversionSource {
     fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
@@ -36,16 +41,28 @@ impl ConversionSource {
         Ok(self.control.plan(plan)?)
     }
 
-    fn physical(self) -> conversion::ConversionSource {
-        conversion::ConversionSource {
+    /// Every output preserves the Flat namespace. The checked round owns
+    /// the Cell namespace, even after both original positions are reused.
+    fn history(self) -> RecordedInput {
+        RecordedInput {
+            held: self.held.local(),
             round: self.round,
-            after: self.after,
+            after: self
+                .after
+                .map(|id| self.round.position(id).expect("checked round")),
+            request: self.request,
             control: self.control.identity(),
         }
     }
+}
 
-    fn history(self) -> Input {
-        (self.held, self.request, self.physical())
+impl RecordedInput {
+    fn matches(&self, flat: FlatId, source: &ConversionSource) -> bool {
+        HeldAt::at(flat, self.held) == source.held
+            && self.round == source.round
+            && self.after.map(|key| self.round.access(key)) == source.after
+            && self.request == source.request
+            && self.control == source.control.identity()
     }
 }
 
@@ -64,19 +81,18 @@ pub enum ConversionReceipt<const N: usize = 2, Original = HeldAt> {
     },
 }
 
-type Input = (HeldAt, CareRequestId, conversion::ConversionSource);
-type History<const N: usize> = ConversionReceipt<N, Input>;
+type History<const N: usize> = ConversionReceipt<N, RecordedInput>;
 type Position<const N: usize> = Option<(HoldingIdentity, History<N>)>;
 
 impl<const N: usize> History<N> {
     fn receipt(&self) -> ConversionReceipt<N> {
         match self {
             Self::Split { original, outputs } => ConversionReceipt::Split {
-                original: original.0,
+                original: HeldAt::at(outputs[0].held.flat(), original.held),
                 outputs: *outputs,
             },
             Self::Merge { originals, output } => ConversionReceipt::Merge {
-                originals: array::from_fn(|i| originals[i].0),
+                originals: array::from_fn(|i| HeldAt::at(output.held.flat(), originals[i].held)),
                 output: *output,
             },
         }
@@ -93,7 +109,7 @@ impl<const N: usize> History<N> {
         let Self::Split { original, outputs } = self else {
             return false;
         };
-        *original == source.history()
+        original.matches(outputs[0].held.flat(), &source)
             && cuts
                 .iter()
                 .copied()
@@ -112,7 +128,7 @@ impl<const N: usize> History<N> {
             && originals
                 .iter()
                 .zip(sources)
-                .all(|(original, source)| *original == source.history())
+                .all(|(original, source)| original.matches(output.held.flat(), source))
     }
 }
 
@@ -302,18 +318,16 @@ impl Flat {
                         source.control.into(),
                         super::CareResult::Converted,
                     )?;
-                    let physical_source = source.physical();
-                    let inputs =
-                        conversion::check_split_many(held, (cell, physical_source), physical)?;
+                    let inputs = conversion::check_split_many(held, cell, physical)?;
                     let output_slots = conversion::check_outputs(held, outputs)?;
                     let ready = allocator.preflight(held, inputs)?;
 
+                    Self::commit_cell_exit(held, cell, &exit)?;
                     let original = self.consume_maintained(held, exit, None);
                     // All source, Cell, Flat, and resident result checks precede the
                     // first write, and the output slots stay in this same Turn.
-                    let (retired, mappings) = unsafe {
-                        conversion::split_material_many(held, (original, physical_source), physical)
-                    };
+                    let (retired, mappings) =
+                        unsafe { conversion::split_material_many(held, original, physical) };
                     let allocations = unsafe { ready.commit(held, retired) };
                     let mut outputs = output_slots
                         .into_iter()
@@ -453,18 +467,15 @@ impl Flat {
                             super::CareResult::Converted,
                         )?);
                     }
-                    let witnesses: [_; N] =
-                        array::from_fn(|index| (cells[index], sources[index].physical()));
-                    let inputs = conversion::check_merge_many(held, witnesses, physical)?;
+                    let inputs = conversion::check_merge_many(held, cells, physical)?;
                     let [slot] = conversion::check_outputs(held, [output])?;
                     let ready = allocator.preflight(held, inputs)?;
 
                     let originals = array::from_fn(|index| {
                         let exit = exits[index].take().expect("preflighted exit");
-                        (
-                            self.consume_maintained(held, exit, None),
-                            sources[index].physical(),
-                        )
+                        Self::commit_cell_exit(held, cells[index], &exit)
+                            .expect("all preflighted boundaries remain protected");
+                        self.consume_maintained(held, exit, None)
                     });
                     // The exact sources and output owner are preflighted and protected.
                     let (retired, [mapping]) =

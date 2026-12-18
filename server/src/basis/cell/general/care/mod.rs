@@ -3,7 +3,7 @@
 use super::usage::GeneralUses;
 use crate::basis::cell::{
     Admission, CellId, CellLocator, CellStorage, Error, GeneralMaterial, Generation, Key,
-    TurnAccess, UseId, conversion::ConversionSource,
+    TurnAccess, UseId,
 };
 
 pub(in crate::basis) mod usage;
@@ -417,23 +417,5 @@ impl CellLocator {
             CareExit::Shut => Admission::Shut,
         };
         Ok(())
-    }
-
-    pub(in crate::basis::cell) fn check_conversion(
-        self,
-        held: &mut TurnAccess<'_>,
-        source: ConversionSource,
-    ) -> Result<(), Error> {
-        self.check_maintenance_control(held, source.round, source.control)?;
-        self.check_maintenance_exit(held, source.round, source.after)
-    }
-
-    pub(in crate::basis::cell) fn finish_conversion(
-        self,
-        held: &mut TurnAccess<'_>,
-        source: ConversionSource,
-    ) {
-        self.finish_maintenance_exit(held, source.round, source.after, CareExit::Shut)
-            .expect("preflighted conversion boundary remains protected");
     }
 }

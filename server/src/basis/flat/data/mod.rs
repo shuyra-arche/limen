@@ -144,4 +144,4 @@ impl Action {
 
 #[cfg(test)]
 #[path = "../../../../tests/basis/flat/content.rs"]
-mod tests;
+pub(super) mod tests;

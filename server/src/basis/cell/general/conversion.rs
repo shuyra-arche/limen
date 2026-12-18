@@ -1,27 +1,17 @@
 //! Replace quiescent general Cells while preserving their retained RAM.
 
-use crate::basis::pend::HoldingIdentity;
 use core::ptr;
 
 use metal::model::PhysicalRange;
 
 use crate::basis::cell::{
-    CareId, Cell, CellLocator, CellStorage, Error, GeneralMaterial, GeneralPublication,
-    GeneralRecord, State, TurnAccess, UseId,
+    Admission, Cell, CellLocator, CellStorage, Error, GeneralMaterial, GeneralPublication,
+    GeneralRecord, State, TurnAccess,
 };
 use {
     crate::utils::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS, Plot, Retired},
     metal::memory::access::treaty::ram::{RetainedRange, RetainedSnapshot},
 };
-
-/// The exact maintenance boundary that makes an original Slot eligible for
-/// conversion. Flat independently checks the original disposition authority.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis) struct ConversionSource {
-    pub round: CareId,
-    pub after: Option<UseId>,
-    pub control: HoldingIdentity,
-}
 
 impl CellLocator {
     /// Sample the original source for allocator discovery outside the joint
@@ -54,15 +44,16 @@ fn retained(
     Ok((&record.plot, storage))
 }
 
+/// Physical preflight only. The owner separately checks each maintenance
+/// exit before entering this step and commits it before moving any Plot.
 pub(in crate::basis) fn check_split_many<const OUT: usize>(
     held: &mut TurnAccess<'_>,
-    (original, source): (CellLocator, ConversionSource),
+    original: CellLocator,
     expected_outputs: [PhysicalRange; OUT],
 ) -> Result<[ConversionInput; 1], Error> {
     if !(2..=MAX_CONVERSION_PARTS).contains(&OUT) {
         return Err(Error::Scope);
     }
-    original.check_conversion(held, source)?;
     let state = held.access(&original.slot.0).expect("original Cell");
     let (allocation, storage) = retained(state, original)?;
     if !storage.partitions(&expected_outputs) {
@@ -71,9 +62,11 @@ pub(in crate::basis) fn check_split_many<const OUT: usize>(
     Ok([allocation.conversion_input()])
 }
 
+/// Check one ordered retained extent under the same protection as the
+/// previously checked maintenance exits.
 pub(in crate::basis) fn check_merge_many<const IN: usize>(
     held: &mut TurnAccess<'_>,
-    originals: [(CellLocator, ConversionSource); IN],
+    originals: [CellLocator; IN],
     expected_output: PhysicalRange,
 ) -> Result<[ConversionInput; IN], Error> {
     if !(2..=MAX_CONVERSION_PARTS).contains(&IN) {
@@ -81,8 +74,7 @@ pub(in crate::basis) fn check_merge_many<const IN: usize>(
     }
     let mut inputs = [None; IN];
     let mut extent: Option<RetainedSnapshot> = None;
-    for (input, (original, source)) in inputs.iter_mut().zip(originals) {
-        original.check_conversion(held, source)?;
+    for (input, original) in inputs.iter_mut().zip(originals) {
         let state = held.access(&original.slot.0).expect("original Cell");
         let (allocation, storage) = retained(state, original)?;
         let part = storage.snapshot();
@@ -100,26 +92,21 @@ pub(in crate::basis) fn check_merge_many<const IN: usize>(
     Ok(inputs.map(|input| input.expect("each original conversion input was checked")))
 }
 
-fn take_material(
-    held: &mut TurnAccess<'_>,
-    (cell, source): (Cell, ConversionSource),
-) -> (Retired, RetainedRange<'static>) {
+fn take_material(held: &mut TurnAccess<'_>, cell: Cell) -> (Retired, RetainedRange<'static>) {
     assert!(
         cell.returning.is_none(),
         "conversion cannot lose a prepaid return"
     );
-    cell.reference.finish_conversion(held, source);
     let state = held.access(&cell.slot().0).expect("preflighted input Cell");
+    assert_eq!(state.generation, Some(cell.reference.generation));
+    let slot = state.general_mut().expect("original general Cell");
+    assert!(slot.uses.is_empty());
+    assert!(slot.record().expect("original Cell").admission.state == Admission::Shut);
     let GeneralRecord {
         plot: allocation,
         storage,
         ..
-    } = state
-        .general_mut()
-        .expect("original general Cell")
-        .record
-        .take()
-        .expect("original conversion material");
+    } = slot.record.take().expect("original conversion material");
     let GeneralMaterial::Retained(storage) = storage else {
         unreachable!("quiescent general Cell retained its storage");
     };
@@ -131,12 +118,13 @@ fn take_material(
 /// Consume the old Cell and retain each of the exact preflighted outputs.
 ///
 /// # Safety
+/// The owner has committed the exact preflighted maintenance exit to Shut.
 /// Successful split and allocator preflight for these exact outputs must
 /// still be protected by the same joint Turn, through publication of every
 /// converted allocation and retained extent.
 pub(in crate::basis) unsafe fn split_material_many<const OUT: usize>(
     held: &mut TurnAccess<'_>,
-    original: (Cell, ConversionSource),
+    original: Cell,
     expected_outputs: [PhysicalRange; OUT],
 ) -> ([Retired; 1], [RetainedRange<'static>; OUT]) {
     assert!((2..=MAX_CONVERSION_PARTS).contains(&OUT));
@@ -150,12 +138,13 @@ pub(in crate::basis) unsafe fn split_material_many<const OUT: usize>(
 /// Consume the old Cells and retain their one ordered, checked union.
 ///
 /// # Safety
+/// Each original has completed its exact preflighted maintenance exit to Shut.
 /// The same joint Turn must still protect the exact ordered originals and
 /// successful allocator preflight through publication of the converted
 /// allocation and retained extent.
 pub(in crate::basis) unsafe fn merge_material_many<const IN: usize>(
     held: &mut TurnAccess<'_>,
-    originals: [(Cell, ConversionSource); IN],
+    originals: [Cell; IN],
 ) -> ([Retired; IN], [RetainedRange<'static>; 1]) {
     assert!((2..=MAX_CONVERSION_PARTS).contains(&IN));
     let mut originals = originals.into_iter();

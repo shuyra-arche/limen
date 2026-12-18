@@ -51,7 +51,8 @@ use crate::basis::flat::TurnScope;
 // Use actual generated Holding, maintenance and access identities from the
 // existing Ordinary path. The independently exercised subject is the content
 // decision state machine, not an authorized Recoverable Flat publication.
-fn boundaries() -> (Boundary, Boundary) {
+pub(in crate::basis::flat) fn boundaries()
+-> (Boundary, Boundary, crate::basis::flat::ConversionSource) {
     const PAGE: u64 = 4096;
     const BASE: u64 = 0x100_000;
     const ORIGIN: RegionOrigin = RegionOrigin::Uefi { attributes: 8 };
@@ -345,14 +346,21 @@ fn boundaries() -> (Boundary, Boundary) {
     let receipt = receipt.unwrap();
     receipt.finish(Fast).unwrap();
     receipt.acknowledge().unwrap();
-    (before, after)
+    let source = crate::basis::flat::ConversionSource {
+        held,
+        round: maintenance,
+        after: after.after,
+        request: ticket,
+        control: current,
+    };
+    (before, after, source)
 }
 
 #[test]
 fn decisions_preserve_original_boundaries_and_history_across_reuse() {
     std::thread::spawn(|| {
         crate::utils::sync::local::supply::<12>();
-        let (before, after) = boundaries();
+        let (before, after, _) = boundaries();
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
         let mut index = storage.table(before.held.flat()).unwrap();
         let mut data = Data::empty();
@@ -366,7 +374,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         };
         // Equal local keys from another Cell cannot be re-scoped by
         // presenting a matching last-use token to a different round.
-        let (foreign, other) = boundaries();
+        let (foreign, other, _) = boundaries();
         assert_ne!(other.after.unwrap().cell(), after.after.unwrap().cell());
         let wrong = Boundary {
             after: other.after,

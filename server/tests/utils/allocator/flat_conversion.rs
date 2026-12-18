@@ -582,6 +582,15 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
                 ),
                 (
                     ConversionSource {
+                        after: Some(old_access),
+                        ..boundary
+                    },
+                    cut,
+                    outputs,
+                    split_permit,
+                ),
+                (
+                    ConversionSource {
                         round: right.round,
                         ..boundary
                     },
