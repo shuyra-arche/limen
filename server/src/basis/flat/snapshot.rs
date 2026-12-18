@@ -5,7 +5,10 @@ use crate::{
         cell::{CellPermit, CellStorage, InitializedCell},
         pend::initial::Handle,
     },
-    utils::sync::treaty::{TurnAccess, TurnPlan},
+    utils::{
+        identity::treaty::Key,
+        sync::treaty::{TurnAccess, TurnPlan},
+    },
 };
 use {
     limen_treaty::model::{PageOffset, PageRange},
@@ -31,9 +34,12 @@ pub(in crate::basis) struct Placement {
 /// duty. Only publication can establish this immutable relationship.
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct Snapshot {
-    held: HeldAt,
-    pub(in crate::basis) physical: CellPermit,
-    pub(in crate::basis) delete: FlatDelete,
+    // SELECT uses the delivered result without acquiring the Flat. Keep
+    // its actual local issue. The only placement starts at page zero,
+    // and the independent DELETE duty already names the Flat generation.
+    slot: Key<()>,
+    physical: CellPermit,
+    delete: FlatDelete,
 }
 
 impl Placement {
@@ -88,7 +94,7 @@ impl Placement {
             .expect("empty Flat with prepaid Slot storage");
         let held_at = state.publish(turn, insert, cell);
         Ok(Snapshot {
-            held: held_at,
+            slot: held_at.local().1,
             physical: physical.snapshot_window(range).expect("initialized bounds"),
             delete,
         })
@@ -101,7 +107,8 @@ impl Placement {
     }
 
     pub(in crate::basis) fn flat(&self, snapshot: &Snapshot) -> Result<Flat, Error> {
-        if !core::ptr::eq(snapshot.held.flat().storage(), self.flat)
+        if !core::ptr::eq(snapshot.delete.flat().storage(), self.flat)
+            || !snapshot.delete.names(self.retirement)
             || !snapshot
                 .physical
                 .snapshot_slice()
@@ -112,7 +119,7 @@ impl Placement {
         }
         let length = snapshot.physical.allocation_length();
         Ok(Flat {
-            id: snapshot.held.flat(),
+            id: snapshot.delete.flat(),
             pages: GRANULE.covering(length),
             granule: GRANULE,
         })
@@ -129,7 +136,7 @@ impl Placement {
         let flat = self.flat(snapshot)?;
         let state = flat.locked(held)?;
         state.check_open()?;
-        let cell = state.original(snapshot.held)?.cell.reference();
+        let cell = state.original(snapshot.held())?.cell.reference();
         snapshot.physical.check_snapshot(cell.id(), range)?;
         Ok(cell.read_snapshot(held, permit, range, output)?)
     }
@@ -142,11 +149,23 @@ fn pages(bytes: ByteRange) -> PageRange {
 }
 
 impl Snapshot {
+    fn held(&self) -> HeldAt {
+        HeldAt::at(self.delete.flat(), (PageOffset::new(0), self.slot))
+    }
+
+    pub(in crate::basis) fn delete(&self) -> FlatDelete {
+        self.delete
+    }
+
+    pub(in crate::basis) fn physical(&self) -> CellPermit {
+        self.physical
+    }
+
     /// This private Flat is immutable. SELECT covers exactly the pages
     /// containing the published bytes, including a partial final page.
     pub(in crate::basis) fn select(&self) -> FlatPermit {
         FlatPermit {
-            flat: self.held.flat(),
+            flat: self.delete.flat(),
             range: pages(self.physical.snapshot_slice().bytes),
             right: FlatRight::Select,
         }
@@ -160,7 +179,8 @@ impl Snapshot {
         if !self.physical.snapshot_slice().bytes.covers(bytes) {
             return Err(Error::Scope);
         }
-        permit.verify(self.held, pages(bytes), FlatRight::Select)?;
-        Ok(self.held)
+        let at = self.held();
+        permit.verify(at, pages(bytes), FlatRight::Select)?;
+        Ok(at)
     }
 }

@@ -188,6 +188,14 @@ impl DeleteReceipt {
 }
 
 impl FlatDelete {
+    pub(in crate::basis::flat) fn flat(self) -> FlatId {
+        self.flat
+    }
+
+    pub(in crate::basis::flat) fn names(self, owner: &FlatRetirement) -> bool {
+        core::ptr::eq(self.owner, owner)
+    }
+
     pub(in crate::basis::flat) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         plan.insert(&self.owner.record)
             .expect("original Flat retirement record");

@@ -34,8 +34,8 @@ impl PayloadRef {
         self.slot.placement.read(
             held,
             &snapshot,
-            snapshot.physical,
-            snapshot.physical.snapshot_slice().bytes,
+            snapshot.physical(),
+            snapshot.physical().snapshot_slice().bytes,
             chosen,
         )?;
         Bytes::from_slice(chosen)
@@ -64,7 +64,7 @@ impl PayloadRef {
     ) -> Result<PublishedGrants, Error> {
         let [select, read] = positions;
         let snapshot = self.queued(held)?;
-        let (logical, physical) = (snapshot.select(), snapshot.physical);
+        let (logical, physical) = (snapshot.select(), snapshot.physical());
         select.check::<FlatPermit>(held)?;
         read.check::<CellPermit>(held)?;
         self.slot.select.check_publications(held, 1)?;

@@ -40,30 +40,31 @@ impl PayloadSlot {
             return Ok(crate::basis::copy::CloseProgress::Pending);
         };
         let flat = self.placement.flat(&snapshot)?;
+        let delete = snapshot.delete();
         match flat.phase()? {
-            Phase::Living => flat.begin_delete(snapshot.delete, mode)?,
+            Phase::Living => flat.begin_delete(delete, mode)?,
             Phase::Retiring => {
-                let receiver = snapshot.delete.receiver();
+                let receiver = delete.receiver();
                 if let Some(cell) = receiver.observe()? {
                     unsafe { receiver.retire(cell, returned, mode) }?;
                 } else {
-                    flat.advance_retirement(snapshot.delete, mode)?;
+                    flat.advance_retirement(delete, mode)?;
                 }
             }
             Phase::Retired => {
-                let receipt = snapshot.delete.receipt()?.ok_or(Error::Conflict)?;
+                let receipt = delete.receipt()?.ok_or(Error::Conflict)?;
                 let mut work = TurnWorkspace::<4>::new();
                 let mut plan = work.plan();
                 plan.insert(&self.state).expect("original Payload slot");
                 self.placement.cell.plan(&mut plan);
-                snapshot.delete.plan_acknowledgement(&mut plan);
+                delete.plan_acknowledgement(&mut plan);
                 plan.acquire(mode, |held| {
                     if !matches!(*held.access(&self.state).expect("original Payload slot"), State::Closing((found, _)) if found == original) {
                         return Err(Error::Gone);
                     }
-                    snapshot.delete.check_acknowledgement(held, receipt)?;
-                    self.placement.cell.check_retired(held, snapshot.physical.snapshot_slice().cell)?;
-                    snapshot.delete.finish_acknowledgement(held);
+                    delete.check_acknowledgement(held, receipt)?;
+                    self.placement.cell.check_retired(held, snapshot.physical().snapshot_slice().cell)?;
+                    delete.finish_acknowledgement(held);
                     held.access(&self.state).expect("original Payload slot").finish_closing();
                     Ok::<_, Error>(())
                 })??;
