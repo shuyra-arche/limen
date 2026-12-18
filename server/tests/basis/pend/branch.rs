@@ -452,8 +452,8 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
             .next(&mut 0, super::index::EdgeState::Registered)
             .unwrap();
         assert_eq!(first.ordinal, 2);
-        assert!(index.contains(2, first.value));
-        assert!(!index.contains(1, first.value));
+        assert!(index.lookup(2) == Some((first.value, super::index::EdgeState::Registered)));
+        assert!(index.lookup(1).is_none());
         Ok(())
     })
     .unwrap();
@@ -677,6 +677,9 @@ fn same_target_uses_unregister_only_the_original_registration() {
         assert_eq!(second.unregister(held), Err(Error::Receiver));
         let replacement = first.prepare_use(held, target)?.publish(held);
         assert_eq!(second.unregister(held), Err(Error::Receiver));
+        assert_eq!(second.target(held), Ok(None));
+        assert_eq!(first.target(held), Ok(Some(target)));
+        assert_eq!(replacement.locator().target(held), Ok(Some(target)));
         assert_eq!(replacement.locator().check_admission(held), Ok(()));
         Ok(replacement)
     })
@@ -745,7 +748,8 @@ fn handed_off_child_use_keeps_the_parent_edge_until_exact_unregister() {
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
     let pool = funding.supply;
-    let (parent, revoker) = issue(pool, place()).unwrap();
+    let parent_slot = place();
+    let (parent, revoker) = issue(pool, parent_slot).unwrap();
     let receiver = place();
     let (child, child_revoker) = change(pool, parent, receiver, |held| {
         derive(pool, receiver, held, parent, 3)
@@ -762,6 +766,24 @@ fn handed_off_child_use_keeps_the_parent_edge_until_exact_unregister() {
     })
     .unwrap();
     let registration = owner.locator();
+    // Child #1 and Use #1 coexist on the parent. The child's own Use
+    // #1 has the same target. Only the exact original index may lose it.
+    change(pool, child, parent_slot, |held| {
+        let local = parent.prepare_use(held, target)?.publish(held);
+        let key = local.locator();
+        assert!(key != registration);
+        assert_eq!(key.target(held)?, Some(target));
+        assert_eq!(registration.target(held)?, Some(target));
+        key.unregister(held)?;
+        assert_eq!(key.target(held)?, None);
+        assert!(
+            parent.pend.get(held)?.children().lookup(1)
+                == Some((child.pend, super::index::EdgeState::Registered))
+        );
+        assert_eq!(registration.target(held)?, Some(target));
+        Ok(())
+    })
+    .unwrap();
     let borrow = change(pool, child, receiver, |held| {
         StorageBorrow::retain(child.pend, held)
     })
@@ -912,20 +934,24 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         panic!("live use missing after concurrent removal");
     };
     assert!(delayed == registrations[1]);
-    for expected in [registrations[2], replacement, delayed] {
+    for (expected, target) in [
+        (registrations[2], make_use(2)),
+        (replacement, extra),
+        (delayed, make_use(1)),
+    ] {
         let Discovery::Use(candidate) = resumed.discover(TurnMode::Fast).unwrap() else {
             panic!("skipped the original next use");
         };
         assert!(candidate == expected);
-        assert_eq!(candidate.target(), expected.target());
         let mut work = TurnWorkspace::<1>::new();
         let mut pins = [const { None }; 1];
         let mut plan = work.plan_with_pins(&mut pins);
         candidate.plan_branch(&mut plan).unwrap();
         plan.acquire(TurnMode::Fast, |held| {
-            assert_eq!(candidate.check_handoff(held), Ok(true));
+            assert_eq!(candidate.handoff_target(held), Ok(Some(target)));
             candidate.acknowledge_handoff(held);
-            assert_eq!(candidate.check_handoff(held), Ok(false));
+            assert_eq!(candidate.handoff_target(held), Ok(None));
+            assert_eq!(candidate.target(held), Ok(Some(target)));
         })
         .unwrap();
     }
@@ -1341,6 +1367,7 @@ fn paired_uses(first_cut: usize) {
     reserved.pop().unwrap().cancel().ok().unwrap();
     let owners = publish().unwrap();
     let keys = owners.each_ref().map(RegisteredUse::locator);
+    assert!(keys[0] != keys[1]);
     left.release().unwrap();
     right.release().unwrap();
 
@@ -1354,9 +1381,12 @@ fn paired_uses(first_cut: usize) {
         plan.acquire(TurnMode::Fast, |held| {
             assert_eq!(keys.map(|key| key.check_admission(held)), expected);
             if retire {
-                for key in keys {
-                    key.unregister(held).unwrap();
-                }
+                let [first, second] = keys;
+                first.unregister(held).unwrap();
+                assert_eq!(first.target(held), Ok(None));
+                assert_eq!(second.target(held), Ok(Some(target)));
+                second.unregister(held).unwrap();
+                assert_eq!(second.target(held), Ok(None));
             }
         })
         .unwrap();

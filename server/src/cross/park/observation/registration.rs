@@ -153,10 +153,9 @@ impl Prepared {
         member: Member,
         grant: Option<PreparedUse>,
     ) -> Link {
-        let grant = grant.map(|grant| grant.publish(held));
         match self {
             Self::Tick { tick, local } => {
-                tick.local(held).publish(local, member, grant);
+                local.publish(held, member, grant, |held| tick.local(held));
                 Link::Tick { tick, local }
             }
             Self::Copy {
@@ -166,7 +165,7 @@ impl Prepared {
                 interest,
                 local,
             } => {
-                waits.local(held).publish(local, member, grant);
+                local.publish(held, member, grant, |held| waits.local(held));
                 Link::Copy {
                     queue,
                     id,
@@ -176,24 +175,19 @@ impl Prepared {
                 }
             }
             Self::Unit { units, unit, slot } => {
+                let grant = grant.expect("original INSPECT use").publish(held);
                 held.access(&units.state)
                     .expect("Unit")
-                    .install_observation(
-                        unit,
-                        slot,
-                        Observation {
-                            member,
-                            grant: grant.expect("original INSPECT use"),
-                        },
-                    );
+                    .install_observation(unit, slot, Observation { member, grant });
                 Link::Unit { units, unit, slot }
             }
             Self::Pend(prepared) => {
-                Link::Pend(prepared.publish(held, grant.expect("original Shut observation use")))
+                let grant = grant.expect("original Shut observation use").publish(held);
+                Link::Pend(prepared.publish(held, grant))
             }
             Self::Nest(source) => Link::Nest {
                 source,
-                grant: grant.expect("original Deck INSPECT use"),
+                grant: grant.expect("original Deck INSPECT use").publish(held),
             },
             Self::Flat(receipt) => Link::Flat(receipt),
             Self::Cell(observation) => Link::Cell(observation),
@@ -390,7 +384,7 @@ impl Route<ShutObservationLocator, Registration> {
                 Self::Tick { local, .. } | Self::Copy { local, .. } => local.target(),
                 _ => tock_use,
             };
-            if grant.target() != expected || !grant.registered(held)? {
+            if grant.target(held)? != Some(expected) {
                 return Err(Error::Gone);
             }
         }

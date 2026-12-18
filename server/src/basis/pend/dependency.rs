@@ -53,7 +53,7 @@ impl Source<ParentLocator> {
         match self {
             Self::Private => (),
             Self::Origin(origin) => origin.release_root(held, target),
-            Self::Derived(parent) => parent.finish_reclaim(held, target),
+            Self::Derived(parent) => parent.finish_reclaim(held),
         }
     }
 }

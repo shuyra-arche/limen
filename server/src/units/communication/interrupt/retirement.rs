@@ -80,11 +80,11 @@ impl<const N: usize> InterruptSource<N> {
                     if !keys.contains(&key) {
                         return Err(Error::Stale);
                     }
-                    if key.target() != self.target(id.generation) {
-                        return Err(Error::Stale);
-                    }
-                    if !key.check_handoff(held).map_err(SourceError::from)? {
+                    let Some(target) = key.handoff_target(held).map_err(SourceError::from)? else {
                         return Ok(());
+                    };
+                    if target != self.target(id.generation) {
+                        return Err(Error::Stale);
                     }
                     Some(key)
                 }

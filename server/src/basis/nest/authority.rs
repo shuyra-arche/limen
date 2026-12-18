@@ -197,12 +197,11 @@ impl crate::basis::nest::NestLocator<'_> {
         plan.insert(&self.slot.state).expect("original Nest");
         use_record.plan_branch(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
-            if !use_record.check_handoff(held).map_err(Error::Pend)? {
+            let Some(target) = use_record.handoff_target(held).map_err(Error::Pend)? else {
                 return Ok(RevocationProgress::Pending);
-            }
+            };
             let state = held.access(&self.slot.state).expect("original Nest");
             state.nest(id_nest)?;
-            let target = use_record.target();
             if let Some(key) = id_nest.use_identity::<SpanId>(target) {
                 let id = SpanId(key);
                 if state.span_authorization(id)? == Some(use_record) {

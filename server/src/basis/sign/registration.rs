@@ -4,7 +4,8 @@ use crate::utils::identity::treaty::{InlineTable, Key};
 use core::{num::NonZeroU64, ptr};
 
 use super::{Member, WaitError};
-use crate::basis::pend::{RegisteredUse, Registration, UseTarget};
+use crate::basis::pend::{PreparedUse, RegisteredUse, Registration, UseTarget};
+use crate::utils::sync::treaty::TurnAccess;
 
 /// One incarnation of the source using this table. A Copy observation supply
 /// can be attached to a different queue once every original link has settled.
@@ -19,6 +20,27 @@ pub(crate) struct SourceId {
 pub(crate) struct RegistrationId(Key<(usize, SourceId), NonZeroU64>);
 
 impl RegistrationId {
+    /// The original protected preflight still carries the target. Check
+    /// it before the Use index becomes its sole owner, then install the
+    /// linear registration at this reserved position in the same Turn.
+    pub(crate) fn publish<'a, 't>(
+        self,
+        held: &'a mut TurnAccess<'t>,
+        member: Member,
+        grant: Option<PreparedUse>,
+        table: impl FnOnce(&'a mut TurnAccess<'t>) -> &'a mut dyn LocalTable,
+    ) {
+        let grant = grant.map(|grant| {
+            assert_eq!(
+                grant.target(),
+                self.target(),
+                "original registration use target"
+            );
+            grant.publish(held)
+        });
+        table(held).link(self, member, grant);
+    }
+
     pub(crate) fn target(self) -> UseTarget {
         let (table, source) = self.0.scope();
         UseTarget::new::<Self>(table, source.generation, self.0.slot(), self.0.generation())
@@ -97,7 +119,7 @@ pub(crate) trait LocalTable {
         local: RegistrationId,
         member: Member,
     ) -> Result<Option<Registration>, WaitError>;
-    fn publish(&mut self, local: RegistrationId, member: Member, grant: Option<RegisteredUse>);
+    fn link(&mut self, local: RegistrationId, member: Member, grant: Option<RegisteredUse>);
     fn rollback(&mut self, local: RegistrationId, member: Member);
     fn retire(&mut self, local: RegistrationId, member: Member);
 }
@@ -111,11 +133,12 @@ impl<const N: usize> LocalTable for Registrations<N> {
         let Link::Linked(original, grant) = self.original(local)? else {
             return Err(WaitError::Gone);
         };
-        let locator = grant.as_ref().map(RegisteredUse::locator);
-        if *original != member || locator.is_some_and(|grant| grant.target() != local.target()) {
+        if *original != member {
             return Err(WaitError::Gone);
         }
-        Ok(locator)
+        // Discovery can plan the branch from this key. The joint
+        // admission or retirement must resolve it under branch protection.
+        Ok(grant.as_ref().map(RegisteredUse::locator))
     }
 
     fn use_target(&self, local: RegistrationId) -> UseTarget {
@@ -123,14 +146,8 @@ impl<const N: usize> LocalTable for Registrations<N> {
         local.target()
     }
 
-    fn publish(&mut self, local: RegistrationId, member: Member, grant: Option<RegisteredUse>) {
+    fn link(&mut self, local: RegistrationId, member: Member, grant: Option<RegisteredUse>) {
         self.check_reserved(local, member);
-        assert!(
-            grant
-                .as_ref()
-                .is_none_or(|grant| grant.locator().target() == local.target()),
-            "original registration use target"
-        );
         *self
             .records
             .get_mut(local.0.local())

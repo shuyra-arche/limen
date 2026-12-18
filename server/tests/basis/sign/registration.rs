@@ -62,7 +62,7 @@ fn an_ungranted_link_still_pins_its_source_until_exact_retirement() {
     ));
     assert_eq!(left.reserve(other, member), Err(WaitError::Gone));
     assert_eq!(left.reserve(source, member), Err(WaitError::Capacity));
-    left.publish(first, member, None);
+    left.link(first, member, None);
     assert!(matches!(left.linked_grant(first, member), Ok(None)));
     assert!(matches!(
         left.linked_grant(peer, member),

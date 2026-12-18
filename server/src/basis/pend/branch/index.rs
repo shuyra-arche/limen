@@ -30,7 +30,7 @@ pub(super) enum Target {
 }
 
 // The two real edge kinds share physical storage, not authorization policy.
-pub(super) trait Relation: Copy + Eq {
+pub(super) trait Relation: Copy {
     fn target(self) -> Target;
     fn from_target(target: Target) -> Option<Self>;
 }
@@ -154,48 +154,53 @@ impl<T: Relation, const N: usize> Index<T, N> {
         position.ordinal
     }
 
-    pub(super) fn contains(&self, ordinal: u64, value: T) -> bool {
-        self.state(ordinal, value).is_some()
-    }
-
-    pub(super) fn state(&self, ordinal: u64, value: T) -> Option<EdgeState> {
+    /// Within this original index each successful issue strictly advances
+    /// last, including after removal of the final edge. A target cannot
+    /// change while its ordinal is retained.
+    pub(super) fn lookup(&self, ordinal: u64) -> Option<(T, EdgeState)> {
         let mut next = self.head.as_ref();
         while let Some(material) = next {
-            let edge = material.get();
-            if edge.edge.ordinal == ordinal && edge.edge.value == value.target() {
-                return Some(edge.state);
+            let entry = material.get();
+            if entry.edge.ordinal == ordinal {
+                return Some((
+                    T::from_target(entry.edge.value).expect("original index kind"),
+                    entry.state,
+                ));
             }
-            next = edge.next.as_ref();
+            next = entry.next.as_ref();
         }
         None
     }
 
-    pub(super) fn hand_off(&mut self, ordinal: u64, value: T) {
-        let mut next = self.head.as_mut();
-        let state = loop {
-            let edge = next.expect("original edge").get_mut();
-            if edge.edge.ordinal == ordinal && edge.edge.value == value.target() {
-                break &mut edge.state;
+    fn link(&mut self, ordinal: u64) -> Option<&mut Option<Material>> {
+        let mut link = &mut self.head;
+        loop {
+            if link.as_ref()?.get().edge.ordinal == ordinal {
+                return Some(link);
             }
-            next = edge.next.as_mut();
-        };
-        assert!(*state == EdgeState::Registered);
-        *state = EdgeState::HandedOff;
+            link = &mut link.as_mut()?.get_mut().next;
+        }
     }
 
-    pub(super) fn remove_exact(&mut self, ordinal: u64, value: T) -> Option<RemovedEdge> {
-        let mut link = &mut self.head;
-        let removed = loop {
-            let edge = &link.as_ref()?.get().edge;
-            if edge.ordinal == ordinal && edge.value == value.target() {
-                let mut removed = link.take().expect("original edge");
-                *link = removed.get_mut().next.take();
-                break RemovedEdge(removed);
-            }
-            link = &mut link.as_mut().expect("original edge").get_mut().next;
-        };
+    /// A handoff requires the exact target check under this same Turn.
+    pub(super) fn hand_off(&mut self, ordinal: u64) {
+        let edge = self
+            .link(ordinal)
+            .and_then(Option::as_mut)
+            .expect("original edge")
+            .get_mut();
+        assert!(edge.state == EdgeState::Registered);
+        edge.state = EdgeState::HandedOff;
+    }
+
+    /// An accepted use owns its ordinal. For a child the joint Turn
+    /// additionally checks both endpoints before either is detached.
+    pub(super) fn remove(&mut self, ordinal: u64) -> Option<RemovedEdge> {
+        let link = self.link(ordinal)?;
+        let mut removed = link.take().expect("original edge");
+        *link = removed.get_mut().next.take();
         self.count -= 1;
-        Some(removed)
+        Some(RemovedEdge(removed))
     }
 
     /// Visit the next exact ordinal, with wraparound. The physical scan is

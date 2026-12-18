@@ -560,7 +560,7 @@ fn a_closed_queue_cannot_retire_before_its_last_observation() {
         .acquire(Slow, |held| {
             queue.check_observation(held, id, waits.owner()).unwrap();
             let link = waits.reserve(held, id, member).unwrap();
-            waits.local(held).publish(link, member, None);
+            link.publish(held, member, None, |held| waits.local(held));
             queue.retain_observation(held, id, waits.owner());
             link
         })

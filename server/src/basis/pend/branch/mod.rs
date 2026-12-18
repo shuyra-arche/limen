@@ -61,20 +61,19 @@ impl ParentLocator {
             self.branch.check_edge_supply(held, 0)?;
         }
         let mut parent = self.branch.get(held)?;
-        if (!self.indexed && parent.state.branch.detached_children == 0)
-            || parent.children().contains(self.ordinal, target) != self.indexed
-        {
-            return Err(Error::Receiver);
+        match (self.indexed, parent.children().lookup(self.ordinal)) {
+            (true, Some((child, _))) if child == target => Ok(()),
+            (false, None) if parent.state.branch.detached_children != 0 => Ok(()),
+            _ => Err(Error::Receiver),
         }
-        Ok(())
     }
 
-    pub(super) fn finish_reclaim(self, held: &mut TurnAccess<'_>, target: PendLocator) {
+    pub(super) fn finish_reclaim(self, held: &mut TurnAccess<'_>) {
         let mut parent = self.branch.get(held).expect("checked parent");
         if self.indexed {
             parent
                 .children()
-                .remove_exact(self.ordinal, target)
+                .remove(self.ordinal)
                 .expect("checked original child edge")
                 .release(held);
         } else {

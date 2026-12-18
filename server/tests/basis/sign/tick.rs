@@ -43,7 +43,7 @@ fn a_source_rolls_back_private_links_and_retires_published_generations() {
     assert_ne!(replacement, local);
     assert!(tick.has_waits());
     assert!(tick.links.linked_grant(local, member).is_err());
-    tick.links.publish(replacement, member, None);
+    tick.links.link(replacement, member, None);
     assert!(matches!(
         tick.links.linked_grant(replacement, member),
         Ok(None)
