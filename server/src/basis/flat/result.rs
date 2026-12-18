@@ -4,7 +4,7 @@
 
 use super::{Error, TurnAccess, TurnLock, TurnPlan};
 use crate::utils::identity::treaty::{
-    Generation, LocalPosition, Outcome, Use, release_reader, retain_reader,
+    Generation, LocalPosition, Location, Outcome, Use, release_reader, retain_reader,
 };
 use core::{fmt, ptr};
 
@@ -42,10 +42,7 @@ impl<P, R> Request<P, R> {
         held: &mut TurnAccess<'_>,
     ) -> Result<RequestId<P, R>, Error> {
         let position = held.access(&self.0).ok_or(Error::Scope)?;
-        Ok(RequestId {
-            request: self,
-            generation: position.preflight()?,
-        })
+        Ok(RequestId::at(self, position.preflight()?))
     }
 }
 
@@ -55,54 +52,41 @@ impl<P, R> Default for Request<P, R> {
     }
 }
 
-/// Exact stable position and non-reusing generation. Copying this key
-/// retains no observer and grants no ability to start a new operation.
-#[derive(Clone, Copy)]
-pub struct RequestId<P: 'static, R: 'static> {
-    pub(super) request: &'static Request<P, R>,
-    pub(super) generation: Generation,
-}
-
-impl<P, R> PartialEq for RequestId<P, R> {
-    fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.request, other.request) && self.generation == other.generation
-    }
-}
-
-impl<P, R> Eq for RequestId<P, R> {}
+pub(super) type RequestId<P, R> = super::identity::Id<Location<Request<P, R>>>;
 
 impl<P, R> fmt::Debug for RequestId<P, R> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RequestId")
-            .field("request", &ptr::from_ref(self.request))
-            .field("generation", &self.generation)
+            .field("request", &ptr::from_ref(self.storage()))
+            .field("generation", &self.generation())
             .finish()
     }
 }
 
 impl<P, R> RequestId<P, R> {
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.request.plan(plan);
+        self.storage().plan(plan);
     }
 
     pub(super) fn position<'held>(
         &self,
         held: &'held mut TurnAccess<'_>,
     ) -> &'held mut Prepaid<P, R> {
-        held.access(&self.request.0).expect("original Flat request")
+        held.access(&self.storage().0)
+            .expect("original Flat request")
     }
 
     pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
-        self.position(held).observed(self.generation)
+        self.position(held).observed(self.generation())
     }
 
     pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.position(held).retain_reader(self.generation)
+        self.position(held).retain_reader(self.generation())
     }
 
     pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
-        self.position(held).release_reader(self.generation);
+        self.position(held).release_reader(self.generation());
     }
 }
 

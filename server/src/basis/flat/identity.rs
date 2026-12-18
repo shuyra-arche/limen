@@ -1,18 +1,30 @@
-use super::FlatStorage;
+use super::{FlatStorage, Generation};
 use crate::utils::identity::treaty::Location;
 use core::{fmt, ptr};
 
-/// Exact logical space identity at one generation of its resident slot.
-/// The position is stable before the first issue. It grants no use of
-/// the instance, which must be revalidated under its original Turn.
+/// Flat issues the same opaque key for a logical space and for each
+/// prepaid request type. Only this owner can construct one. A key does
+/// not retain a reader or establish that its generation is still live.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub struct FlatId(pub(super) Location<FlatStorage>);
+pub struct Id<T>(T);
 
-impl FlatId {
-    pub(super) fn storage(self) -> &'static FlatStorage {
+impl<S> Id<Location<S>> {
+    pub(super) fn at(storage: &'static S, generation: Generation) -> Self {
+        Self(Location {
+            storage,
+            generation,
+        })
+    }
+    pub(super) fn storage(self) -> &'static S {
         self.0.storage
     }
+    pub(super) fn generation(self) -> Generation {
+        self.0.generation
+    }
 }
+
+/// Exact logical space at its original permanent position.
+pub type FlatId = Id<Location<FlatStorage>>;
 
 impl fmt::Debug for FlatId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

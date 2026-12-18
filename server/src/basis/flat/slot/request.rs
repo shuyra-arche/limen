@@ -202,7 +202,7 @@ impl SlotRequest {
         self.plan(&mut plan);
         plan.acquire(mode, |held| {
             let ticket = self.preflight(held)?;
-            ticket.position(held).publish(ticket.generation, input);
+            ticket.position(held).publish(ticket.generation(), input);
             Ok(ticket)
         })?
     }
@@ -220,7 +220,7 @@ impl SlotRequestId {
         slot: &Prepaid<SlotOperation, Completed>,
         input: SlotOperation,
     ) -> Result<Option<SlotResult>, Error> {
-        match slot.read(self.generation).ok_or(Error::Gone)? {
+        match slot.read(self.generation()).ok_or(Error::Gone)? {
             Use::Pending(original) if *original == input => Ok(None),
             Use::Ready(done) if done.input() == input => Ok(Some(done.result())),
             _ => Err(Error::Scope),
@@ -235,7 +235,7 @@ impl SlotRequestId {
     ) -> Result<SlotResult, Error> {
         super::super::result::replay_attempt(
             || {
-                self.request
+                self.storage()
                     .0
                     .acquire(|slot| self.check_input(slot, input))?
             },
@@ -250,7 +250,7 @@ impl SlotRequestId {
         held: &mut TurnAccess<'_>,
         input: SlotOperation,
     ) -> Result<Option<SlotResult>, Error> {
-        self.check_input(held.access(&self.request.0).ok_or(Error::Scope)?, input)
+        self.check_input(held.access(&self.storage().0).ok_or(Error::Scope)?, input)
     }
 
     /// Publish only after the exact input and result position were checked
@@ -263,7 +263,7 @@ impl SlotRequestId {
     ) {
         let slot = self.position(held);
         assert!(
-            matches!(slot.read(self.generation), Some(Use::Pending(original)) if *original == input)
+            matches!(slot.read(self.generation()), Some(Use::Pending(original)) if *original == input)
         );
         let done = input.map(
             |_| match result {
@@ -277,14 +277,14 @@ impl SlotRequestId {
         );
         assert!(done.input() == input);
         assert_eq!(done.result(), result);
-        slot.resolve(self.generation, done);
+        slot.resolve(self.generation(), done);
     }
 
     /// Reacquire the exact result independently of any original Flat, Cell,
     /// authority, dispatcher, or return response. None means still pending.
     pub fn receipt(self) -> Result<Option<SlotReceipt>, Error> {
-        self.request.0.acquire(|slot| {
-            Ok(match slot.read(self.generation).ok_or(Error::Gone)? {
+        self.storage().0.acquire(|slot| {
+            Ok(match slot.read(self.generation()).ok_or(Error::Gone)? {
                 Use::Ready(done) => Some(SlotReceipt {
                     request: self,
                     result: done.result(),
@@ -296,28 +296,28 @@ impl SlotRequestId {
 
     /// Abandon the exact request if its business operation has not committed.
     pub fn cancel(self) -> Result<(), Error> {
-        self.request.0.acquire(|slot| {
+        self.storage().0.acquire(|slot| {
             if !matches!(
-                slot.read(self.generation).ok_or(Error::Gone)?,
+                slot.read(self.generation()).ok_or(Error::Gone)?,
                 Use::Pending(_)
             ) {
                 return Err(Error::Conflict);
             }
-            slot.cancel(self.generation);
+            slot.cancel(self.generation());
             Ok(())
         })?
     }
 
     /// Acknowledging the exact terminal receipt permits receiver reuse.
     pub fn acknowledge(self, receipt: SlotReceipt) -> Result<(), Error> {
-        self.request.0.acquire(|slot| {
-            let original = slot.read(self.generation).ok_or(Error::Gone)?;
+        self.storage().0.acquire(|slot| {
+            let original = slot.read(self.generation()).ok_or(Error::Gone)?;
             if self != receipt.request
                 || !matches!(original, Use::Ready(done) if done.result() == receipt.result)
             {
                 return Err(Error::Scope);
             }
-            slot.acknowledge(self.generation)
+            slot.acknowledge(self.generation())
         })?
     }
 }

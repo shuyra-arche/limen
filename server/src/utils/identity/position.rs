@@ -8,7 +8,7 @@ use core::convert::Infallible;
 /// construction and rechecks liveness. This value neither pins the position
 /// nor authorizes its use. Erasing the type must not make a vtable part of
 /// the identity of the original storage.
-pub(crate) struct Location<S: ?Sized + 'static> {
+pub struct Location<S: ?Sized + 'static> {
     pub(crate) storage: &'static S,
     pub(crate) generation: Generation,
 }

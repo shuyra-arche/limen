@@ -53,7 +53,7 @@ impl<'held> super::BoundRequest<'held> {
         self.cell
             .takeover_maintenance(held, self.active.round, successor.identity())?;
         let ticket = self.binding.request;
-        let Work::Active(active) = ticket.position(held).work_mut(ticket.generation) else {
+        let Work::Active(active) = ticket.position(held).work_mut(ticket.generation()) else {
             unreachable!("checked active request");
         };
         active.takeover.resolve(());
@@ -143,10 +143,7 @@ impl CareRequest {
                 generation
             }
         };
-        Ok(CareRequestId {
-            request: self,
-            generation,
-        })
+        Ok(CareRequestId::at(self, generation))
     }
 }
 
@@ -155,7 +152,7 @@ impl CareRequestId {
         self,
         request: &Prepaid<Work, CareReceipt>,
     ) -> Result<Use<'_, Work, CareReceipt>, Error> {
-        request.read(self.generation).ok_or(Error::Scope)
+        request.read(self.generation()).ok_or(Error::Scope)
     }
 
     pub(super) fn accept(
@@ -172,7 +169,7 @@ impl CareRequestId {
         if offer.held != at || offer.successor != successor {
             return Err(Error::Scope);
         }
-        *request.work_mut(self.generation) = Work::Consented(offer);
+        *request.work_mut(self.generation()) = Work::Consented(offer);
         Ok(())
     }
 
@@ -195,7 +192,7 @@ impl CareRequestId {
     }
 
     pub(super) fn control_successor(self) -> Result<Successor, Error> {
-        self.request
+        self.storage()
             .0
             .acquire(|request| match self.read(request)? {
                 Use::Pending(Work::Consented(offer)) => Ok(offer.successor),
@@ -204,7 +201,7 @@ impl CareRequestId {
     }
 
     pub(super) fn start(self, held: &mut TurnAccess<'_>, offer: Offer, round: CareId) {
-        let work = self.position(held).work_mut(self.generation);
+        let work = self.position(held).work_mut(self.generation());
         assert!(matches!(work, Work::Consented(original) if *original == offer));
         *work = Work::Active(Active {
             round,
@@ -218,7 +215,7 @@ impl CareRequestId {
         round: CareId,
     ) {
         self.position(held).publish(
-            self.generation,
+            self.generation(),
             Work::Active(Active {
                 round,
                 takeover: Outcome::Vacant,
@@ -236,17 +233,17 @@ impl CareRequestId {
     pub(super) fn finish(self, held: &mut TurnAccess<'_>, receipt: CareReceipt) {
         let request = self.position(held);
         assert!(matches!(
-            request.work_mut(self.generation),
+            request.work_mut(self.generation()),
             Work::Active(active) if active.round == receipt.round
                 && active.taken_over() == receipt.taken_over
         ));
-        request.resolve(self.generation, receipt);
+        request.resolve(self.generation(), receipt);
     }
 
     /// Read the retained decision by its exact request identity. Looking up
     /// the original Cell or Slot is unnecessary after a successful exit.
     pub fn observe(self) -> Result<CareRequestState, Error> {
-        self.request.0.acquire(|request| {
+        self.storage().0.acquire(|request| {
             Ok(match self.read(request)? {
                 Use::Pending(Work::Offered(_)) => CareRequestState::Offered,
                 Use::Pending(Work::Consented(_)) => CareRequestState::Consented,
@@ -258,7 +255,7 @@ impl CareRequestId {
 
     /// Read the original accepted takeover decision after a lost return.
     pub fn takeover_recorded(self) -> Result<bool, Error> {
-        self.request
+        self.storage()
             .0
             .acquire(|request| match self.read(request)? {
                 Use::Pending(Work::Active(active)) => Ok(active.taken_over()),
@@ -273,13 +270,13 @@ impl CareRequestId {
         self,
         current: HoldingIdentity,
     ) -> Result<(), Error> {
-        self.request
+        self.storage()
             .0
             .acquire(|request| match self.read(request)? {
                 Use::Pending(Work::Offered(offer)) | Use::Pending(Work::Consented(offer))
                     if offer.current == current =>
                 {
-                    request.cancel(self.generation);
+                    request.cancel(self.generation());
                     Ok(())
                 }
                 _ => Err(Error::Scope),
@@ -288,11 +285,11 @@ impl CareRequestId {
 
     /// Only an acknowledged exact terminal result returns the result slot.
     pub fn acknowledge(self, receipt: CareReceipt) -> Result<(), Error> {
-        self.request
+        self.storage()
             .0
             .acquire(|request| match self.read(request)? {
                 Use::Ready(original) if *original == receipt => {
-                    request.acknowledge(self.generation)
+                    request.acknowledge(self.generation())
                 }
                 _ => Err(Error::Scope),
             })?

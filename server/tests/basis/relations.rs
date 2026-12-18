@@ -25,7 +25,16 @@ pub fn wrong_action(slot: flat::SlotRequestId, care: flat::CareRequestId) {
 #[cfg(contract = "basis-request")]
 pub fn request_state(care: flat::CareRequestId) {
     let _ = &SLOT.0;
-    let _ = care.generation;
+    let _ = care.0;
+}
+
+#[cfg(contract = "basis-issuer")]
+pub fn original_issuer(slot: flat::SlotRequestId, care: flat::CareRequestId) {
+    let _ = flat::FlatId::at;
+    let _ = flat::SlotRequestId::at;
+    let _ = flat::CareRequestId::at;
+    let _ = slot.storage();
+    let _ = care.generation();
 }
 
 pub const CELL: cell::UseStorage<1> = cell::UseStorage::new();

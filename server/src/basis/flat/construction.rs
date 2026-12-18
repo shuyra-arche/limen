@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
-    utils::{identity::treaty::Location, sync::treaty::TurnAccess},
+    utils::sync::treaty::TurnAccess,
 };
 use core::{marker::PhantomData, ptr};
 
@@ -227,14 +227,11 @@ impl State {
         let generation = match (self.slots.records().scope(), self.phase()) {
             (None, super::Phase::Vacant) => Generation::FIRST,
             (Some(id), super::Phase::Retired) if ptr::eq(id.storage(), storage) => {
-                Generation::next(Some(id.0.generation)).ok_or(Error::Exhausted)?
+                Generation::next(Some(id.generation())).ok_or(Error::Exhausted)?
             }
             _ => return Err(Error::Conflict),
         };
-        Ok(FlatId(Location {
-            storage,
-            generation,
-        }))
+        Ok(FlatId::at(storage, generation))
     }
 }
 

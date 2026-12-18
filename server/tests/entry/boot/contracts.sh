@@ -48,7 +48,7 @@ for contract in receiver role mapping material grant mapping-move material-move 
 done
 # Each group exercises several independent substitutions. Every expression
 # must be refused for its intended reason, even if the other ones still fail.
-for group in ticket:E0308:2 action:E0599:2 request:E0616:2 wrong-storage:E0308:13 \
+for group in ticket:E0308:2 action:E0599:2 request:E0616:2 issuer:E0624:5 wrong-storage:E0308:13 \
     fields:E0616:7 table:E0624:2 grant:E0599:3 returned:E0308:2 republish:E0599:1 notice:E0616:3; do
     IFS=: read -r contract expected count <<<"$group"
     if "${compile[@]}" --cfg "contract=\"basis-$contract\"" 2>"$scratch/errors.jsonl"; then

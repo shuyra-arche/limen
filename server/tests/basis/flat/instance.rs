@@ -137,8 +137,8 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
             .into_parts();
         assert_ne!(next.id(), original.id());
         assert_eq!(
-            next.id().0.generation,
-            Generation::next(Some(original.id().0.generation)).unwrap()
+            next.id().generation(),
+            Generation::next(Some(original.id().generation())).unwrap()
         );
         assert_eq!(original.phase(), Err(Error::Gone));
         assert_eq!(delete.receipt(), Ok(Some(receipt)));
@@ -230,13 +230,13 @@ fn final_flat_instance_retires_even_when_no_successor_can_publish() {
         // Seed a fully retired predecessor without billions of publications.
         slot.state
             .acquire(|state| {
-                let predecessor = FlatId(crate::utils::identity::treaty::Location {
-                    storage: slot,
-                    generation: Generation::try_from(
+                let predecessor = FlatId::at(
+                    slot,
+                    Generation::try_from(
                         core::num::NonZeroU64::new(u64::from(u32::MAX) - 1).unwrap(),
                     )
                     .unwrap(),
-                });
+                );
                 state.slots.advance_empty_scope(Some(predecessor)).unwrap();
             })
             .unwrap();
@@ -249,7 +249,7 @@ fn final_flat_instance_retires_even_when_no_successor_can_publish() {
             final_flat.id().storage(),
             first.id().storage()
         ));
-        assert_eq!(final_flat.id().0.generation, Generation::LAST);
+        assert_eq!(final_flat.id().generation(), Generation::LAST);
         assert_eq!(first.phase(), Err(Error::Gone));
         final_flat
             .begin_delete(final_delete, TurnMode::Fast)

@@ -66,8 +66,8 @@ after removal and rejection of the wrong Deck or revision. The portable
 
 Run `bash server/tests/entry/boot/contracts.sh` for the external compiler
 contracts. The fixture includes `tests/basis/relations.rs`. It constructs the
-typed supplies and checks that ticket swaps, private fields, mismatched
-storage, rewriting the Nest of a fault notice, table initialization, grant
+typed supplies and checks that ticket swaps, private issuance and storage
+access, mismatched supplies, rewriting the Nest of a fault notice, table initialization, grant
 access through a DELETE recipient and ordinary republication of a returned
 Recoverable Flat are refused. Each grouped check requires the exact error
 code and count.
