@@ -398,37 +398,51 @@ pub(super) fn check(
         vacate_funded_with_sign(units, room, set, fund, second, sign),
         Err(charge::FundError::Execution(charge::Reason::Gone))
     );
+    // The stopped occupancy leaves its own earlier budget comparison.
+    // Service may see it before or after expiry. In either order it must
+    // stay installed until its physical interrupt, without releasing Tock.
     let until = count + hertz.get() / 4;
+    let budget = comparison();
+    assert!(budget < count);
+    let mut progress = service(execution, fund, sign, clock, until);
+    if progress == DeadlineProgress::Armed {
+        assert_eq!(comparison(), budget);
+        smp::await_condition(
+            || clock.sample().unwrap().count() >= budget,
+            "the original Fund reaches its budget comparison",
+        );
+        progress = service(execution, fund, sign, clock, until);
+    }
+    assert_eq!(progress, DeadlineProgress::AwaitInterrupt);
+    assert_eq!(comparison(), budget);
+    let now = clock.sample().unwrap().count();
+    assert!(
+        budget <= now && now < count,
+        "budget={budget} now={now} Tock={count}"
+    );
+    receive_idle(count);
+    assert!(clock.sample().unwrap().count() < count);
+    assert_eq!(WAIT_RETURNED.load(Acquire), 0);
+
     assert_eq!(
         service(execution, fund, sign, clock, until),
         DeadlineProgress::Armed
     );
+    assert_eq!(comparison(), count);
     assert!(matches!(
         enter_funded(units, room, set, execution.terminal, fund, sign),
         Ok(None) | Err(charge::FundError::Execution(charge::Reason::Busy))
     ));
     assert_eq!(WAIT_RETURNED.load(Acquire), 0);
-    loop {
-        let comparison = comparison();
-        assert!(comparison <= count);
-        receive_idle(until);
-        if comparison == count {
-            assert!(clock.sample().unwrap().count() >= count);
-            break;
-        }
-        // An earlier original budget comparison may also be pending.
-        // It does not substitute for the actual programmed Tock deadline.
-        assert!(clock.sample().unwrap().count() < count);
-        assert_eq!(
-            service(execution, fund, sign, clock, until),
-            DeadlineProgress::Armed
-        );
-    }
+    assert_eq!(comparison(), count);
+    receive_idle(until);
+    assert!(clock.sample().unwrap().count() >= count);
     assert_eq!(
         service(execution, fund, sign, clock, until),
         DeadlineProgress::Idle
     );
     assert_eq!(WAIT_RETURNED.load(Acquire), 0);
+    write("PASS rooted-fund-early budget-irq=1 still-waiting=1 exact-tock-irq=1\n");
     let third = enter("resume after Tock");
     assert_eq!(third.unit(), unit);
     assert_eq!(third.admission(), second.admission());
