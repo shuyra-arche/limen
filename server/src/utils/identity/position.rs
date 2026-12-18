@@ -29,6 +29,7 @@ impl<S: ?Sized> PartialEq for Location<S> {
 
 impl<S: ?Sized> Eq for Location<S> {}
 
+#[derive(Eq, PartialEq)]
 pub struct LocalPosition<State, Audience = (), Stamp = Option<Generation>> {
     pub(crate) generation: Stamp,
     pub(crate) audience: Audience,

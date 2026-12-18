@@ -465,3 +465,29 @@ pub fn exchange_source(
     let _: Binding = position;
     let _: Binding<()> = binding;
 }
+
+#[cfg(contract = "basis-peer-fields")]
+pub fn rewrite_peers(
+    peers: &mut limen_server::cross::custody::internal::SharedPeers<1>,
+    observations: &mut limen_server::cross::custody::internal::SharedAssociations,
+) {
+    peers[0].entries[0] = None;
+    let entry = observations[0].as_mut().unwrap();
+    let _ = entry.audience;
+    let _ = entry.generation;
+    entry.state = false;
+}
+
+#[cfg(contract = "basis-peer-reuse")]
+pub fn reuse_paid_positions(slot: &'static mut metal::memory::mmu::internal::PeerSlots<1>) {
+    let _ = slot.into_positions();
+    let _ = slot.into_positions();
+}
+
+#[cfg(contract = "basis-peer-length")]
+pub fn uneven_pair(
+    a: metal::memory::mmu::internal::PeerSlots<1>,
+    b: metal::memory::mmu::internal::PeerSlots<2>,
+) {
+    let _: limen_server::cross::custody::internal::SharedPeers<1> = [a, b];
+}

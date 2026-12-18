@@ -11,7 +11,7 @@ use limen_server::basis::{
     nest::{ViewId, ViewProgress},
     pend::HoldingAccess,
 };
-use limen_server::cross::custody::internal::{Custody, SharedAssociations, SharedPeers};
+use limen_server::cross::custody::internal::{Custody, SharedPeers};
 use limen_server::utils::sync::treaty::TurnLock;
 use metal::model::{ByteOffset, ByteRange};
 
@@ -592,16 +592,17 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     let nest = unsafe { (&*(&raw const PEER_NEST)).assume_init_ref() };
     static mut OFFER: MaybeUninit<metal::memory::mmu::internal::Peer> = MaybeUninit::uninit();
     let processor = usize::from(smp::peer() == 0);
-    static mut PEERS: SharedPeers<1> = SharedPeers::new();
+    static mut PEERS: SharedPeers<1> =
+        [const { metal::memory::mmu::internal::PeerSlots::new() }; 2];
     owner
         .supply_shared_peers(unsafe { &mut *(&raw mut PEERS) })
         .map_err(|(error, _)| error)
         .unwrap();
-    let mut associations = SharedAssociations::<2>::new();
+    let mut associations = [const { None }; 2];
     let offered = unsafe {
         owner.share_installed_deck::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
             owner
-                .prepare_shared_offer::<3, 2, _>(&mut associations)
+                .prepare_shared_offer::<3, 2>(&mut associations)
                 .unwrap(),
             processor,
             &mut *(&raw mut OFFER),
@@ -617,7 +618,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     assert!(matches!(
         unsafe {
             owner.share_installed_deck::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
-                owner.prepare_shared_offer::<3, 2, _>(&mut associations).unwrap(),
+                owner.prepare_shared_offer::<3, 2>(&mut associations).unwrap(),
                 next,
                 &mut *(&raw mut EXCESS),
             )
@@ -726,7 +727,8 @@ pub(super) fn protect_during_close(
     let view = DATA.map(owner, data.cell, authority, ADDRESS);
     // The original capacity is still paid for on this same installed
     // owner. Reject replacement without losing the caller's second supply.
-    static mut DUPLICATE: SharedPeers<1> = SharedPeers::new();
+    static mut DUPLICATE: SharedPeers<1> =
+        [const { metal::memory::mmu::internal::PeerSlots::new() }; 2];
     let duplicate = &raw mut DUPLICATE;
     let (reason, supply) = owner
         .supply_shared_peers(unsafe { &mut *duplicate })

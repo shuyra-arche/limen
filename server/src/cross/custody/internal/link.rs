@@ -577,48 +577,17 @@ impl Binding {
     }
 }
 
-/// Two views of the same prepaid positions: native walks owned by Usage,
-/// and their exact logical associations owned by the original Source.
-pub struct SharedPeers<const N: usize> {
-    native: PeerSlots<N>,
-    logical: [Option<&'static Peer>; N],
-}
+/// Native walks and logical Links have the same capacity but separate
+/// owners. A Peer can return between the logical reap and a native offer.
+pub type SharedPeers<const N: usize> = [PeerSlots<N>; 2];
 
-impl<const N: usize> SharedPeers<N> {
-    pub const fn new() -> Self {
-        Self {
-            native: PeerSlots::new(),
-            logical: [None; N],
-        }
-    }
-}
+// Deck and qualification are checked once for the whole snapshot. Each
+// entry keeps the exact source, its issuance and the observed close gate.
+type ObservedLink = LocalPosition<bool, NonZeroUsize, Generation>;
 
-impl<const N: usize> Default for SharedPeers<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-// The offer checks the common Deck and permanent qualification even
-// with no views. Only the original slot, issuance and gate vary per Link.
-type ObservedLink = (NonZeroUsize, Generation, bool);
-
-/// The caller pays for the scratch used to discover the exact logical list.
-pub struct SharedAssociations<const N: usize> {
-    entries: [Option<ObservedLink>; N],
-}
-
-impl<const N: usize> SharedAssociations<N> {
-    pub const fn new() -> Self {
-        Self { entries: [None; N] }
-    }
-}
-
-impl<const N: usize> Default for SharedAssociations<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// Caller-owned scratch. Only the overwritten prefix is borrowed for
+/// later comparison. Its contents can never issue a Link or a Peer.
+pub type SharedAssociations = [Option<ObservedLink>];
 
 fn shared_associations<'state>(
     state: &'state mut crate::basis::nest::State,
@@ -631,7 +600,11 @@ fn shared_associations<'state>(
             if id.source().qualification() != qualification.id() || original.grant().is_some() {
                 return Err(Error::Scope);
             }
-            Ok((id.source().slot, id.generation, closing))
+            Ok(LocalPosition {
+                audience: id.source().slot,
+                generation: id.generation,
+                state: closing,
+            })
         }))
 }
 
@@ -640,7 +613,7 @@ fn shared_associations<'state>(
 pub struct PreparedSharedOffer<'obs, const P: usize, const U: usize> {
     deck: DeckId,
     views: crate::basis::nest::view::DeckViews<P>,
-    associations: &'obs [Option<ObservedLink>],
+    associations: &'obs SharedAssociations,
     members: (usize, Option<[Option<crate::basis::unit::UnitId>; U]>),
 }
 
@@ -675,13 +648,13 @@ impl super::Custody<'_, '_> {
             if N == 0 || !state.peers.is_empty() || !self.payload.root.needs_peer_slots() {
                 return Err(Error::Capacity);
             }
-            let SharedPeers { native, logical } = supply.take().expect("original positions");
+            let [native, logical] = supply.take().expect("original positions");
             self.payload
                 .root
                 .supply_peer_slots(native)
                 .ok()
                 .expect("qualified native position");
-            state.peers = logical;
+            state.peers = logical.into_positions();
             Ok(())
         });
         match outcome {
@@ -692,16 +665,16 @@ impl super::Custody<'_, '_> {
     }
 
     /// Capture the retained view, source and Unit membership for one offer.
-    pub fn prepare_shared_offer<'obs, const P: usize, const U: usize, const N: usize>(
+    pub fn prepare_shared_offer<'obs, const P: usize, const U: usize>(
         &self,
-        scratch: &'obs mut SharedAssociations<N>,
+        scratch: &'obs mut SharedAssociations,
     ) -> Result<PreparedSharedOffer<'obs, P, U>, Error> {
         let deck = self.deck();
         let qualification = self.qualification();
         let views = self.deck().deck_views::<P>(qualification)?;
         self.locator().state().acquire(|state| {
             let count = state.deck(deck)?.link_count();
-            let snapshot = scratch.entries.get_mut(..count).ok_or(Error::Capacity)?;
+            let snapshot = scratch.get_mut(..count).ok_or(Error::Capacity)?;
             {
                 let mut associations = shared_associations(state, deck, qualification)?;
                 for entry in &mut *snapshot {

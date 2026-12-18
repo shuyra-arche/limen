@@ -15,7 +15,7 @@ use {
         cross::{
             admission,
             continuation::{Current, ending},
-            custody::internal::{Binding, SharedAssociations, SharedPeers},
+            custody::internal::{Binding, SharedPeers},
             founding::create_with_deck_permit,
             occupancy::{self, leave, peer, prepared},
             participation,
@@ -178,7 +178,8 @@ static RAN: AtomicU64 = AtomicU64::new(0);
 static YIELDED: AtomicU64 = AtomicU64::new(0);
 static FRAME: AtomicU64 = AtomicU64::new(0);
 const FRAME_WORD: u64 = 0x935f_74d2_10b3_9626;
-static mut PAID_PEERS: SharedPeers<1> = SharedPeers::new();
+static mut PAID_PEERS: SharedPeers<1> =
+    [const { metal::memory::mmu::internal::PeerSlots::new() }; 2];
 static mut FIRST: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut CLOSED: MaybeUninit<Peer> = MaybeUninit::uninit();
 static mut NEXT: MaybeUninit<Peer> = MaybeUninit::uninit();
@@ -197,9 +198,9 @@ static mut ORDINARY_USER_RESUME: MaybeUninit<Peer> = MaybeUninit::uninit();
 static ORDINARY_USER_PHASE: AtomicU64 = AtomicU64::new(0);
 
 fn offer(owner: &mut Custody<'_, '_>, slot: &'static mut MaybeUninit<Peer>) -> &'static Peer {
-    let mut scratch = SharedAssociations::<2>::new();
+    let mut scratch = [const { None }; 2];
     let prepared = owner
-        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut scratch)
+        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut scratch)
         .unwrap();
     unsafe {
         owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(

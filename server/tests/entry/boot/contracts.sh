@@ -57,7 +57,8 @@ for group in management:E0308:5 unsealed:E0624:5 issuer-move:E0382:2 \
     cage-custody:E0308:6 cage-custody-move:E0382:3 \
     cage-authority:E0308:3 cage-key:E0624:1 cage-roles:E0308:4 copy-ids:E0308:2 copy-fields:E0616:2 copy-terms:E0616:4 group-roles:E0308:4 \
     fault-roles:E0308:4 fault-move:E0382:2 native-source:E0616:2 \
-    native-issuer:E0624:3 native-position:E0308:2; do
+    native-issuer:E0624:3 native-position:E0308:2 \
+    peer-fields:E0616:4 peer-reuse:E0499:1 peer-length:E0308:1; do
     IFS=: read -r contract expected count <<<"$group"
     if "${compile[@]}" --cfg "contract=\"basis-$contract\"" 2>"$scratch/errors.jsonl"; then
         printf 'Basis contract %s unexpectedly compiled\n' "$contract" >&2

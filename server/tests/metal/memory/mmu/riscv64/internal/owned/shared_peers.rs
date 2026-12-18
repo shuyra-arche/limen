@@ -6,7 +6,7 @@ use core::sync::atomic::{
 };
 use guest::LocalStorage;
 use limen_server::cross::custody::internal::{
-    Binding, Custody, DeckSlot, Effects, Progress as CpuProgress, SharedAssociations,
+    Binding, Custody, DeckSlot, Effects, Progress as CpuProgress,
 };
 use {
     limen_server::utils::sync::treaty::Supply,
@@ -97,11 +97,11 @@ fn offer(
     hart: usize,
     slot: &'static mut MaybeUninit<Peer>,
 ) -> &'static Peer {
-    let mut associations = SharedAssociations::<SHARE_ASSOCIATIONS>::new();
+    let mut associations = [const { None }; SHARE_ASSOCIATIONS];
     unsafe {
         owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             owner
-                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
+                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut associations)
                 .unwrap(),
             hart,
             slot,
