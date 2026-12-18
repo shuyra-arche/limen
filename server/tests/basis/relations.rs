@@ -289,6 +289,18 @@ pub fn appointed(owner: &cage::CageOwner, copy: cage::CopyReceive) {
     let _: Result<cage::CopyDelivery, _> = owner.copy_delivery(copy);
 }
 
+#[cfg(contract = "basis-copy-ids")]
+pub fn exchange_queue_ids(reservation: copy::ReservationId, message: copy::MessageId) {
+    let _: copy::MessageId = reservation;
+    let _: copy::ReservationId = message;
+}
+
+#[cfg(contract = "basis-copy-fields")]
+pub fn detach_queue_keys(reservation: copy::ReservationId, message: copy::MessageId) {
+    let _ = reservation.0;
+    let _ = message.0;
+}
+
 #[cfg(contract = "basis-copy-terms")]
 pub fn substitute_terms(copy: cage::CopyReceive) {
     let _ = copy.receipt;

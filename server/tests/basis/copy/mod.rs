@@ -121,6 +121,12 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     );
     assert_eq!(queue.reserve(id, push, 1, Slow), Err(Error::Capacity));
     let original = queue.publish(first, push, b"ABCD", Slow).unwrap();
+    assert_eq!(original.0, first.0);
+    assert_eq!(queue.cancel(first, push), Err(Error::Conflict));
+    assert_eq!(
+        queue.publish(first, push, b"ABCD", Slow),
+        Err(Error::Conflict)
+    );
     let key = queue.claim(id, pull, &a, target, request, Slow).unwrap();
     assert!(request.current().unwrap() == Some(key));
     assert!(queue.claim(id, pull, &a, target, request, Slow).unwrap() == key);
@@ -224,6 +230,10 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     let result = queue.receive(restored, Slow).unwrap();
     assert_eq!(result, PullOutcome::Delivered);
     let refunded = queue.reserve(id, push, 4, Slow).unwrap();
+    assert_eq!(refunded.0.slot(), first.0.slot());
+    assert_ne!(refunded.0.generation(), first.0.generation());
+    assert_eq!(queue.cancel(first, push), Err(Error::Gone));
+    assert_eq!(queue.publish(first, push, b"ABCD", Slow), Err(Error::Gone));
     assert_eq!(queue.reserve(id, push, 1, Slow), Err(Error::Capacity));
     queue.cancel(refunded, push).unwrap();
     assert!(queue.claim(id, pull, &b, target, request, Slow).unwrap() == restored);

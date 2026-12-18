@@ -147,7 +147,7 @@ impl<const N: usize> Queue<N> {
                 Message::Published(Publication {
                     payload: Payload::Snapshot(payload),
                     ..
-                }) => Ok(Work::Payload(MessageId(key), payload)),
+                }) => Ok(Work::Payload(MessageId::at(key), payload)),
                 _ => {
                     state.remove(key);
                     Ok(Work::Pending)

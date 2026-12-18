@@ -55,7 +55,7 @@ impl<const N: usize> super::State<N> {
         let Message::Published(publication) = self.entry(key)? else {
             return Err(Error::Busy);
         };
-        Ok((MessageId(key), publication))
+        Ok((MessageId::at(key), publication))
     }
 }
 
@@ -158,7 +158,7 @@ impl<const N: usize> Queue<N> {
                 return Ok(None);
             };
             Ok(match *state.entry(head)? {
-                Message::Claimed(_, claim) => Some((MessageId(head), claim)),
+                Message::Claimed(_, claim) => Some((MessageId::at(head), claim)),
                 _ => None,
             })
         })?

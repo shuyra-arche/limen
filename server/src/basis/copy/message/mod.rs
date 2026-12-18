@@ -8,20 +8,34 @@ use crate::basis::{
     unit::UnitId,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ReservationId(pub(in crate::basis::copy) Key<QueueId>);
+/// A reservation and its publication occupy one position and generation.
+/// The type selects which operations may name it. The queue still checks
+/// the actual producer and phase under its Turn.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct EntryId<const PUBLISHED: bool>(pub(in crate::basis::copy) Key<QueueId>);
 
-impl ReservationId {
+pub type ReservationId = EntryId<false>;
+pub type MessageId = EntryId<true>;
+
+impl<const PUBLISHED: bool> EntryId<PUBLISHED> {
+    pub(in crate::basis::copy) fn at(key: Key<QueueId>) -> Self {
+        Self(key)
+    }
+
     pub(crate) fn queue(self) -> QueueId {
         self.0.scope()
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MessageId(pub(in crate::basis::copy) Key<QueueId>);
-impl MessageId {
-    pub(crate) fn queue(self) -> QueueId {
-        self.0.scope()
+impl<const PUBLISHED: bool> core::fmt::Debug for EntryId<PUBLISHED> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple(if PUBLISHED {
+            "MessageId"
+        } else {
+            "ReservationId"
+        })
+        .field(&self.0)
+        .finish()
     }
 }
 

@@ -143,16 +143,15 @@ impl<const N: usize> Queue<N> {
                 producer.resolve(held)?.check(key.scope(), Rights::PUSH)?;
                 let state = self.locked(held, key.scope())?;
                 state.open()?;
-                state.check_reserved(
-                    key,
+                let message = state.check_reserved(
+                    reservation,
                     crate::basis::copy::Producer::trusted(producer),
                     input.len(),
                 )?;
-                let message = MessageId(key);
                 let reference = target.install(held, source, message, &mut pending, input.len())?;
                 self.locked(held, key.scope())
                     .expect("protected queue")
-                    .publish_reserved(key, Payload::Snapshot(reference));
+                    .publish_reserved(message, Payload::Snapshot(reference));
                 Ok(message)
             })?
         })();

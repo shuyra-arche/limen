@@ -72,9 +72,10 @@ impl<const N: usize> Queue<N> {
         let key = reservation.0;
         self.with_right(key.scope(), producer, Rights::PUSH, mode, |state| {
             state.open()?;
-            state.check_reserved(key, Producer::trusted(producer), input.len())?;
-            state.publish_reserved(key, Payload::Inline(bytes));
-            Ok(MessageId(key))
+            let message =
+                state.check_reserved(reservation, Producer::trusted(producer), input.len())?;
+            state.publish_reserved(message, Payload::Inline(bytes));
+            Ok(message)
         })
     }
 
@@ -92,9 +93,9 @@ impl<const N: usize> Queue<N> {
         producer.check(held, key.scope())?;
         let state = self.locked(held, key.scope())?;
         state.open()?;
-        state.check_reserved(key, producer, bytes.as_slice().len())?;
-        state.publish_reserved(key, Payload::Inline(bytes));
-        Ok(MessageId(key))
+        let message = state.check_reserved(reservation, producer, bytes.as_slice().len())?;
+        state.publish_reserved(message, Payload::Inline(bytes));
+        Ok(message)
     }
 
     /// The original producer can abandon a reservation even after revoke.
@@ -136,7 +137,7 @@ impl<const N: usize> State<N> {
         let (key, bytes) = self.reservation(length)?.ok_or(Error::Capacity)?;
         self.append(key, Message::Reserved { producer, length });
         self.bytes = bytes;
-        Ok(ReservationId(key.in_scope(id)))
+        Ok(ReservationId::at(key.in_scope(id)))
     }
 
     fn cancel_reserved(&mut self, key: Key<QueueId>, producer: Producer) -> Result<(), Error> {
@@ -210,23 +211,29 @@ impl<const N: usize> State<N> {
             .message
     }
 
+    /// Prepare the exact identity for inline or snapshot publication.
+    /// The caller retains the same Queue Turn through the commit.
     pub(in crate::basis::copy) fn check_reserved(
         &self,
-        key: Key<QueueId>,
+        reservation: ReservationId,
         producer: Producer,
         length: usize,
-    ) -> Result<(), Error> {
-        match *self.entry(key)? {
+    ) -> Result<MessageId, Error> {
+        match *self.entry(reservation.0)? {
             Message::Reserved {
                 producer: found,
                 length: bytes,
-            } if found == producer && bytes == length => Ok(()),
+            } if found == producer && bytes == length => Ok(MessageId::at(reservation.0)),
             _ => Err(Error::Conflict),
         }
     }
 
-    pub(in crate::basis::copy) fn publish_reserved(&mut self, key: Key<QueueId>, payload: Payload) {
-        self.entry_mut(key).publish(payload);
+    pub(in crate::basis::copy) fn publish_reserved(
+        &mut self,
+        message: MessageId,
+        payload: Payload,
+    ) {
+        self.entry_mut(message.0).publish(payload);
     }
 
     pub(in crate::basis::copy) fn promote(&mut self, key: Key<QueueId>, snapshot: PayloadRef) {
