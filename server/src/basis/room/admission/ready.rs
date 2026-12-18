@@ -1,6 +1,6 @@
 //! Class-local FIFO membership and the original idle observation.
 
-use super::super::{Error, FundId, Gate, Occupancy, OccupancyId, Placement, Room, RoomState};
+use super::super::{Error, FundId, Occupancy, OccupancyId, Placement, Room, RoomState};
 use super::AdmissionStore;
 use crate::utils::index::list::{Fifo, Neighbours};
 use core::{
@@ -108,7 +108,7 @@ impl RoomState {
 
     pub(in crate::basis::room) fn enqueue(&mut self, slot: Slot) {
         let admission = self.admissions.get(slot);
-        assert_eq!(admission.gate, Gate::Opened);
+        assert!(!admission.closed);
         let (list, bank) = self.ready_list_mut(admission.fund_id());
         assert!(*Self::ready_links(bank, slot) == Neighbours::EMPTY);
         let links = list.append(bank, slot, Self::ready_links);
@@ -142,8 +142,8 @@ impl RoomState {
                 unreachable!("indexed Ready placement");
             };
             debug_assert_eq!(entry.fund_id(), fund);
-            debug_assert_eq!(entry.gate, Gate::Opened);
-            if entry.gate == Gate::Opened && entry.processors.permits(processor) {
+            debug_assert!(!entry.closed);
+            if !entry.closed && entry.processors.permits(processor) {
                 let occupancy = Occupancy {
                     id: ready.id,
                     unit: entry.unit,
@@ -180,10 +180,10 @@ impl RoomState {
             .map_err(|_| Error::Busy)?;
         if entry.unit == original.unit
             && entry.admission == original.admission
-            && entry.gate == Gate::Opened
+            && !entry.closed
             && matches!(entry.placement, Placement::Ready(ready) if ready.id == original.id)
             && participant.processor == original.processor
-            && participant.gate == Gate::Opened
+            && !participant.closed
             && participant.occupied.is_none()
             && participant.fund_id() == entry.fund_id()
             && entry.processors.permits(original.processor)

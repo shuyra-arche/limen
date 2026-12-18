@@ -1,6 +1,6 @@
 //! An original Park stays on its occupancy until the actual machine leave.
 
-use super::super::{AdmissionId, Error, Gate, LeaveRequest, Occupancy, Placement, RoomState};
+use super::super::{AdmissionId, Error, LeaveRequest, Occupancy, Placement, RoomState};
 use super::{Park, ready::Ready};
 use crate::{
     basis::{
@@ -17,9 +17,7 @@ impl RoomState {
         if entry.fund_id().is_some() {
             return Err(Error::Unsupported);
         }
-        if entry.gate == Gate::Closed
-            || !matches!(entry.placement, Placement::Occupied { leave: None, .. })
-        {
+        if entry.closed || !matches!(entry.placement, Placement::Occupied { leave: None, .. }) {
             return Err(Error::Busy);
         }
         Ok(())
@@ -46,14 +44,14 @@ impl RoomState {
         match self.admissions.get(slot).placement {
             Placement::Occupied { .. } => {
                 let admission = self.admissions.get_mut(slot);
-                admission.gate = Gate::Closed;
+                admission.closed = true;
                 let Placement::Occupied { leave, .. } = &mut admission.placement else {
                     unreachable!("original occupied wait");
                 };
                 *leave = Some(LeaveRequest::Release);
             }
             Placement::Waiting { .. } => {
-                self.admissions.get_mut(slot).gate = Gate::Closed;
+                self.admissions.get_mut(slot).closed = true;
                 self.release_admission(slot);
             }
             _ => unreachable!("original parked Unit"),
@@ -98,7 +96,7 @@ impl RoomState {
         if entry.placement.park() != Some((original, Park::Observed(wait))) {
             return Err(Error::Gone);
         }
-        entry.gate = Gate::Closed;
+        entry.closed = true;
         Ok(())
     }
 
@@ -128,7 +126,7 @@ impl RoomState {
             // Only Vacate can move the matching Park off its original processor.
             return Err(Error::Busy);
         };
-        if entry.gate == Gate::Closed {
+        if entry.closed {
             self.release_admission(slot);
         } else {
             self.admissions.get_mut(slot).placement = Placement::Ready(Ready::new(next));
@@ -143,7 +141,7 @@ impl RoomState {
         if entry.placement.park() != Some((call, Park::Call)) {
             return Err(Error::Gone);
         }
-        if entry.gate != Gate::Opened {
+        if entry.closed {
             return Err(Error::Busy);
         }
         Ok((slot, entry.placement))

@@ -3,7 +3,7 @@
 use core::time::Duration;
 
 use super::{
-    DispatchCandidate, Error, FundId, Gate, Occupancy, Room, RoomState, participation::Participant,
+    DispatchCandidate, Error, FundId, Occupancy, Room, RoomState, participation::Participant,
 };
 use {
     crate::{
@@ -30,7 +30,7 @@ pub(crate) struct Fund {
     records: &'static mut [Option<PeriodSettlement>],
     // The last open window and an exhausted schedule both have a full slice.
     current: usize,
-    admission: Gate,
+    admission_closed: bool,
     admissions: usize,
     pub(super) ready: Fifo<Slot>,
 }
@@ -140,7 +140,7 @@ impl RoomState {
             link,
             records,
             current: 0,
-            admission: Gate::Opened,
+            admission_closed: false,
             admissions: 0,
             ready: Fifo::new(),
         };
@@ -164,7 +164,7 @@ impl RoomState {
 
     pub(crate) fn check_funded_admission(&self, id: FundId) -> Result<(), Error> {
         let fund = self.participants.fund_for(id)?;
-        if fund.admission != Gate::Opened || fund.exhausted() {
+        if fund.admission_closed || fund.exhausted() {
             return Err(Error::State);
         }
         Ok(())
@@ -172,7 +172,7 @@ impl RoomState {
 
     pub(crate) fn begin_fund_detach(&mut self, id: FundId) -> Result<(), Error> {
         // Close new admissions, not the existing execution participation.
-        self.participants.fund_for_mut(id)?.admission = Gate::Closed;
+        self.participants.fund_for_mut(id)?.admission_closed = true;
         Ok(())
     }
 
@@ -186,7 +186,7 @@ impl RoomState {
         if original.participation != id.participant || original.processor != processor {
             return Err(Error::Gone);
         }
-        if fund.admission == Gate::Opened
+        if !fund.admission_closed
             || self
                 .participants
                 .original(id.participant)?
@@ -205,7 +205,7 @@ impl RoomState {
         id: FundId,
     ) -> Result<(), Error> {
         let fund = self.fund(processor, id)?;
-        if fund.admission == Gate::Opened
+        if !fund.admission_closed
             || fund.admissions != 0
             || self
                 .participants

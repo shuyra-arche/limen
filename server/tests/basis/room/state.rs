@@ -533,7 +533,9 @@ fn only_the_original_major_can_open_participation_once() {
     let major = ProcessorId::new(19);
     let peer = ProcessorId::new(291);
     let mut room = state(kernel);
-    room.boot = Some(BootGate::Pending(major));
+    assert_eq!(room.seal(major), Err(Error::State));
+    room.boot = Outcome::Pending(major);
+    assert_eq!(room.fund_position(major), Err(Error::State));
     let admission = room
         .submit(kernel, Processors::Qualified(major, None), None)
         .unwrap();

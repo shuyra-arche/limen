@@ -8,9 +8,7 @@ pub(super) use index::AdmissionStore;
 pub use index::Admissions;
 use ready::Ready;
 
-use super::{
-    AdmissionId, Error, FundId, FundedStack, Gate, Occupancy, OccupancyId, Room, RoomState,
-};
+use super::{AdmissionId, Error, FundId, FundedStack, Occupancy, OccupancyId, Room, RoomState};
 use crate::basis::{
     sign::{DeadlineId, TockId},
     unit::Submission,
@@ -43,7 +41,8 @@ pub(super) struct Admission {
     // Only a funded admission retains the history of a charged departure.
     funding: Option<(FundId, FundedStack)>,
     pub(super) placement: Placement,
-    pub(super) gate: Gate,
+    // Closing this admission does not settle its outstanding placement.
+    pub(super) closed: bool,
     pub(super) started: bool,
 }
 
@@ -156,7 +155,7 @@ impl RoomState {
                 processors,
                 funding: fund.map(|id| (id, FundedStack::Unentered)),
                 placement: Placement::Ready(Ready::new(OccupancyId(NonZeroU64::MIN))),
-                gate: Gate::Opened,
+                closed: false,
                 started: false,
             },
         );
@@ -281,7 +280,7 @@ impl RoomState {
                 Ok(())
             }
             Placement::Occupied { leave: None, .. } if stoppable => {
-                self.admissions.get_mut(slot).gate = Gate::Closed;
+                self.admissions.get_mut(slot).closed = true;
                 Ok(())
             }
             Placement::Occupied {
@@ -290,7 +289,7 @@ impl RoomState {
             } if stoppable => {
                 // Stop can select the Unit's cause, but not dispose of its
                 // ExitIntent or the original native departure.
-                self.admissions.get_mut(slot).gate = Gate::Closed;
+                self.admissions.get_mut(slot).closed = true;
                 Ok(())
             }
             Placement::Occupied {
@@ -306,7 +305,7 @@ impl RoomState {
                     unreachable!("original Ready leave");
                 };
                 *request = LeaveRequest::Release;
-                admission.gate = Gate::Closed;
+                admission.closed = true;
                 Ok(())
             }
             _ => Err(Error::Busy),

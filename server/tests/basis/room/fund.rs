@@ -403,6 +403,35 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
         None,
     );
 
+    // Same slot and round under another owner do not select this FIFO.
+    let (_foreign_units, [foreign]) = room_units::<1>();
+    let mut other = RoomState::new(
+        foreign.scope(),
+        Box::leak(Box::new(Admissions::<1>::new())),
+        Box::leak(Box::new(Participants::<2>::new())),
+    );
+    other.attach(ordinary_processor).unwrap();
+    let alien = other.fund_position(first_processor).unwrap();
+    assert_eq!(alien.participant, first_id.participant);
+    assert_ne!(alien, first_id);
+    assert_eq!(
+        state.submit(first, Processors::Any, Some(alien)),
+        Err(Error::Gone)
+    );
+    assert_eq!(
+        state.funded_period(first_processor, alien),
+        Err(Error::Gone)
+    );
+    assert_eq!(
+        state.funded_period(second_processor, first_id),
+        Err(Error::Gone)
+    );
+    assert_eq!(state.candidate(first_processor), Err(Error::Unsupported));
+    assert_eq!(
+        state.begin_detach(first_id.participant),
+        Err(Error::Unsupported)
+    );
+
     let first_admission = state
         .submit(first, Processors::Any, Some(first_id))
         .unwrap();
@@ -423,6 +452,9 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
     assert_eq!(candidate(&state, first_processor, first_id), Some(first));
     assert_eq!(candidate(&state, second_processor, second_id), Some(second));
     state.begin_fund_detach(first_id).unwrap();
+    // Closing funding rejects new admissions but does not close the
+    // participant or discharge the two existing admissions.
+    assert_eq!(candidate(&state, first_processor, first_id), Some(first));
     assert_eq!(
         state.check_fund_detach(first_processor, first_id),
         Err(Error::Busy)
@@ -443,6 +475,11 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
     state.detach_fund(first_processor, first_id).unwrap();
     state.attach(first_processor).unwrap();
     assert_eq!(state.begin_fund_detach(first_id), Err(Error::Gone));
+    assert_eq!(
+        state.funded_period(first_processor, first_id),
+        Err(Error::Gone)
+    );
+    assert_eq!(state.candidate(first_processor), Ok(Some(ordinary)));
     assert_eq!(candidate(&state, second_processor, second_id), Some(second));
     assert_eq!(state.candidate(ordinary_processor), Ok(Some(ordinary)));
     state.withdraw_unstarted(second, second_admission).unwrap();
