@@ -475,7 +475,7 @@ impl<const N: usize> Operation<N> {
         else {
             unreachable!("preflighted receiver");
         };
-        let uses = match usage::accept_all(held, cells, uses) {
+        let uses = match usage::accept_all(held, cells, receiver.id(), uses) {
             Ok(uses) => uses,
             Err((error, uses)) => {
                 // Custody only moved into this protected local operation.

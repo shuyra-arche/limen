@@ -132,7 +132,7 @@ where
     // exceeded its resident dispatcher stack when both were in settle.
     #[inline(never)]
     fn cancel_prepared(
-        &self,
+        &'static self,
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
     ) -> Result<(), Error> {
@@ -143,7 +143,9 @@ where
         else {
             unreachable!("preflighted prepared receiver");
         };
-        if let Err((error, uses)) = usage::cancel_all(held, cells, uses) {
+        if let Err((error, uses)) =
+            usage::cancel_all(held, cells, CareReceiver::from(self).id(), uses)
+        {
             *self.position(held) = Position::Pending(Access {
                 sides,
                 state: Use::Pending(uses),
@@ -158,7 +160,7 @@ where
     /// Every Slot remains protected until its receiver edge is detached.
     #[inline(never)]
     unsafe fn finish_accepted(
-        &self,
+        &'static self,
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
     ) -> Result<(), Error> {
@@ -170,7 +172,9 @@ where
             unreachable!("preflighted accepted receiver");
         };
         // Cell checks every side before returning any physical mapping.
-        if let Err((error, uses)) = unsafe { usage::finish_all(held, cells, uses) } {
+        if let Err((error, uses)) =
+            unsafe { usage::finish_all(held, cells, CareReceiver::from(self).id(), uses) }
+        {
             *self.position(held) = Position::Pending(Access {
                 sides,
                 state: Use::Ready(uses),

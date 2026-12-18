@@ -3759,6 +3759,13 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         let ids = source_flat
             .prepare_copy(read, &target_flat, write, copy, Fast)
             .unwrap();
+        let other: &'static CareCopy = Box::leak(Box::new(CareCopy::new()));
+        let check = || {
+            source_flat.check_copy_participant(from, read_round, ids[0], copy, other);
+            target_flat.check_copy_participant(to, write_round, ids[1], copy, other);
+            assert_eq!(other.observe(), Ok(None));
+        };
+        check();
         assert_eq!(
             target_flat.cancel_copy(&source_flat, ids, copy, Fast),
             Err(flat::Error::Scope)
@@ -3817,6 +3824,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
                 Fast,
             )
             .unwrap();
+        check();
         if SHARED {
             assert_eq!(pool.capacity().unwrap().free, 0);
             for position in reserved {

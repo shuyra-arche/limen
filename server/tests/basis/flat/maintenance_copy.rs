@@ -12,3 +12,27 @@ pub(crate) fn while_copy_executing(
     // The fixture retains disjoint coherent RAM and excludes other users.
     unsafe { claim.copy() };
 }
+
+impl super::Flat {
+    /// Check the physical ledger directly, independently of the receiver
+    /// found through the Slot, both before and after mapping adoption.
+    pub(crate) fn check_copy_participant(
+        &self,
+        slot: crate::basis::flat::HeldAt,
+        round: super::CareId,
+        id: UseId,
+        original: &'static CareCopy,
+        other: &'static CareCopy,
+    ) {
+        use super::CareReceiver;
+        self.with_slot(slot, super::TurnMode::Fast, |held, cell| {
+            assert_eq!(
+                cell.check_maintenance_receiver(held, round, id, CareReceiver::Copy(other).id()),
+                Err(crate::basis::cell::Error::Scope),
+            );
+            cell.check_maintenance_receiver(held, round, id, CareReceiver::Copy(original).id())?;
+            Ok(())
+        })
+        .unwrap()
+    }
+}
