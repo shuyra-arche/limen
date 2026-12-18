@@ -1,17 +1,14 @@
 //! The first management holding and its narrower, revocable descendants.
 
-/// Only the actual issuer may create an independent root.
-pub(in crate::basis) struct IssueSeal(());
-pub(in crate::basis) struct FoundingSeal(());
-
 use super::{DeckId, DeckObservation, NestStorage, Phase};
+use crate::basis::nest::DeckPublication;
 use crate::basis::nest::Error;
 use crate::basis::pend::Derivation;
 use crate::basis::pend::{
     BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
-    HoldingSlot, PendPool, RecordCursor, RecordDiscovery, RootSupply,
+    HoldingSlot, PendPool, RecordCursor, RecordDiscovery,
 };
-use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
+use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());
@@ -68,141 +65,6 @@ impl DeckRights {
 pub struct DeckPermit {
     pub(crate) id: DeckId,
     pub(crate) rights: DeckRights,
-}
-
-/// The original shutdown duty for one Deck generation. It remains usable
-/// after the first holding is released or revoked.
-pub struct DeckClose(TurnLock<Option<DeckId>>);
-
-impl DeckClose {
-    pub const fn new() -> Self {
-        Self(TurnLock::new(None))
-    }
-
-    pub fn original(&self) -> Result<Option<DeckId>, Error> {
-        Ok(self.0.acquire(|original| *original)?)
-    }
-
-    pub fn shut(&self, nest: &NestStorage, id: DeckId, mode: TurnMode) -> Result<(), Error> {
-        self.with_original(nest, id, mode, |_, state| state.close_deck(id))
-    }
-
-    pub fn acknowledge(&self, nest: &NestStorage, id: DeckId, mode: TurnMode) -> Result<(), Error> {
-        self.with_original(nest, id, mode, |original, state| match state.deck(id) {
-            Ok(_) => Err(Error::Busy),
-            Err(Error::Gone) => {
-                *original = None;
-                Ok(())
-            }
-            Err(error) => Err(error),
-        })
-    }
-
-    fn with_original<R>(
-        &self,
-        nest: &NestStorage,
-        id: DeckId,
-        mode: TurnMode,
-        action: impl FnOnce(&mut Option<DeckId>, &mut super::super::State) -> Result<R, Error>,
-    ) -> Result<R, Error> {
-        if !id.nest().names_storage(nest) {
-            return Err(Error::Scope);
-        }
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&nest.state).expect("original Nest");
-        plan.insert(&self.0).expect("original Deck close position");
-        plan.acquire(mode, |held| {
-            let (original, state) = held
-                .access_pair(&self.0, &nest.state)
-                .expect("original close position and Nest");
-            if *original != Some(id) {
-                return Err(Error::Gone);
-            }
-            action(original, state)
-        })?
-    }
-}
-
-impl Default for DeckClose {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Shared record supply, independent first holding and original shutdown duty.
-pub struct DeckPublication {
-    supply: RootSupply<DeckPermit>,
-    close: &'static DeckClose,
-}
-
-impl DeckPublication {
-    pub const fn new(supply: RootSupply<DeckPermit>, close: &'static DeckClose) -> Self {
-        Self { supply, close }
-    }
-
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
-        self.supply.plan(plan);
-        plan.insert(&self.close.0)
-            .expect("original Deck close position");
-    }
-
-    pub(crate) fn publish(
-        self,
-        nest: &NestStorage,
-        held: &mut TurnAccess<'_>,
-        permit: DeckPermit,
-    ) -> Result<(HoldingAccess<DeckPermit>, BranchRevoker), Error> {
-        self.check_close(held)?;
-        let origin = nest.origin_held(held, permit.id.nest())?;
-        let close = self.close;
-        self.supply
-            .issue(held, origin, permit, IssueSeal(()), |held, _| {
-                *held.access(&close.0).expect("original Deck close position") = Some(permit.id);
-            })
-            .map_err(Error::Pend)
-    }
-
-    pub(crate) fn publish_first(
-        self,
-        nest: &'static NestStorage,
-        destination: super::super::NestDestination<'_>,
-        held: &mut TurnAccess<'_>,
-        permit: DeckPermit,
-    ) -> Result<
-        (
-            crate::basis::cage::Published<super::super::NestOwner>,
-            HoldingAccess<DeckPermit>,
-            BranchRevoker,
-        ),
-        Error,
-    > {
-        self.check_close(held)?;
-        let close = self.close;
-        destination.publish_first(
-            nest,
-            held,
-            permit.id.nest(),
-            None,
-            self.supply,
-            permit,
-            FoundingSeal(()),
-            |held| {
-                *held.access(&close.0).expect("original Deck close position") = Some(permit.id);
-            },
-        )
-    }
-
-    fn check_close(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        if held
-            .access(&self.close.0)
-            .expect("original Deck close position")
-            .is_some()
-        {
-            return Err(Error::Busy);
-        }
-        Ok(())
-    }
 }
 
 impl DeckPermit {

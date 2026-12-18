@@ -1,8 +1,12 @@
-//! Publication of an Internal address domain before native installation.
+//! Original publication and prepaid closure of a Nest and its Decks.
+mod deck;
+
 use super::{Error, Nest, NestId, NestLocator, NestStorage, Phase, State};
 use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, ReturnedObject};
 use crate::basis::pend::{BranchRevoker, HoldingAccess, RootSupply};
 use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
+pub use deck::{DeckClose, DeckPublication};
+pub(in crate::basis) use deck::{FoundingSeal as DeckFoundingSeal, IssueSeal as DeckIssueSeal};
 use limen_treaty::model::NestRange;
 
 pub(in crate::basis) struct FoundingSeal(());
@@ -21,12 +25,78 @@ impl NestManagement {
     }
 }
 
-/// A stable, prepaid successor position. Publication installs the original
-/// close duty here before any ordinary rights can be exercised.
-pub struct NestClose {
-    original: TurnLock<Option<NestId>>,
-    object: ObjectSlot<NestOwner>,
+/// The duty may outlive its first grantee. A Deck needs only its exact
+/// key. A Nest also receives its original private object on detachment.
+pub struct Close<Id, Object = ()> {
+    original: TurnLock<Option<Id>>,
+    object: Object,
 }
+
+impl<Id: Copy + Eq, Object> Close<Id, Object> {
+    const fn empty(object: Object) -> Self {
+        Self {
+            original: TurnLock::new(None),
+            object,
+        }
+    }
+
+    pub fn original(&self) -> Result<Option<Id>, Error> {
+        Ok(self.original.acquire(|original| *original)?)
+    }
+
+    fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        plan.insert(&self.original)
+            .expect("original close position");
+    }
+
+    fn check_empty(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        if held
+            .access(&self.original)
+            .expect("original close position")
+            .is_some()
+        {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+
+    fn install(&self, held: &mut TurnAccess<'_>, id: Id) {
+        let original = held
+            .access(&self.original)
+            .expect("original close position");
+        assert!(original.is_none());
+        *original = Some(id);
+    }
+
+    // A foreign candidate must not supply absence as proof of retirement.
+    // The caller pairs each issued identity with its original Nest scope.
+    fn with_original(
+        &self,
+        binding: NestLocator<'_>,
+        id: Id,
+        mode: TurnMode,
+        action: impl FnOnce(&mut Option<Id>, &mut State) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if !binding.id().names_storage(binding.slot) {
+            return Err(Error::Scope);
+        }
+        let mut space = TurnWorkspace::<2>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.original).expect("original close duty");
+        plan.insert(binding.state()).expect("original Nest");
+        plan.acquire(mode, |held| {
+            let (original, state) = held
+                .access_pair(&self.original, binding.state())
+                .expect("paid close duty and Nest");
+            if *original != Some(id) {
+                return Err(Error::Gone);
+            }
+            action(original, state)
+        })?
+    }
+}
+
+pub type NestClose = Close<NestId, ObjectSlot<NestOwner>>;
 
 /// Sole fallback close qualification, delivered to the supplier on detachment.
 pub struct NestOwner {
@@ -55,51 +125,19 @@ pub struct NestPublication {
 
 impl NestClose {
     pub const fn with_roots<const N: usize>(roots: &'static mut ObjectRoots<N>) -> Self {
-        Self {
-            original: TurnLock::new(None),
-            object: ObjectSlot::with_roots(roots),
-        }
+        Self::empty(ObjectSlot::with_roots(roots))
     }
 
     pub const fn new() -> Self {
-        Self {
-            original: TurnLock::new(None),
-            object: ObjectSlot::new(),
-        }
-    }
-
-    pub fn original(&self) -> Result<Option<NestId>, Error> {
-        Ok(self.original.acquire(|original| *original)?)
+        Self::empty(ObjectSlot::new())
     }
 
     pub fn returned(&'static self) -> Result<Option<ReturnedObject<NestOwner>>, Error> {
         Ok(self.object.returned()?)
     }
 
-    fn with_original<R>(
-        &self,
-        id: NestId,
-        mode: TurnMode,
-        action: impl FnOnce(&mut Option<NestId>, &mut State) -> Result<R, Error>,
-    ) -> Result<R, Error> {
-        let nest = id.storage();
-        let mut space = TurnWorkspace::<2>::new();
-        let mut plan = space.plan();
-        plan.insert(&self.original).expect("original close duty");
-        plan.insert(&nest.state).expect("original Nest");
-        plan.acquire(mode, |held| {
-            let (original, state) = held
-                .access_pair(&self.original, &nest.state)
-                .expect("paid close duty and Nest");
-            if *original != Some(id) {
-                return Err(Error::Gone);
-            }
-            action(original, state)
-        })?
-    }
-
     fn shut(&self, id: NestId, mode: TurnMode) -> Result<(), Error> {
-        self.with_original(id, mode, |_, state| {
+        self.with_original(id.storage().locate(id), id, mode, |_, state| {
             state.nest_mut(id)?.close();
             Ok(())
         })
@@ -107,7 +145,7 @@ impl NestClose {
 
     /// Only retirement of the original generation frees this position.
     fn acknowledge(&self, id: NestId, mode: TurnMode) -> Result<(), Error> {
-        self.with_original(id, mode, |original, state| {
+        self.with_original(id.storage().locate(id), id, mode, |original, state| {
             if state.nest(id).is_ok() {
                 return Err(Error::Busy);
             }
@@ -152,8 +190,7 @@ impl<'a> NestDestination<'a> {
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.close.object.plan_publication(self.directory, plan);
-        plan.insert(&self.close.original)
-            .expect("original close position");
+        self.close.plan(plan);
     }
 
     pub(super) fn publish_first<P: Copy + Send + Sync>(
@@ -171,13 +208,7 @@ impl<'a> NestDestination<'a> {
             return Err(Error::Scope);
         }
         let close = self.close;
-        if held
-            .access(&close.original)
-            .expect("original close position")
-            .is_some()
-        {
-            return Err(Error::Busy);
-        }
+        close.check_empty(held)?;
         supply.preflight(held).map_err(Error::Pend)?;
         let (object, (grant, revoker)) = close.object.publish_group(
             self.directory,
@@ -195,9 +226,7 @@ impl<'a> NestDestination<'a> {
                         phase: Phase::Living,
                     }),
                 );
-                *held
-                    .access(&close.original)
-                    .expect("original close position") = Some(id);
+                close.install(held, id);
                 finish(held);
                 (owner, result)
             },
@@ -276,5 +305,5 @@ impl NestStorage {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/basis/nest/construction.rs"]
+#[path = "../../../../tests/basis/nest/construction.rs"]
 mod tests;
