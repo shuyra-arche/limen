@@ -130,6 +130,16 @@ pub enum SlotResult {
     Released { held: HeldAt, cell: CellId },
 }
 
+impl SlotResult {
+    // Both fresh execution and replay have matched the original operation.
+    pub(super) fn placement(self) -> HeldAt {
+        match self {
+            Self::Held(at) | Self::Transferred(at) => at,
+            Self::Released { .. } => unreachable!("release cannot match a placement"),
+        }
+    }
+}
+
 impl<D, R> Operation<D, R> {
     fn map<T, C>(
         self,
@@ -264,7 +274,7 @@ impl SlotRequestId {
         held: &mut TurnAccess<'_>,
         input: SlotOperation,
         result: SlotResult,
-    ) {
+    ) -> SlotResult {
         let slot = self.position(held);
         assert!(
             matches!(slot.read(self.generation()), Some(Use::Pending(original)) if *original == input)
@@ -282,6 +292,7 @@ impl SlotRequestId {
         assert!(done.input() == input);
         assert_eq!(done.result(), result);
         slot.resolve(self.generation(), done);
+        result
     }
 
     /// Reacquire the exact result independently of any original Flat, Cell,

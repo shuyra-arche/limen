@@ -192,6 +192,20 @@ impl Flat {
         })?
     }
 
+    // Both sources require an empty ordinary range and the original HOLD
+    // grant. Neither can move material until the target can accept it.
+    fn prepare_hold<'turn>(
+        &self,
+        held: &mut TurnAccess<'turn>,
+        hold: HoldingAccess<FlatPermit>,
+        range: PageRange,
+    ) -> Result<SlotInsertion<'turn>, Error> {
+        hold.resolve(held)?
+            .verify_range(self.id, range, FlatRight::Hold)?;
+        let turn = TurnScope::new(held);
+        self.locked(held)?.prepare(turn, range)
+    }
+
     /// Move a private Cell into a real SlotRecord, without installing a byte
     /// grant or acquiring another owner. Failure retains the original input;
     /// replay uses the historical receipt and does not need the consumed Cell.
@@ -224,25 +238,17 @@ impl Flat {
                 if let Some(result) = ticket.check(held, input)? {
                     return Ok(result);
                 }
-                hold.resolve(held)?
-                    .verify_range(self.id, range, FlatRight::Hold)?;
-                let turn = TurnScope::new(held);
-                let position = self.locked(held)?.prepare(turn, range)?;
+                let position = self.prepare_hold(held, hold, range)?;
                 cell.check_open(held)?;
                 let disposition = source
                     .take()
                     .expect("preflighted private Cell")
                     .into_disposition();
-                let state = self.locked(held).expect("validated target Flat");
-                let result = SlotResult::Held(state.publish(turn, position, disposition, None));
-                ticket.finish(held, input, result);
-                Ok(result)
+                let at = position.hold(held, disposition);
+                Ok(ticket.finish(held, input, SlotResult::Held(at)))
             })?
         })?;
-        let SlotResult::Held(held) = result else {
-            unreachable!("slot request retains its original operation")
-        };
-        Ok(held)
+        Ok(result.placement())
     }
 
     /// Place the unique disposition from the original shared Cell object.
@@ -274,21 +280,13 @@ impl Flat {
                 if let Some(result) = ticket.check(held, input)? {
                     return Ok(result);
                 }
-                hold.resolve(held)?
-                    .verify_range(self.id, range, FlatRight::Hold)?;
-                let turn = TurnScope::new(held);
-                let position = self.locked(held)?.prepare(turn, range)?;
+                let position = self.prepare_hold(held, hold, range)?;
                 let disposition = source.place(held, cell, returning)?;
-                let state = self.locked(held).expect("validated target Flat");
-                let result = SlotResult::Held(state.publish(turn, position, disposition, None));
-                ticket.finish(held, input, result);
-                Ok(result)
+                let at = position.hold(held, disposition);
+                Ok(ticket.finish(held, input, SlotResult::Held(at)))
             })?
         })?;
-        let SlotResult::Held(held) = result else {
-            unreachable!("slot request retains its original operation")
-        };
-        Ok(held)
+        Ok(result.placement())
     }
 
     /// Verify full source TRANSFER and destination HOLD windows before
@@ -343,17 +341,12 @@ impl Flat {
                     .expect("distinct Flat slots");
                 destination.check_instance(target.id)?;
                 let position = destination.prepare(turn, range)?;
-                let original = source.remove(expected);
-                let result =
-                    SlotResult::Transferred(destination.publish(turn, position, original, None));
-                ticket.finish(held, input, result);
-                Ok(result)
+                let original = source.remove(original_plan);
+                let at = destination.publish(turn, position, original, None);
+                Ok(ticket.finish(held, input, SlotResult::Transferred(at)))
             })?
         })?;
-        let SlotResult::Transferred(held) = result else {
-            unreachable!("slot request retains its original operation")
-        };
-        Ok(held)
+        Ok(result.placement())
     }
 
     /// Select a physical range of the exact logical SlotRecord using the
@@ -397,7 +390,8 @@ impl Flat {
 
     /// Permanently shut the physical admission and move the exact Cell to
     /// its prepaid independent return position in the same joint commit.
-    /// The logical interval can be reused immediately; physical RAM cannot.
+    /// The logical interval can be reused immediately. Physical RAM
+    /// remains reserved until retirement.
     pub fn release(
         &self,
         expected: HeldAt,
@@ -411,38 +405,32 @@ impl Flat {
             return Err(Error::Scope);
         }
         ticket.attempt(input, || {
-            self.with_slot_plan::<{ 4 + HOLDING_TURNS }, HOLDING_PINS, _>(
-                expected,
-                mode,
-                |plan| {
-                    receiver.plan(plan);
-                    release.plan(plan)?;
-                    ticket.plan(plan);
-                    Ok(())
-                },
-                |held, cell| {
-                    if let Some(result) = ticket.check(held, input)? {
-                        return Ok(result);
-                    }
-                    self.locked(held)?.check_ordinary()?;
-                    self.check_right(held, expected, release.reference(), FlatRight::Release)?;
-                    let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
-                    receiver.check_disposition(held, cell.id(), prepaid)?;
-                    cell.check_open(held)?;
-                    let state = self.locked(held).expect("validated source Flat");
-                    let original = state.remove(expected);
-                    original
-                        .shut_disposition(held)
-                        .expect("preflighted open Cell");
-                    receiver.receive_disposition(held, original);
-                    let result = SlotResult::Released {
-                        held: expected,
-                        cell: cell.id(),
-                    };
-                    ticket.finish(held, input, result);
-                    Ok(result)
-                },
-            )
+            let original = self.prepare_slot(expected)?;
+            let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
+            let mut pins = [const { None }; HOLDING_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
+            original.plan(&mut plan);
+            receiver.plan(&mut plan);
+            release.plan(&mut plan)?;
+            ticket.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                let cell = original.cell(held)?;
+                if let Some(result) = ticket.check(held, input)? {
+                    return Ok(result);
+                }
+                self.locked(held)?.check_ordinary()?;
+                self.check_right(held, expected, release.reference(), FlatRight::Release)?;
+                let prepaid = expected.locked(held)?.cell.prepaid_return();
+                receiver.check_disposition(held, cell.id(), prepaid)?;
+
+                let disposition = original.withdraw_open(held)?;
+                receiver.receive_disposition(held, disposition);
+                let result = SlotResult::Released {
+                    held: expected,
+                    cell: cell.id(),
+                };
+                Ok(ticket.finish(held, input, result))
+            })?
         })?;
         Ok(())
     }

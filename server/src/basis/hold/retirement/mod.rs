@@ -219,15 +219,7 @@ impl Flat {
                 });
                 self.consume_maintained(held, exit, settled)
             } else {
-                cell.check_open(held)?;
-                let disposition = self
-                    .locked(held)
-                    .expect("original Flat still protected")
-                    .remove(at);
-                disposition
-                    .shut_disposition(held)
-                    .expect("preflighted open Cell");
-                disposition
+                candidate.slot.withdraw_open(held)?
             };
             let id = disposition.id();
             returning.receive_disposition(held, disposition);

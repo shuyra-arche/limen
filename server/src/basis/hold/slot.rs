@@ -116,6 +116,19 @@ pub(super) struct SlotInsertion<'held> {
     _turn: TurnScope<'held>,
 }
 
+impl<'turn> SlotInsertion<'turn> {
+    // A private or shared Cell enters the exact position that passed HOLD.
+    // Consume the insertion in its original Turn, after the material moved.
+    pub(super) fn hold(self, held: &mut TurnAccess<'turn>, cell: Disposition) -> HeldAt {
+        let flat = self.key.scope().expect("preflighted HOLD target");
+        let turn = TurnScope::new(held);
+        let state = held
+            .access(&flat.storage().state)
+            .expect("protected HOLD target");
+        state.publish(turn, self, cell, None)
+    }
+}
+
 impl FlatStorage {
     pub fn new<const CAPACITY: usize>(
         storage: &'static mut SlotStorage<CAPACITY>,
@@ -286,6 +299,21 @@ impl SlotPlan {
             return Err(Error::Scope);
         }
         Ok(self.cell)
+    }
+
+    // Release and ordinary DELETE both surrender the exact open Cell.
+    // The caller has checked the receiver in this Turn. Transfer instead
+    // moves the disposition with admission intact.
+    pub(super) fn withdraw_open(self, held: &mut TurnAccess<'_>) -> Result<Disposition, Error> {
+        self.cell.check_open(held)?;
+        let state = held
+            .access(&self.slot.flat().storage().state)
+            .expect("protected source Flat");
+        let disposition = state.remove(self);
+        disposition
+            .shut_disposition(held)
+            .expect("preflighted open Cell");
+        Ok(disposition)
     }
 }
 
@@ -484,8 +512,10 @@ impl State {
         slot.care.take().expect("original Care")
     }
 
-    pub(super) fn remove(&mut self, expected: HeldAt) -> Disposition {
+    pub(super) fn remove(&mut self, plan: SlotPlan) -> Disposition {
+        let expected = plan.slot;
         let original = self.original(expected).expect("original SlotRecord");
+        assert_eq!(original.cell.id(), plan.cell.id());
         self.check_ordinary().expect("ordinary Slot");
         assert!(original.care.is_none() && !original.data.has_pending());
         self.slots.remove(expected.in_lane()).cell

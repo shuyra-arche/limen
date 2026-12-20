@@ -4,17 +4,17 @@
 
 ## Follow a transfer
 
-Start with [Flat::transfer](../../server/src/basis/hold/mod.rs#L296).
+Start with [Flat::transfer](../../server/src/basis/hold/mod.rs#L294).
 The request fixes the source, destination and grants. Under joint protection,
 the operation rechecks the original Cell and prepares the destination before
 removing the source. A repeated request can return the saved result even
 after the Cell has moved again.
 
-For the local decision, read [the Slot checks](../../server/src/basis/hold/slot.rs#L295)
+For the local decision, read [the Slot checks](../../server/src/basis/hold/slot.rs#L323)
 in order. Lookup checks the Flat, generation and first page. Preparation
 checks issuance, overlap and available storage. Publication consumes the
 checked insertion. Removal hands back the original disposition.
-The [round trip](../../server/tests/basis/hold/instance_reuse.rs#L218)
+The [round trip](../../server/tests/basis/hold/instance_reuse.rs#L241)
 puts the same Cell back at the same page and retries the old plan.
 
 ## Declaration comparison
@@ -79,7 +79,7 @@ for moved types and methods.
 | Declaration | Before | After | Reason | Checks |
 | --- | --- | --- | --- | --- |
 | `SlotStorage` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/index.rs#L24) | [type](../../server/src/basis/hold/slot.rs#L110) | **Merged.** Use the supplied RegionStorage entries and tree links directly. One table defines the capacity. | [H03] |
-| `SlotInsertion` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/index.rs#L40) | [struct](../../server/src/basis/hold/slot.rs#L113) | **Temporary.** Only the Slot owner can assemble the insertion path, checked key and Turn witness. Check total capacity before replacement and find the path again after deleting the inputs. | [H05] [H18] |
+| `SlotInsertion` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/index.rs#L40) | [struct](../../server/src/basis/hold/slot.rs#L113) | **Temporary.** Only the Slot owner can assemble the insertion path, checked key and Turn witness. Private and shared Hold use that key to select the prepared destination. Check total capacity before replacement and find the path again after deleting the inputs. | [H05] [H18] |
 | `SlotIndex` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/index.rs#L52) | — | **Removed.** Lane handles containment and occupancy. A full table can merge in place. Splits need only net growth. The instance still limits cumulative issuance. | [H18] [H17] |
 
 ## `slot/reference`
@@ -87,7 +87,7 @@ for moved types and methods.
 | Declaration | Before | After | Reason | Checks |
 | --- | --- | --- | --- | --- |
 | `SlotLocator` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/reference.rs#L9) | — | **Removed.** The key in HeldAt leads to permanent Flat storage. Recheck generation and actual start on discovery and final write. | [H03] |
-| `SlotPlan` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/reference.rs#L45) | [struct](../../server/src/basis/hold/slot.rs#L265) | **Temporary.** Include the physical Cell when discovering the lock set. A holding can move before acquisition, so recheck the relationship before using it. | [H06] [H04] |
+| `SlotPlan` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/reference.rs#L45) | [struct](../../server/src/basis/hold/slot.rs#L278) | **Temporary.** Include the physical Cell when discovering the lock set. A holding can move before acquisition. Recheck its relationship and remove only the planned Cell. Transfer keeps it open, while Release and ordinary DELETE shut admission. | [H06] [H04] |
 
 ## `slot/request`
 
@@ -96,9 +96,9 @@ for moved types and methods.
 | `SlotOperation` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/request.rs#L24) | [type](../../server/src/basis/hold/request.rs#L53) | **Merged.** Instantiate the operation with target coordinates and no output yet. The original publication distinguishes shared and private holds. No speculative result key is needed. | [H05] |
 | `SlotResult` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/request.rs#L141) | [enum](../../server/src/basis/hold/request.rs#L127) | **Observation.** Hold and transfer return a new position. Release reports the old position and surrendered Cell. The allocation may still await refund. | [H05] [H06] |
 | `Slot` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/request.rs#L163) | — | **Removed.** Request already owns generation, observers and the terminal state. Keeping a second input and result pair would duplicate the same operation. | [H07] [H08] |
-| `SlotRequest` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/request.rs#L166) | [type](../../server/src/basis/hold/request.rs#L190) | **Merged.** Specialize Request with SlotOperation and Completed. One request owns the result and wait count. | [H08] [H05] |
-| `SlotRequestId` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/request.rs#L203) | [type](../../server/src/basis/hold/request.rs#L191) | **Merged.** Use the typed request position and generation. A waiter on an older request cannot confirm its successor. | [H07] [H03] |
-| `SlotReceipt` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/request.rs#L227) | [struct](../../server/src/basis/hold/request.rs#L213) | **Observation.** Two requests can yield the same result. Return the request key with it and keep reuse blocked until observers depart. | [H08] [H05] |
+| `SlotRequest` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/request.rs#L166) | [type](../../server/src/basis/hold/request.rs#L200) | **Merged.** Specialize Request with SlotOperation and Completed. One request owns the result and wait count. | [H08] [H05] |
+| `SlotRequestId` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/request.rs#L203) | [type](../../server/src/basis/hold/request.rs#L201) | **Merged.** Use the typed request position and generation. A waiter on an older request cannot confirm its successor. | [H07] [H03] |
+| `SlotReceipt` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/request.rs#L227) | [struct](../../server/src/basis/hold/request.rs#L223) | **Observation.** Two requests can yield the same result. Return the request key with it and keep reuse blocked until observers depart. | [H08] [H05] |
 | `Operation` | — | [struct](../../server/src/basis/hold/request.rs#L28) | **Shared.** Store the common installed authority once with the change. A completed change can reproduce the original input and result without copying an actionable holding. | [H05] |
 | `Change` | — | [enum](../../server/src/basis/hold/request.rs#L34) | **Contract.** Hold needs material, transfer needs the origin and a second grant, release needs an exact receiver. Separate alternatives prevent invalid field combinations. | [H06] [H05] |
 | `Completed` | — | [type](../../server/src/basis/hold/request.rs#L54) | **Alias.** Complete the operation with the published HeldAt or surrendered CellId. Recover the target offset from that position and recheck original authority on retry. | [H05] [H03] |

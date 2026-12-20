@@ -153,7 +153,7 @@ are `3485d7ce463505955d21a6ece093f29084cbd7e6` and
 - A reused physical extent has a [new Cell identity](../../server/tests/basis/material/cell.rs#L23).
   A previous holder cannot reopen the [next admission](../../server/tests/basis/material/admission.rs).
   [Page selection](../../server/tests/basis/hold/flat.rs) checks byte bounds
-  and key projection. The [Flat round trip](../../server/tests/basis/hold/instance_reuse.rs#L218)
+  and key projection. The [Flat round trip](../../server/tests/basis/hold/instance_reuse.rs#L241)
   checks the original generation and start with a real Cell, two one-slot
   Flats and the original transfer receipts. [Address search](../../server/tests/basis/mapping/nest.rs)
   respects the guard and checked arithmetic at the last aligned address.

@@ -36,19 +36,36 @@ pub(super) fn place_page(
     close.revoke().unwrap();
     spend.release().unwrap();
     let mut source = Some(cell);
-    let ticket = slot_request()
-        .prepare(
-            SlotOperation::hold_private(flat.id(), at, hold.reference(), id),
-            Fast,
-        )
-        .unwrap();
+    let request = slot_request();
+    let input = SlotOperation::hold_private(flat.id(), at, hold.reference(), id);
+    let ticket = request.prepare(input, Fast).unwrap();
+    // A ticket reserves its result, never the caller's disposition.
+    let other = PageOffset::new(at.get() + 1);
+    assert_eq!(
+        flat.hold_private(other, &mut source, id, hold, ticket, Fast),
+        Err(hold::Error::Scope)
+    );
+    assert_eq!(source.as_ref().unwrap().id(), id);
+    assert_eq!(ticket.receipt(), Ok(None));
     let held = flat
         .hold_private(at, &mut source, id, hold, ticket, Fast)
         .unwrap();
     assert!(source.is_none());
     let receipt = ticket.receipt().unwrap().unwrap();
     assert_eq!(receipt.result, SlotResult::Held(held));
+    // The original private input is gone. Only this result can be replayed.
+    assert_eq!(
+        flat.hold_private(at, &mut source, id, hold, ticket, Fast),
+        Ok(held)
+    );
     ticket.acknowledge(receipt).unwrap();
+    let next = request.prepare(input, Fast).unwrap();
+    assert_eq!(
+        flat.hold_private(at, &mut source, id, hold, ticket, Fast),
+        Err(hold::Error::Gone)
+    );
+    assert_eq!(next.receipt(), Ok(None));
+    next.cancel().unwrap();
     (held, id, allocation)
 }
 
@@ -180,7 +197,6 @@ fn delete_rechecks_the_first_remaining_range_after_a_blocked_return_and_an_indep
             cell: middle.1
         }
     );
-    ticket.acknowledge(receipt).unwrap();
     assert_eq!(flat.inspect(middle.0.start), Ok(None));
     assert_eq!(flat.inspect(high.0.start).unwrap().unwrap().held, high.0);
     assert_eq!(delete.receiver().observe(), Ok(Some(low.1)));
@@ -207,6 +223,13 @@ fn delete_rechecks_the_first_remaining_range_after_a_blocked_return_and_an_indep
         flat.advance_retirement(delete, Fast),
         Ok(RetirementProgress::Retired)
     );
+    // Even after the refund and Flat retirement, the old request reports
+    // its handoff. It cannot refill the empty receiver or repeat a refund.
+    assert_eq!(sink.observe(), Ok(None));
+    flat.release(middle.0, sink, release, ticket, Fast).unwrap();
+    assert_eq!(ticket.receipt(), Ok(Some(receipt)));
+    assert_eq!(sink.observe(), Ok(None));
+    ticket.acknowledge(receipt).unwrap();
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
