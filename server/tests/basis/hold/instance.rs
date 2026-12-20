@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 use std::boxed::Box;
 
 impl FlatStorage {
@@ -290,5 +290,14 @@ impl Flat {
                 *budget = Some(issued);
             })
             .unwrap();
+    }
+}
+
+impl super::SlotPlan {
+    pub(crate) fn recheck(self) -> Result<crate::basis::cell::CellId, Error> {
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        self.plan(&mut plan);
+        plan.acquire(TurnMode::Fast, |held| self.cell(held).map(|cell| cell.id()))?
     }
 }

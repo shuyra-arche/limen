@@ -17,11 +17,11 @@ The following describes the Rust implementation.
 
 ## Coordinates, identity and storage
 
-- `hold/slot/index.rs`, `mapping/span.rs` and `mapping/memo.rs` use the same
+- `hold/slot.rs`, `mapping/span.rs` and `mapping/memo.rs` use the same
   `Lane` for disjoint half-open intervals. It owns the generation table
   and tree. A Flat uses pages. The two Nest layers use bytes. Each layer
   checks overlap independently.
-- `hold/mod.rs` gets the Flat namespace from its Lane. One key contains
+- `hold/slot.rs` gets the Flat namespace from its Lane. One key contains
   the Flat, position and generation. `HeldAt::flat()` projects that namespace.
   The start remains part of the exact input after removal. Construction
   binds the lane to the permanent FlatStorage and its issued generation.
@@ -48,7 +48,7 @@ The following describes the Rust implementation.
 
 ## Slot operations and maintenance
 
-`hold/slot/request.rs` and `hold/maintenance/request/` specialize the same prepaid
+`hold/request.rs` and `hold/maintenance/request/` specialize the same prepaid
 request and ticket. The owner admits the exact input and chooses its result.
 The Flat state, requests and synchronous receipts all use the same protected
 position. Conversion and confirmation each need one independently occupied
@@ -60,7 +60,7 @@ retains the original position across cancellation. Acknowledgement of a
 visible result waits for the last reader.
 
 `hold/authority.rs` checks the original Flat and permitted interval.
-`hold/slot/reference.rs` discovers the original Cell for planning.
+`hold/slot.rs` discovers the original Cell for planning.
 `hold/maintenance/` rechecks the live Slot, both grants, independent consent and
 Cell capacity in one Turn. A transfer or replacement invalidates the offer
 even if it moves the same Cell. Begin publishes the Slot binding, active

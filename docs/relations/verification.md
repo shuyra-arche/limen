@@ -152,8 +152,10 @@ are `3485d7ce463505955d21a6ece093f29084cbd7e6` and
   answer.
 - A reused physical extent has a [new Cell identity](../../server/tests/basis/material/cell.rs#L23).
   A previous holder cannot reopen the [next admission](../../server/tests/basis/material/admission.rs).
-  [Logical selection](../../server/tests/basis/hold/flat.rs) checks both the
-  local generation and start. [Address search](../../server/tests/basis/mapping/nest.rs)
+  [Page selection](../../server/tests/basis/hold/flat.rs) checks byte bounds
+  and key projection. The [Flat round trip](../../server/tests/basis/hold/instance_reuse.rs#L218)
+  checks the original generation and start with a real Cell, two one-slot
+  Flats and the original transfer receipts. [Address search](../../server/tests/basis/mapping/nest.rs)
   respects the guard and checked arithmetic at the last aligned address.
 - A [delayed Zero cancellation](../../server/tests/basis/hold/shared.rs#L570)
   cannot withdraw its replacement. Mixing [Copy generations](../../server/tests/utils/allocator/source.rs#L3929)

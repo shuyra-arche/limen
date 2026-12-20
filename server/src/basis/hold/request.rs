@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-use super::super::{
+use super::{
     Error, FlatId, FlatPermit, HeldAt,
     result::{Prepaid, Request, RequestId},
 };
@@ -234,7 +234,7 @@ impl SlotRequestId {
         input: SlotOperation,
         operation: impl FnOnce() -> Result<SlotResult, Error>,
     ) -> Result<SlotResult, Error> {
-        super::super::result::replay_attempt(
+        super::result::replay_attempt(
             || {
                 self.storage()
                     .state

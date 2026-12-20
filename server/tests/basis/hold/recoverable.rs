@@ -129,7 +129,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         assert_eq!(offer.receipt(), Ok(None));
         assert!(owner.resume().unwrap().is_none());
         assert!(object.returned().unwrap().is_none());
-        assert!(slot.state.acquire(|s| s.instance.is_none()).unwrap());
+        assert_eq!(slot.state.acquire(|s| s.phase()), Ok(Phase::Vacant));
         for (receiver, consent) in participants.iter().zip(consents) {
             assert_eq!(receiver.resume().unwrap().unwrap().id(), consent.id());
             assert!(receiver.read(consent.id()).is_err());
@@ -164,7 +164,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         assert_eq!(offer.receipt(), Ok(None));
         assert!(owner.resume().unwrap().is_none());
         assert!(object.returned().unwrap().is_none());
-        assert!(slot.state.acquire(|s| s.instance.is_none()).unwrap());
+        assert_eq!(slot.state.acquire(|s| s.phase()), Ok(Phase::Vacant));
         assert_eq!(funding.records.capacity().unwrap().free, free);
         for (receiver, consent) in participants.iter().zip(consents) {
             assert_eq!(receiver.resume().unwrap().unwrap().id(), consent.id());
@@ -460,7 +460,7 @@ fn a_short_original_root_preserves_the_entire_private_group() {
         assert_eq!(offer.receipt(), Ok(None));
         assert!(retirement.resume().unwrap().is_none());
         assert!(object.returned().unwrap().is_none());
-        assert!(slot.state.acquire(|s| s.instance.is_none()).unwrap());
+        assert_eq!(slot.state.acquire(|s| s.phase()), Ok(Phase::Vacant));
         for (receiver, consent) in receivers.iter().zip(accepted) {
             assert_eq!(receiver.resume().unwrap().unwrap().id(), consent.id());
             assert!(receiver.read(consent.id()).is_err());

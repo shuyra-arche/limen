@@ -1,14 +1,13 @@
 //! Construction and reuse of an original Flat generation.
 use super::{
-    Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatStorage, Generation, Instance,
-    Outcome, PageCount, PageOffset, PageRange, PageSize, SlotStorage, Source, State, TurnMode,
-    TurnWorkspace,
+    Error, Flat, FlatDelete, FlatIssuer, FlatRetirement, FlatStorage, PageCount, PageOffset,
+    PageRange, PageSize, TurnMode, TurnWorkspace,
 };
 use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
     utils::sync::treaty::TurnAccess,
 };
-use core::{marker::PhantomData, ptr};
+use core::marker::PhantomData;
 
 /// A private or returned Flat. The grant family fixes the sharing
 /// protocol. Only ordinary objects can re-enter ordinary publication.
@@ -98,19 +97,6 @@ impl Default for FlatObjectSlot {
 }
 
 impl FlatStorage {
-    pub fn new<const CAPACITY: usize>(
-        storage: &'static mut SlotStorage<CAPACITY>,
-    ) -> Result<Self, Error> {
-        if CAPACITY == 0 {
-            return Err(Error::Capacity);
-        }
-        let slots = super::Lane::new(None, storage).map_err(|_| Error::Capacity)?;
-        Ok(Self::with_state(State {
-            instance: None,
-            slots,
-        }))
-    }
-
     /// Create the private instance and its prepaid independent termination position.
     pub fn create_private(
         &'static self,
@@ -209,48 +195,5 @@ impl FlatStorage {
         let flat = Flat::bind(id, pages, granule);
         let delete = flat.install(held, retirement, None);
         Ok(FlatObject::new(flat, delete))
-    }
-}
-
-impl State {
-    /// A new FlatStorage may still move. Bind the namespace only once
-    /// the original position is permanent. Retirement keeps its last issue.
-    pub(super) fn next_identity(&self, storage: &'static FlatStorage) -> Result<FlatId, Error> {
-        let generation = match (self.slots.scope(), self.phase()) {
-            (None, super::Phase::Vacant) => Generation::FIRST,
-            (Some(id), super::Phase::Retired) if ptr::eq(id.storage(), storage) => {
-                Generation::next(Some(id.generation())).ok_or(Error::Exhausted)?
-            }
-            _ => return Err(Error::Conflict),
-        };
-        Ok(FlatId::at(storage, generation))
-    }
-}
-
-impl Flat {
-    /// Publish the original Flat and its unique DELETE owner together.
-    /// A source brings its independently consented DELETE grant. The
-    /// dedicated receiver, supply and identity are checked before commit.
-    pub(super) fn install(
-        &self,
-        held: &mut TurnAccess<'_>,
-        retirement: &'static FlatRetirement,
-        source: Option<Source>,
-    ) -> FlatDelete {
-        let state = held
-            .access(&self.id.storage().state)
-            .expect("original Flat slot");
-        assert_eq!(state.next_identity(self.id.storage()), Ok(self.id));
-        assert!(state.slots.is_empty());
-        state
-            .slots
-            .advance_empty_scope(Some(self.id))
-            .expect("settled Flat storage");
-        state.instance = Some(Instance {
-            issuance: Outcome::Ready(None),
-            retirement,
-            source,
-        });
-        retirement.publish(held, self)
     }
 }

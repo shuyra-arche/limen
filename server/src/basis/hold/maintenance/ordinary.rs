@@ -4,7 +4,7 @@ use super::{
     FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, Successor, control,
 };
 use crate::basis::{
-    hold::slot::reference::SlotPlan,
+    hold::SlotPlan,
     material::{CellReturn, grip},
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingIdentity, Observe},
 };

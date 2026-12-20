@@ -1,8 +1,8 @@
 //! Progress the accepted DELETE under the original Flat protection.
 
 use super::{
-    CareReceiver, Error, Flat, HeldAt, Phase, SlotRecord, State, TurnMode, TurnWorkspace,
-    data::Boundary, slot::reference::SlotPlan,
+    CareReceiver, Error, Flat, HeldAt, Phase, SlotPlan, SlotRecord, State, TurnMode, TurnWorkspace,
+    data::Boundary,
 };
 use crate::basis::{
     care::{CareId, CarePhase},
@@ -43,28 +43,6 @@ pub struct RetirementMaintenance {
 }
 
 impl State {
-    fn begin_retirement(&mut self) {
-        let instance = self.instance_mut().expect("preflighted Flat");
-        assert!(instance.issuance.forget(|_| Some(())));
-    }
-
-    fn finish_retirement(&mut self) -> Result<(), Error> {
-        if self.phase() != Phase::Retiring {
-            return Err(Error::Scope);
-        }
-        assert!(self.slots.is_empty());
-        if self
-            .instance()?
-            .source
-            .as_ref()
-            .is_some_and(|source| !source.settled())
-        {
-            return Err(Error::Conflict);
-        }
-        self.instance_mut()?.issuance.finish_closing();
-        Ok(())
-    }
-
     // DELETE closes admission for ordinary and recovered Slots, including
     // replacement. Other exits may remove any original. The minimum of the
     // shrinking tree is always the next responsibility, including on retry.

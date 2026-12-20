@@ -1,10 +1,7 @@
-//! Logical page coordinates. A position can be checked against any lane of
-//! records with the same scope and fixed page ranges. No payload is assumed.
+//! Page arithmetic and the exact position issued by one logical Flat.
+//! A position carries no right to the record currently occupying its pages.
 
-use crate::{
-    lane::{Lane, Ranged},
-    utils::identity::treaty::Key,
-};
+use crate::utils::identity::treaty::Key;
 use limen_treaty::model::{PageCount as Pages, PageOffset, PageRange};
 use metal::model::{ByteLength, ByteRange, PageCount, PageSize};
 
@@ -77,22 +74,6 @@ impl<S: Copy + Eq> HeldAt<S> {
 
     pub(super) fn in_lane(self) -> Key<Option<S>> {
         self.key.local().in_scope(Some(self.flat()))
-    }
-
-    pub(super) fn lookup<T: Ranged<Coordinate = PageOffset>>(
-        self,
-        lane: &Lane<Option<S>, T>,
-    ) -> Option<&T> {
-        lane.get(self.in_lane())
-            .filter(|entry| entry.range().start() == self.start)
-    }
-
-    pub(super) fn lookup_mut<T: Ranged<Coordinate = PageOffset>>(
-        self,
-        lane: &mut Lane<Option<S>, T>,
-    ) -> Option<&mut T> {
-        lane.get_mut(self.in_lane())
-            .filter(|entry| entry.range().start() == self.start)
     }
 }
 

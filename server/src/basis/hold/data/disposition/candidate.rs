@@ -139,7 +139,7 @@ impl Flat {
         let turn = TurnScope::new(held);
         let state = self.locked(held)?;
         state.check_open()?;
-        let placement = state.prepare_slot(turn, range)?;
+        let placement = state.position(turn, range)?;
         let current = current.holding_identity(held, issue, self.id)?;
         let ticket = request.preflight(held)?;
         Ok((placement, current, ticket))
@@ -155,7 +155,7 @@ impl Flat {
     ) -> (HeldAt, CareId, CareRequestId) {
         let turn = TurnScope::new(held);
         let state = self.locked(held).expect("preflighted original Flat");
-        let at = state.publish_candidate(turn, placement, cell, ticket);
+        let at = state.publish(turn, placement, cell, Some(ticket));
         ticket.start_independent(held, round);
         (at, round, ticket)
     }

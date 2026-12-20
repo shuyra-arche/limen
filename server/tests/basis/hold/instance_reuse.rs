@@ -213,3 +213,89 @@ fn delete_rechecks_the_first_remaining_range_after_a_blocked_return_and_an_indep
     funding.finish();
     assert_eq!(allowance.balance(), Ok(initial));
 }
+
+#[test]
+fn exact_lookup_rejects_an_old_position_after_a_move_out_and_back() {
+    local::supply::<16>();
+    let allowance = cell_allowance();
+    let initial = allowance.balance().unwrap();
+    let start = PageOffset::new(1);
+    let range = PageRange::new(start, PageOffset::new(2)).unwrap();
+    let owner = || {
+        let (flat, issuer, delete, funding) = FundedFlat::publish::<4>(
+            flat_slot::<1>(),
+            PageCount::new(2),
+            PageSize::new(PAGE).unwrap(),
+        );
+        let (hold, _) = funding.grant(&flat, &issuer, range, FlatRight::Hold);
+        let (send, _) = funding.grant(&flat, &issuer, range, FlatRight::Transfer);
+        (flat, delete, funding, hold, send)
+    };
+    let (left, left_delete, left_funding, left_hold, left_send) = owner();
+    let (right, right_delete, right_funding, right_hold, right_send) = owner();
+    let (first, cell, allocation) = place_page(&allowance, &left, start, left_hold);
+    let original = left.prepare_slot(first).unwrap();
+    let transfer = |from: &hold::Flat,
+                    at,
+                    to: &hold::Flat,
+                    send: super::HoldingAccess<hold::FlatPermit>,
+                    receive: super::HoldingAccess<hold::FlatPermit>| {
+        let ticket = slot_request()
+            .prepare(
+                SlotOperation::transfer(at, send.reference(), to.id(), start, receive.reference()),
+                Fast,
+            )
+            .unwrap();
+        let next = from
+            .transfer(at, to, start, send, receive, ticket, Fast)
+            .unwrap();
+        let receipt = ticket.receipt().unwrap().unwrap();
+        assert_eq!(receipt.result, SlotResult::Transferred(next));
+        ticket.acknowledge(receipt).unwrap();
+        assert_eq!(from.inspect(start), Ok(None));
+        assert_eq!(to.inspect(start).unwrap().unwrap().cell, cell);
+        next
+    };
+    let moved = transfer(&left, first, &right, left_send, right_hold);
+    assert!(matches!(right.prepare_slot(first), Err(hold::Error::Scope)));
+    let again = transfer(&right, moved, &left, right_send, left_hold);
+    assert_ne!(first, again);
+    assert_eq!(again.start, first.start);
+    assert_eq!(left.inspect(start).unwrap().unwrap().held, again);
+
+    // The same Cell is back at the same page. Even an earlier plan that
+    // names both original storage positions cannot edit the new holding.
+    assert_eq!(original.recheck(), Err(hold::Error::Gone));
+    let mut wrong = again;
+    wrong.start = PageOffset::new(0);
+    for stale in [first, wrong] {
+        assert!(matches!(left.prepare_slot(stale), Err(hold::Error::Gone)));
+    }
+    assert_eq!(left.prepare_slot(again).unwrap().recheck(), Ok(cell));
+
+    left.begin_delete(left_delete, Fast).unwrap();
+    assert_eq!(
+        left.advance_retirement(left_delete, Fast),
+        Ok(RetirementProgress::LocalReturn(cell))
+    );
+    let mut material = None;
+    unsafe { left_delete.receiver().retire(cell, &mut material, Fast) }.unwrap();
+    let refund = begin_return(material.unwrap());
+    assert_eq!(refund.finish(Fast).unwrap().allocation, allocation);
+    refund.acknowledge().unwrap();
+    right.begin_delete(right_delete, Fast).unwrap();
+    for (flat, delete, funding) in [
+        (left, left_delete, left_funding),
+        (right, right_delete, right_funding),
+    ] {
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Ok(RetirementProgress::Retired)
+        );
+        delete
+            .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+            .unwrap();
+        funding.finish();
+    }
+    assert_eq!(allowance.balance(), Ok(initial));
+}

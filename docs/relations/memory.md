@@ -47,7 +47,7 @@ the relationship between the coordinates.
 | Coordinate | Local question | Owner of the relationship |
 | --- | --- | --- |
 | [Cell](../../server/src/basis/material/cell.rs) | Which physical bytes belong to this slice of this generation? | [Material](../../server/src/basis/material/) retains the allocation, disposition, gate and registered accesses. |
-| [Flat](../../server/src/basis/hold/flat.rs) | Which pages does this byte selection touch, and does the original position still exist? | [Hold](../../server/src/basis/hold/) binds a disposition to that position, checks coverage and manages transfer and content history. |
+| [Flat](../../server/src/basis/hold/flat.rs) | Which pages does this byte selection touch, and which position was issued? | [Hold](../../server/src/basis/hold/mod.rs) checks the live position and grants, transfers dispositions and records the result. |
 | [Nest](../../server/src/basis/mapping/nest.rs) | Is an address range inside the window, and where is an aligned gap? | [Mapping](../../server/src/basis/mapping/) chooses the conflicting intervals, reserves Spans, places Memos and admits Views into Decks. |
 
 A [Lane](../../server/src/lane.rs) checks overlap within one set of records.

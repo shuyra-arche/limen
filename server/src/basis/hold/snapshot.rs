@@ -87,7 +87,7 @@ impl Placement {
         let insert = state
             .prepare(turn, full)
             .expect("empty Flat with prepaid Slot storage");
-        let held_at = state.publish(turn, insert, cell);
+        let held_at = state.publish(turn, insert, cell, None);
         Ok(Snapshot {
             slot: held_at.local().1,
             physical: physical.snapshot_window(range).expect("initialized bounds"),

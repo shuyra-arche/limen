@@ -1,12 +1,7 @@
 //! An original, owner-protected Flat position. The state type fixes the
 //! lifetime policy. Only the Flat owner can open the underlying Turn.
 
-use super::{FlatId, Instance, Lane, SlotRecord, TurnLock, TurnPlan};
-
-pub struct State {
-    pub(super) instance: Option<Instance>,
-    pub(super) slots: Lane<Option<FlatId>, SlotRecord>,
-}
+use super::{TurnLock, TurnPlan};
 
 pub struct Position<T> {
     pub(super) state: TurnLock<T>,

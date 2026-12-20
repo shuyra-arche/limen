@@ -8,17 +8,20 @@
 #[allow(unused_imports)]
 #[path = "../../src/utils/identity/mod.rs"]
 pub(crate) mod identity;
-#[cfg(coordinate = "flat")]
+
+// Flat must compile without the interval index. Only the negative probe
+// needs Lane to check that its backing table and tree stay private.
+#[cfg(all(outside, coordinate = "flat"))]
 #[path = "../../src/utils/index/mod.rs"]
 pub(crate) mod index;
-#[cfg(coordinate = "flat")]
+#[cfg(all(outside, coordinate = "flat"))]
 #[path = "../../src/lane.rs"]
 mod lane;
 
 #[cfg(any(coordinate = "cell", coordinate = "flat"))]
 mod utils {
     pub(crate) use crate::identity;
-    #[cfg(coordinate = "flat")]
+    #[cfg(all(outside, coordinate = "flat"))]
     pub(crate) use crate::index;
 }
 

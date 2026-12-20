@@ -149,10 +149,7 @@ impl State {
         &mut self,
         expected: HeldAt,
     ) -> Result<(&mut ContentIndex, &mut Data), Error> {
-        self.check_slot_scope(expected)?;
-        let instance = self.instance.as_mut().ok_or(Error::Gone)?;
-        let source = instance.source.as_mut().ok_or(Error::Scope)?;
-        let slot = expected.lookup_mut(&mut self.slots).ok_or(Error::Gone)?;
+        let (source, slot) = self.source_and_slot_mut(expected)?;
         Ok((&mut source.decisions, slot.data_mut().ok_or(Error::Scope)?))
     }
 }
