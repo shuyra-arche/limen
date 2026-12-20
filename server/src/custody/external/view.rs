@@ -5,8 +5,8 @@ use crate::{
     basis::{
         mapping::{
             CustodyPosition, DeckId, DeckPermit, Destination, Error, LinkId, MapPosition, MemoId,
-            Native, NestId, PierId, ProjectRequest, Qualification, State, ViewId, ViewPhase,
-            ViewProgress, view::ProjectPosition,
+            Native, NestId, PierId, ProjectPosition, ProjectRequest, Qualification, State, ViewId,
+            ViewPhase, ViewProgress,
         },
         material::{Audience, Rights, grip, table::CellPage},
         pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},

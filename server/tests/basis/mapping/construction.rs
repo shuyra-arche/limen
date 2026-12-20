@@ -183,7 +183,7 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
 fn deck_issue_and_derivation_settle_the_original_typed_pool() {
     use crate::basis::mapping::{DeckOperation, DeckRights};
 
-    let other = crate::basis::mapping::address::tests::storage::<0, 0>();
+    let other = crate::basis::mapping::address::storage::<0, 0>();
     let management = fund_pend_pool::<NestId>();
     let decks = fund_pend_pool::<DeckPermit>();
     let nest = Box::leak(Box::new(
@@ -265,7 +265,7 @@ fn deck_issue_and_derivation_settle_the_original_typed_pool() {
     // Two live first issues have the same generation. Neither the Nest
     // nor Deck duty may act on the other owner, including acknowledgement
     // of a Deck that does not even exist at the foreign position.
-    crate::basis::mapping::address::tests::living(other, |foreign| {
+    crate::basis::mapping::address::living(other, |foreign| {
         let current = original.locator.id();
         assert_eq!(current.generation(), foreign.generation());
         assert_ne!(current, foreign);

@@ -236,6 +236,14 @@ impl super::State {
         Some(MemoId::at(nest, key))
     }
 
+    pub(crate) fn memo_at(&self, nest: NestId, address: NestAddress) -> Option<MemoId> {
+        self.memo_at_address(nest, address).map(|(id, _)| id)
+    }
+
+    pub(crate) fn memo_range(&self, id: MemoId) -> Result<NestRange, Error> {
+        Ok(self.memo(id)?.range)
+    }
+
     pub(super) fn memo_at_address(
         &self,
         nest: NestId,

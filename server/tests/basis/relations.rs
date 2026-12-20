@@ -327,7 +327,7 @@ pub fn check_device_page<'a, 'turn>(
 #[cfg(contract = "basis-native-boundary")]
 pub fn impersonate_provider<T: mapping::Native<'static>>(
     _: mapping::MapPosition<'_>,
-    _: mapping::view::ProjectPosition<'_>,
+    _: mapping::ProjectPosition<'_>,
     _: mapping::Destination<'_>,
 ) {
 }

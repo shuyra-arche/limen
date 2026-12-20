@@ -2,7 +2,7 @@
 
 ## Memory entry
 
-The [Deck](../server/src/basis/mapping/map.rs) commits Map and Project
+The [Deck](../server/src/basis/mapping/view/map.rs) commits Map and Project
 after checking the original placement and grants with the native owner.
 [Pager](../server/src/basis/mapping/pager/) owns source binding, request
 replay and publication of the recovery decision. [The fault continuation](../server/src/cross/continuation/fault/)

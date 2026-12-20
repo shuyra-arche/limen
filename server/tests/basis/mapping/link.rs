@@ -3,7 +3,7 @@ use super::{Error, LinkId, Phase};
 use crate::{
     basis::mapping::{
         PierId, QualificationId,
-        address::tests::{living, storage_with_decks},
+        address::{living, storage_with_decks},
     },
     utils::identity::treaty::Generation,
 };

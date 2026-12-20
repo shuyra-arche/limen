@@ -4,7 +4,7 @@ use crate::{
     basis::{
         mapping::{
             DeckClose, DeckPublication,
-            address::tests::{storage_with_decks, with_management},
+            address::{storage_with_decks, with_management},
         },
         pend::{HoldingSlot, RootSupply},
     },

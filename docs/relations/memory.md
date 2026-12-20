@@ -67,19 +67,19 @@ Map creates a Memo and its first View. Project adds a View to an existing
 Memo. Both start with the actual native owner and a preparation in a Palm.
 A caller can still cancel that preparation until joint acceptance.
 
-1. **Discover.** A [Map position](../../server/src/basis/mapping/map.rs#L179)
+1. **Discover.** A [Map position](../../server/src/basis/mapping/view/map.rs#L181)
    keeps the selected placement, range and original Span registration
-   together. A [Project position](../../server/src/basis/mapping/view/mod.rs#L419)
+   together. A [Project position](../../server/src/basis/mapping/view/map.rs#L280)
    borrows the request and keeps the observed Memo and Span registration.
    Discovery reserves no View. A candidate key from this step may be stale
    by the time the native owner has prepared the mapping.
 2. **Recheck.** The original custody position names the exact Deck and
-   local slot. [Map](../../server/src/basis/mapping/map.rs#L256) checks
-   placement and conflicts again. [Project](../../server/src/basis/mapping/map.rs#L314)
+   local slot. [Map](../../server/src/basis/mapping/view/map.rs#L369) checks
+   placement and conflicts again. [Project](../../server/src/basis/mapping/view/map.rs#L427)
    rechecks the Memo, receiving Deck permission and any recovery ceiling.
-   The native owner checks its actual material. The [destination](../../server/src/basis/mapping/map.rs#L51)
+   The native owner checks its actual material. The [destination](../../server/src/basis/mapping/view/map.rs#L53)
    rechecks a resident selection or Pager attempt and supplies both grants.
-3. **Accept.** Under the same Turn, [View::adopt](../../server/src/basis/mapping/view/mod.rs#L492)
+3. **Accept.** Under the same Turn, [View::adopt](../../server/src/basis/mapping/view/map.rs#L491)
    checks qualification and audience, accepts the original Grip together
    with the registrations, then consumes the work that passed the native
    check. The Deck publishes the Memo or links the new View. Pager records

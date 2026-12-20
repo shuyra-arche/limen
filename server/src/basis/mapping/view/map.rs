@@ -4,15 +4,17 @@ use crate::{
         cell,
         hold::ResidentPage,
         mapping::{
-            CustodyPosition, DeckId, DeckPermit, Error, Qualification, SpanId, State, ViewId,
-            view::{ProjectPosition, View},
+            CustodyPosition, DeckId, DeckPermit, Error, MemoId, MemoObservation, NestStorage,
+            Phase, Qualification, SpanId, State, ViewId,
+            view::{View, ViewStage},
         },
-        material::{Audience, grip},
+        material::{Audience, Rights, grip},
         pager::Resolution,
         pend::{HoldingAccess, Registration},
     },
     utils::{
-        identity::treaty::Slot,
+        identity::treaty::{Key, Slot},
+        index::list::Neighbours,
         sync::treaty::{TurnAccess, TurnPlan},
     },
 };
@@ -48,7 +50,7 @@ impl Destination<'_> {
 
     /// Recheck the selected source after the native check. Both grants
     /// come from the same discovery that supplied the range and privilege.
-    pub(super) fn grants(
+    fn grants(
         &self,
         deck: DeckId,
         held: &mut TurnAccess<'_>,
@@ -236,6 +238,117 @@ impl DeckId {
     }
 }
 
+/// The trusted address owner selects both endpoints. The receiving Deck
+/// must still join the original Deck branch and Cell in the publication.
+#[derive(Clone, Copy)]
+pub struct ProjectRequest {
+    memo: MemoId,
+    deck: Key<()>,
+    pub(crate) rights: Rights,
+    pub(crate) permit: HoldingAccess<DeckPermit>,
+}
+
+impl ProjectRequest {
+    pub(crate) fn new(
+        memo: MemoId,
+        deck: DeckId,
+        permit: HoldingAccess<DeckPermit>,
+        rights: Rights,
+    ) -> Result<Self, Error> {
+        if memo.nest() != deck.nest() {
+            return Err(Error::Scope);
+        }
+        Ok(Self {
+            memo,
+            deck: deck.local(),
+            rights,
+            permit,
+        })
+    }
+
+    pub(crate) fn memo(self) -> MemoId {
+        self.memo
+    }
+
+    pub fn deck(self) -> DeckId {
+        DeckId::at(self.memo.nest(), self.deck)
+    }
+}
+
+/// The immutable Memo and its original Span grant cross native preparation
+/// together. The prospective View key is valid only in the final Turn.
+pub(crate) struct ProjectPosition<'a> {
+    request: &'a ProjectRequest,
+    memo: MemoObservation,
+    grant: Option<Registration>,
+}
+
+impl ProjectPosition<'_> {
+    pub(crate) fn relation(&self) -> &MemoObservation {
+        &self.memo
+    }
+
+    pub(crate) fn plan_span(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        if let Some(grant) = self.grant {
+            grant.plan_admission(plan).map_err(Error::Pend)?;
+        }
+        Ok(())
+    }
+}
+
+impl State {
+    pub(crate) fn project_position<'a>(
+        &mut self,
+        request: &'a ProjectRequest,
+    ) -> Result<(ProjectPosition<'a>, ViewId), Error> {
+        let deck = request.deck();
+        if self.nest(deck.nest())?.phase != Phase::Living
+            || self.deck(deck)?.phase() != Phase::Living
+        {
+            return Err(Error::Shut);
+        }
+        let memo = self.memo(request.memo)?;
+        let relation = memo.relation(request.memo, self);
+        if !memo.admits_project() {
+            return Err(Error::Shut);
+        }
+        if self.at_endpoints(request.memo, deck)?.is_some() {
+            return Err(Error::Conflict);
+        }
+        self.allows_new_effect(relation.range)?;
+        self.check_placement(deck.nest(), relation.placement, relation.range)?;
+        let span = match relation.placement {
+            Some(id) => self.span_authorization(id)?,
+            None => None,
+        };
+        let id = ViewId::prepare(&self.views, request.memo, deck)?;
+        Ok((
+            ProjectPosition {
+                request,
+                memo: relation,
+                grant: span,
+            },
+            id,
+        ))
+    }
+}
+
+impl NestStorage {
+    pub fn prepare_project(
+        &self,
+        memo: MemoId,
+        deck: DeckId,
+        permit: HoldingAccess<DeckPermit>,
+        rights: Rights,
+    ) -> Result<ProjectRequest, Error> {
+        let request = ProjectRequest::new(memo, deck, permit, rights)?;
+        self.state.acquire(|state| {
+            state.project_position(&request)?;
+            Ok(request)
+        })?
+    }
+}
+
 fn audience(
     state: &mut State,
     binding: DeckId,
@@ -371,6 +484,73 @@ impl CustodyPosition {
             work.record(held, id, 1);
         }
         Ok(id)
+    }
+}
+
+impl View {
+    fn adopt<'turn, N: Native<'turn>>(
+        input: &grip::Hint,
+        id: ViewId,
+        audience: Audience,
+        qualification: &'static Qualification,
+        target: Destination<'_>,
+        native: N,
+        held: &mut TurnAccess<'turn>,
+    ) -> Result<Self, Error> {
+        let work = native.check(held, &target, input)?;
+        let (permit, span) = target.grants(id.deck(), held, input)?;
+        qualification.check_open(held)?;
+        if !audience.matches_scope(id.deck(), qualification.id()) {
+            return Err(Error::Scope);
+        }
+        let allowed = input.check_prepared(held, audience).map_err(Error::Cell)?;
+        if !allowed.matches_scope(id.deck(), qualification.id()) {
+            return Err(Error::Scope);
+        }
+        let span = span
+            .map(|original| original.prepare_use(held, id.target()))
+            .transpose()
+            .map_err(Error::Pend)?;
+        let deck = permit
+            .map(|original| original.prepare_use(held, id.target()))
+            .transpose()
+            .map_err(Error::Pend)?;
+        let access = input
+            .accept_after(
+                held,
+                id.consumer(),
+                audience,
+                &[span.as_ref(), deck.as_ref()],
+            )
+            .map_err(Error::Cell)?;
+        let span = span.map(|prepared| prepared.publish(held));
+        let deck = deck.map(|prepared| prepared.publish(held));
+        let (grant, span) = match deck {
+            Some(deck) => (Some(deck), span),
+            None => (span, None),
+        };
+        // The provider returns the position it actually published. A
+        // deferred activation must name a retained native effect. Immediate
+        // activation may have one (idle device) or none (fixed root).
+        let (local, stage) = match N::install(work, id, held) {
+            ControlFlow::Break(slot) => (Some(slot), ViewStage::Installing),
+            ControlFlow::Continue(slot) => (slot, ViewStage::Active),
+        };
+        Ok(Self {
+            rights: input.rights(),
+            access,
+            revision: 1,
+            authorization: grant,
+            span,
+            memo: id.memo.local().slot(),
+            deck: id.deck.slot(),
+            memo_links: Neighbours::EMPTY,
+            deck_links: Neighbours::EMPTY,
+            local,
+            qualification,
+            stage,
+            retirement: None,
+        })
     }
 }
 

@@ -1,5 +1,5 @@
 //! Prepaid address exclusion retained independently of the original view.
-use super::{Error, NestStorage, Phase, PierId, State, ViewId};
+use super::{DeckId, Error, NestStorage, Phase, PierId, State, ViewId};
 use limen_treaty::model::NestRange;
 
 /// The view identifies its exact generation and the source its original
@@ -34,6 +34,57 @@ impl NestStorage {
 }
 
 impl State {
+    pub(crate) fn has_view_exclusion(&self, source: PierId, view: ViewId) -> bool {
+        self.exclusions
+            .iter()
+            .flatten()
+            .any(|duty| duty.source == source && duty.view == view)
+    }
+
+    pub(crate) fn has_source_exclusions(&self, source: PierId) -> bool {
+        self.exclusions
+            .iter()
+            .flatten()
+            .any(|duty| duty.source == source)
+    }
+
+    pub(crate) fn allows_new_effect(&self, range: NestRange) -> Result<(), Error> {
+        if self
+            .exclusions
+            .iter()
+            .flatten()
+            .any(|duty| duty.range.overlaps(range))
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_exclusions(&self) -> bool {
+        self.exclusions.iter().any(Option::is_some)
+    }
+
+    pub(crate) fn has_deck_exclusions(&self, deck: DeckId) -> bool {
+        self.exclusions
+            .iter()
+            .flatten()
+            .any(|duty| duty.view.deck() == deck)
+    }
+
+    pub(crate) fn vacant_exclusion(&self) -> Result<usize, Error> {
+        self.exclusions
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Error::Capacity)
+    }
+
+    pub(crate) fn check_exclusion(&self, duty: Exclusion) -> Result<(), Error> {
+        self.exclusions
+            .contains(&Some(duty))
+            .then_some(())
+            .ok_or(Error::Gone)
+    }
+
     pub(crate) fn publish_exclusion(&mut self, position: usize, duty: Exclusion) {
         assert!(self.exclusions[position].replace(duty).is_none());
     }

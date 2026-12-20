@@ -73,6 +73,23 @@ impl Ranged for Span {
 pub type SpanStorage<const N: usize> = RegionStorage<Span, N>;
 
 impl State {
+    pub(crate) fn check_reservation(&self, range: NestRange) -> Result<(), Error> {
+        if self
+            .entry
+            .state
+            .as_ref()
+            .is_some_and(|parent| !parent.layout.covers(range))
+        {
+            return Err(Error::Scope);
+        }
+        // Reservations own logical coordinates, not native effects. A retained
+        // exclusion is checked when a new effect is admitted.
+        if self.memos.conflict(range).is_some() {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
     pub(super) fn prepare_span(
         &self,
         nest: NestId,

@@ -1,7 +1,7 @@
 //! Withdrawal, address reuse and retained blocking duties.
 use crate::basis::mapping::{
     Error, SpanPhase,
-    address::tests::{published, storage},
+    address::{published, storage},
     span::tests::settle,
 };
 use limen_treaty::model::{NestAddress, NestRange};
@@ -122,7 +122,7 @@ fn source_withdrawal_does_not_authorize_ordinary_map_before_reissue() {
         basis::{
             mapping::{
                 DeckClose, DeckPermit, DeckPublication,
-                address::tests::{storage_with_decks, with_management},
+                address::{storage_with_decks, with_management},
             },
             pend::{HoldingSlot, RootSupply},
         },

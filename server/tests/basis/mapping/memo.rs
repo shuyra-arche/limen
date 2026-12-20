@@ -113,7 +113,7 @@ fn completion_preserves_only_the_exact_original_projection_and_revision() {
 
 #[test]
 fn a_retained_interval_cannot_gain_lose_or_exchange_its_parent() {
-    use crate::basis::mapping::address::tests::{published, storage};
+    use crate::basis::mapping::address::{published, storage};
     use limen_treaty::model::{NestAddress, NestRange};
 
     // Check every pair of nonempty half-open intervals over seven
@@ -189,7 +189,7 @@ fn a_retained_interval_cannot_gain_lose_or_exchange_its_parent() {
 
 #[test]
 fn supplied_capacity_cannot_import_a_fabricated_exclusion() {
-    use crate::basis::mapping::{Exclusion, PierId, QualificationId, address::tests::storage};
+    use crate::basis::mapping::{Exclusion, PierId, QualificationId, address::storage};
     use core::num::NonZeroUsize;
     use limen_treaty::model::{NestAddress, NestRange};
     let nest = storage::<0, 0>();
@@ -221,7 +221,7 @@ fn supplied_capacity_cannot_import_a_fabricated_exclusion() {
 
 #[test]
 fn a_revoked_span_visits_only_its_own_retained_memos_without_starvation() {
-    use crate::basis::mapping::address::tests::{published, storage};
+    use crate::basis::mapping::address::{published, storage};
     use limen_treaty::model::{NestAddress, NestRange};
 
     // Visit in address order despite holes, unrelated neighbors, reverse
@@ -276,7 +276,7 @@ fn a_revoked_span_visits_only_its_own_retained_memos_without_starvation() {
 
 #[test]
 fn revocation_needs_no_memo_supply_for_an_unmapped_span() {
-    use crate::basis::mapping::address::tests::{published, storage};
+    use crate::basis::mapping::address::{published, storage};
     use limen_treaty::model::{NestAddress, NestRange};
 
     published(storage::<1, 0>(), |state, nest| {
@@ -381,4 +381,45 @@ fn an_unmapped_device_keeps_its_owner_until_logical_settlement() {
     }
     assert_eq!(supply.original(), None);
     assert_eq!(supply.retained(view), Err(Error::State));
+}
+
+#[test]
+fn a_draining_nest_keeps_the_span_until_the_original_memo_leaves() {
+    use crate::basis::mapping::{
+        SpanPhase,
+        address::{published, storage},
+    };
+    use limen_treaty::model::{NestAddress, NestRange};
+
+    published(storage::<1, 1>(), |state, nest| {
+        let range = NestRange::new(NestAddress::new(4096), NestAddress::new(8192)).unwrap();
+        let span = state.reserve_span(nest, range, None).unwrap();
+        state.check_placement(nest, Some(span), range).unwrap();
+        let memo = state.next_region(nest, &state.memos).unwrap();
+        let position = state.memos.position(range).unwrap();
+        state.memos.publish(
+            memo.local(),
+            position,
+            super::Memo::new(range, metal::model::ByteOffset::new(0)),
+        );
+        assert_eq!(state.retirement_work(nest), Err(Error::Busy));
+        state.nest_mut(nest).unwrap().close();
+        state.begin_drain(nest).unwrap();
+        assert_eq!(
+            state.retirement_work(nest),
+            Ok((Some(memo), Some((span, SpanPhase::Open))))
+        );
+        state.close_span(span).unwrap();
+        assert_eq!(state.retirement_work(nest), Ok((Some(memo), None)));
+        assert_eq!(state.removable_span(span), Err(Error::Busy));
+        assert_eq!(state.memo_at(nest, range.start()), Some(memo));
+        state.settle_memo(memo);
+        assert_eq!(
+            state.retirement_work(nest),
+            Ok((None, Some((span, SpanPhase::Shutting))))
+        );
+        crate::basis::mapping::span::tests::settle(state, span).unwrap();
+        assert_eq!(state.retirement_work(nest), Ok((None, None)));
+        assert!(state.address_settled());
+    });
 }

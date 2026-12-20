@@ -67,7 +67,7 @@ fn retained_preparation(tracked: bool) {
     use crate::{
         basis::mapping::{
             Phase,
-            address::tests::{living, storage_with_decks},
+            address::{living, storage_with_decks},
         },
         utils::sync::treaty::{TurnMode::Slow, TurnWorkspace},
     };
