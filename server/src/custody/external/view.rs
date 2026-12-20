@@ -225,8 +225,7 @@ impl Custody {
         let material = &mut self.payload;
         let custody = &mut material.native;
         let effects = &mut material.effects;
-        let position = effects.only();
-        if position.original() != Some(id) {
+        if effects.original() != Some(id) {
             return Err(Error::Gone);
         }
         let bound = custody.binding().is_some();
@@ -327,7 +326,7 @@ impl Custody {
         let material = &mut self.payload;
         let custody = &mut material.native;
         let work = &mut material.effects;
-        if !custody.is_idle() || work.only().original().is_some() {
+        if !custody.is_idle() || work.original().is_some() {
             return Err(Error::Busy);
         }
         let mut effects = work.borrow();

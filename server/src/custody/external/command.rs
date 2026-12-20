@@ -123,7 +123,7 @@ impl Custody {
             return Err(Error::Scope);
         }
         let material = &self.payload;
-        let leaf = material.effects.only().retained(view)?;
+        let leaf = material.effects.retained(view)?;
         if !material
             .native
             .binding_active(original.binding)

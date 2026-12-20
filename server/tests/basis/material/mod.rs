@@ -436,7 +436,9 @@ fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
         effects.free_effect().unwrap().stage(earlier, 10);
         // Refusal after inspecting the native work must preserve the
         // original request, including when another Grip is presented.
-        assert_eq!(*effects.staged(earlier).unwrap().native(), 10);
+        let staged = effects.staged(earlier).unwrap();
+        assert_eq!(*staged.native(), 10);
+        let original = core::ptr::from_ref(staged.native());
         assert!(matches!(
             effects.staged(current),
             Err(mapping::Error::Scope)
@@ -450,6 +452,7 @@ fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
             Err(mapping::Error::Scope)
         ));
         assert_eq!(effects.retained(ticket), Ok(&10));
+        assert!(core::ptr::eq(original, effects.retained(ticket).unwrap()));
         assert!(!effects.has_preparation());
         let pending = effects.vacant().unwrap();
         assert_ne!(pending, local);

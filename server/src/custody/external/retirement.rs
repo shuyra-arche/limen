@@ -25,7 +25,7 @@ impl Custody {
         if self.payload.native.binding().is_some() {
             return Ok(Progress::Pending);
         }
-        if let Some(view) = self.payload.effects.only().original() {
+        if let Some(view) = self.payload.effects.original() {
             self.advance_view(view, mode)?;
             return Ok(Progress::Pending);
         }

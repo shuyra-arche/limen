@@ -495,7 +495,7 @@ impl Custody {
                 effects: work,
                 ..
             } = &mut self.payload;
-            if work.only().original() != view {
+            if work.original() != view {
                 return Err(Error::State);
             }
             if let Some(peer) = &local.peer {
@@ -631,7 +631,7 @@ impl Custody {
                 effects: work,
                 ..
             } = &mut self.payload;
-            if work.only().original() != view {
+            if work.original() != view {
                 return Err(Error::Scope);
             }
             let binding = custody.binding().ok_or(Error::State)?;
@@ -709,7 +709,7 @@ impl Custody {
             return Err(Error::Scope);
         }
         let material = &self.payload;
-        if !material.native.is_idle() || material.effects.only().retained(view).is_err() {
+        if !material.native.is_idle() || material.effects.retained(view).is_err() {
             return Err(Error::State);
         }
         let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;

@@ -353,3 +353,32 @@ fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
     effects.begin_edit(b).unwrap();
     effects.settle(b);
 }
+
+#[test]
+fn an_unmapped_device_keeps_its_owner_until_logical_settlement() {
+    use crate::custody::effect::EffectStorage;
+
+    let view = view();
+    let mut supply = EffectStorage::<Option<u64>, 1>::new();
+    let ticket = {
+        let mut effects = supply.borrow();
+        let slot = effects.vacancy().unwrap().publish(view, Some(7));
+        let ticket = (view, slot);
+        effects.begin_edit(ticket).unwrap();
+        // The actual unmap succeeded. Logical acknowledgement is busy.
+        assert_eq!(effects.editing_mut(ticket).take(), Some(7));
+        ticket
+    };
+    assert_eq!(supply.original(), Some(view));
+    assert_eq!(supply.retained(view), Ok(&None));
+    {
+        let mut effects = supply.borrow();
+        assert_eq!(effects.vacant(), Err(Error::Capacity));
+        effects.begin_edit(ticket).unwrap();
+        assert_eq!(effects.editing_mut(ticket).take(), None);
+        effects.settle(ticket);
+        assert_eq!(effects.vacant(), Ok(ticket.1));
+    }
+    assert_eq!(supply.original(), None);
+    assert_eq!(supply.retained(view), Err(Error::State));
+}

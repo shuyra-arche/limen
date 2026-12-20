@@ -4,12 +4,20 @@ use crate::{
         mapping::{Error, ViewId, view::EffectPosition},
         material::grip,
     },
-    utils::identity::treaty::{Outcome, Slot},
+    utils::identity::treaty::Slot,
 };
 
-// A prepared request is private. Once accepted, the same position
-// holds the exact View and its native material until settlement.
-type EffectSlot<T> = Outcome<(grip::Id, T), (ViewId, T)>;
+/// A translation stays in its paid position. Acceptance changes only
+/// which original request or View names it.
+enum Owner {
+    Request(grip::Id),
+    View(ViewId),
+}
+
+struct Effect<T> {
+    owner: Owner,
+    native: T,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Edit {
@@ -28,14 +36,14 @@ impl Edit {
 /// Each actual Custody supplies its own slots and ongoing editing position.
 /// Ending a temporary mutable borrow never releases that editing position.
 pub struct EffectStorage<T, const N: usize> {
-    slots: [EffectSlot<T>; N],
+    slots: [Option<Effect<T>>; N],
     editing: Option<Edit>,
 }
 
 impl<T, const N: usize> EffectStorage<T, N> {
     pub const fn new() -> Self {
         Self {
-            slots: [const { EffectSlot::Vacant }; N],
+            slots: [const { None }; N],
             editing: None,
         }
     }
@@ -57,10 +65,16 @@ impl<T, const N: usize> EffectStorage<T, N> {
             prepared: None,
         }
     }
+}
 
-    pub(crate) fn only(&self) -> &EffectSlot<T> {
-        assert_eq!(N, 1);
-        &self.slots[0]
+/// The single device position is part of the tree's own storage.
+impl<T> EffectStorage<T, 1> {
+    pub(crate) fn original(&self) -> Option<ViewId> {
+        self.slots[0].as_ref()?.original()
+    }
+
+    pub(crate) fn retained(&self, id: ViewId) -> Result<&T, Error> {
+        self.slots[0].as_ref().ok_or(Error::State)?.retained(id)
     }
 }
 
@@ -71,7 +85,7 @@ impl<T, const N: usize> Default for EffectStorage<T, N> {
 }
 
 pub(crate) struct Effects<'a, T, Private = ()> {
-    slots: &'a mut [EffectSlot<T>],
+    slots: &'a mut [Option<Effect<T>>],
     editing: &'a mut Option<Edit>,
     prepared: Private,
 }
@@ -80,20 +94,26 @@ pub(crate) struct Effects<'a, T, Private = ()> {
 /// staging or publication leaves the owner's storage untouched.
 pub(crate) struct Vacancy<'a, T, Private = ()> {
     slot: Slot,
-    position: &'a mut EffectSlot<T>,
+    position: &'a mut Option<Effect<T>>,
     prepared: Private,
 }
 
 impl<T> Vacancy<'_, T> {
     pub(crate) fn publish(self, view: ViewId, native: T) -> Slot {
-        *self.position = EffectSlot::Ready((view, native));
+        *self.position = Some(Effect {
+            owner: Owner::View(view),
+            native,
+        });
         self.slot
     }
 }
 
 impl<T> Vacancy<'_, T, &mut Option<Slot>> {
     pub(crate) fn stage(self, request: grip::Id, native: T) {
-        *self.position = EffectSlot::Pending((request, native));
+        *self.position = Some(Effect {
+            owner: Owner::Request(request),
+            native,
+        });
         *self.prepared = Some(self.slot);
     }
 }
@@ -102,31 +122,34 @@ impl<T> Vacancy<'_, T, &mut Option<Slot>> {
 /// A rejected admission ends the borrow. The original owner still owes
 /// cancellation, including any work left by a partially completed attempt.
 pub(crate) struct Staged<'a, T> {
-    position: &'a mut EffectSlot<T>,
+    effect: &'a mut Effect<T>,
     prepared: &'a mut Option<Slot>,
 }
 
 impl<T> Staged<'_, T> {
     pub(crate) fn native(&self) -> &T {
-        &self.position.pending().expect("private preparation").1
+        &self.effect.native
     }
 
     pub(crate) fn accept(self, view: ViewId) -> Slot {
-        let (_, native) = self.position.take_pending().expect("private preparation");
-        *self.position = EffectSlot::Ready((view, native));
+        self.effect.owner = Owner::View(view);
         self.prepared.take().expect("original position")
     }
 }
 
-impl<T> EffectSlot<T> {
-    pub(crate) fn original(&self) -> Option<ViewId> {
-        self.ready().map(|(view, _)| *view)
+impl<T> Effect<T> {
+    fn original(&self) -> Option<ViewId> {
+        match self.owner {
+            Owner::View(id) => Some(id),
+            Owner::Request(_) => None,
+        }
     }
 
-    pub(crate) fn retained(&self, id: ViewId) -> Result<&T, Error> {
-        match self.ready() {
-            Some((view, native)) if *view == id => Ok(native),
-            _ => Err(Error::State),
+    fn retained(&self, id: ViewId) -> Result<&T, Error> {
+        if self.original() == Some(id) {
+            Ok(&self.native)
+        } else {
+            Err(Error::State)
         }
     }
 }
@@ -134,7 +157,10 @@ impl<T> EffectSlot<T> {
 impl<T, Private> Effects<'_, T, Private> {
     pub(crate) fn editing(&self) -> Option<EffectPosition> {
         let slot = self.editing.map(Edit::slot)?;
-        let view = self.slots[slot.index()].original().expect("retained edit");
+        let view = self.slots[slot.index()]
+            .as_ref()
+            .and_then(Effect::original)
+            .expect("retained edit");
         Some((view, slot))
     }
 
@@ -144,13 +170,13 @@ impl<T, Private> Effects<'_, T, Private> {
     }
 
     pub(crate) fn removing(&self, id: ViewId) -> bool {
-        matches!(*self.editing, Some(Edit::Removing(slot)) if self.slots[slot.index()].original() == Some(id))
+        matches!(*self.editing, Some(Edit::Removing(_))) && self.editing_view() == Some(id)
     }
 
     pub(crate) fn vacant(&self) -> Result<Slot, Error> {
         self.slots
             .iter()
-            .position(|slot| matches!(slot, EffectSlot::Vacant))
+            .position(Option::is_none)
             .and_then(Slot::new)
             .ok_or(Error::Capacity)
     }
@@ -197,12 +223,12 @@ impl<T> Effects<'static, T, Option<Slot>> {
 
     pub(crate) fn staged(&mut self, request: grip::Id) -> Result<Staged<'_, T>, Error> {
         let slot = self.prepared.ok_or(Error::Scope)?;
-        let position = &mut self.slots[slot.index()];
-        if !position.pending().is_some_and(|(id, _)| *id == request) {
+        let effect = self.slots[slot.index()].as_mut().ok_or(Error::Scope)?;
+        if !matches!(effect.owner, Owner::Request(original) if original == request) {
             return Err(Error::Scope);
         }
         Ok(Staged {
-            position,
+            effect,
             prepared: &mut self.prepared,
         })
     }
@@ -215,11 +241,15 @@ impl<T> Effects<'static, T, Option<Slot>> {
     ) -> Result<(), Error> {
         let slot = self.prepared.ok_or(Error::State)?;
         let position = &mut self.slots[slot.index()];
-        let EffectSlot::Pending((_, native)) = position else {
+        let Some(Effect {
+            owner: Owner::Request(_),
+            native,
+        }) = position
+        else {
             return Err(Error::State);
         };
         cleanup(native)?;
-        *position = EffectSlot::Vacant;
+        *position = None;
         self.prepared = None;
         Ok(())
     }
@@ -230,6 +260,8 @@ impl<T, Private> Effects<'_, T, Private> {
         self.slots
             .get(slot.index())
             .ok_or(Error::Scope)?
+            .as_ref()
+            .ok_or(Error::State)?
             .retained(view)
     }
 
@@ -248,7 +280,11 @@ impl<T, Private> Effects<'_, T, Private> {
     /// this borrow, and no error path has to return a moved payload.
     pub(crate) fn editing_mut(&mut self, ticket @ (_, slot): EffectPosition) -> &mut T {
         assert_eq!(self.editing(), Some(ticket));
-        let EffectSlot::Ready((_, native)) = &mut self.slots[slot.index()] else {
+        let Some(Effect {
+            owner: Owner::View(_),
+            native,
+        }) = &mut self.slots[slot.index()]
+        else {
             unreachable!("original native edit");
         };
         native
@@ -266,7 +302,7 @@ impl<T, Private> Effects<'_, T, Private> {
     /// and registrations. The original material can now leave this slot.
     pub(crate) fn settle(&mut self, ticket @ (_, slot): EffectPosition) {
         assert_eq!(self.editing(), Some(ticket));
-        self.slots[slot.index()] = EffectSlot::Vacant;
+        self.slots[slot.index()] = None;
         *self.editing = None;
     }
 }
