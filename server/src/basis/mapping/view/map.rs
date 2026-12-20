@@ -503,10 +503,9 @@ impl View {
         if !audience.matches_scope(id.deck(), qualification.id()) {
             return Err(Error::Scope);
         }
-        let allowed = input.check_prepared(held, audience).map_err(Error::Cell)?;
-        if !allowed.matches_scope(id.deck(), qualification.id()) {
-            return Err(Error::Scope);
-        }
+        // Matching the two selections also proves that the Palm admits
+        // this exact Deck and qualification. The Grip has not moved yet.
+        input.check_prepared(held, audience).map_err(Error::Cell)?;
         let span = span
             .map(|original| original.prepare_use(held, id.target()))
             .transpose()
@@ -516,19 +515,17 @@ impl View {
             .transpose()
             .map_err(Error::Pend)?;
         let access = input
-            .accept_after(
+            .accept(
                 held,
                 id.consumer(),
                 audience,
                 &[span.as_ref(), deck.as_ref()],
             )
             .map_err(Error::Cell)?;
-        let span = span.map(|prepared| prepared.publish(held));
-        let deck = deck.map(|prepared| prepared.publish(held));
-        let (grant, span) = match deck {
-            Some(deck) => (Some(deck), span),
-            None => (span, None),
-        };
+        // The Palm has surrendered the original Grip. All remaining
+        // registrations and the provider handoff are infallible.
+        let span_grant = span.map(|prepared| prepared.publish(held));
+        let deck_grant = deck.map(|prepared| prepared.publish(held));
         // The provider returns the position it actually published. A
         // deferred activation must name a retained native effect. Immediate
         // activation may have one (idle device) or none (fixed root).
@@ -540,8 +537,8 @@ impl View {
             rights: input.rights(),
             access,
             revision: 1,
-            authorization: grant,
-            span,
+            deck_grant,
+            span_grant,
             memo: id.memo.local().slot(),
             deck: id.deck.slot(),
             memo_links: Neighbours::EMPTY,

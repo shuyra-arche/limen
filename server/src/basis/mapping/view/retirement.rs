@@ -247,10 +247,7 @@ impl NestLocator<'static> {
             if edit.view.retirement.map(ptr::from_ref) != view_retirement.map(ptr::from_ref) {
                 return Err(Error::Busy);
             }
-            let key = |(ticket, receiver)| (ticket, ptr::from_ref(receiver));
-            if edit.view.protect_completion(id).map(key) != protect_result.map(key) {
-                return Err(Error::Busy);
-            }
+            edit.view.check_completion(id, protect_result)?;
             let memo_receipt = MemoRetired {
                 memo: memo_id,
                 placement: edit.placement(),

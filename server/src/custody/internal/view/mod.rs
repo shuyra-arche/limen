@@ -3,28 +3,21 @@ mod advance;
 mod map;
 
 use super::Custody;
-use metal::model::{InternalAddress, PhysicalRange};
+use metal::model::InternalAddress;
 use {
     crate::{
         basis::{
             hold::RecoveryWindow,
             mapping::{
                 DeckId, DeckPermit, Error, Progress, ProjectRequest, ProtectCompletion, ProtectId,
-                ProtectRequest, Qualification, SpanId, ViewId, ViewPhase, ViewProgress,
-                view::EffectPosition,
+                ProtectRequest, Qualification, SpanId, ViewId, ViewPhase,
             },
-            material::{
-                self, Rights, grip,
-                table::{CellPage, TableError},
-            },
+            material::{self, Rights, grip, table::CellPage},
             pager::{RecoveryAttempt, RecoveryInput, Resolution},
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
         custody::effect::{EffectStorage, Effects as BorrowedEffects},
-        utils::{
-            identity::treaty::Slot,
-            sync::treaty::{TurnMode, TurnWorkspace},
-        },
+        utils::{identity::treaty::Slot, sync::treaty::TurnMode},
     },
     metal::memory::mmu::{
         internal::{PAGE_BYTES, Translation, TranslationPhase, Usage},
@@ -146,34 +139,10 @@ impl Custody<'_, '_> {
     }
 }
 
-impl Editor<'_, '_, '_> {
-    fn prepare_native(
-        root: &mut Usage<'_, '_, CellPage>,
-        address: InternalAddress,
-        physical: PhysicalRange,
-        access: LeafAccess,
-        privilege: Privilege,
-        mode: TurnMode,
-    ) -> Result<Translation<CellPage>, TableError> {
-        let prepare = match privilege {
-            Privilege::Kernel => Usage::prepare_translation,
-            Privilege::User => Usage::prepare_user_translation,
-        };
-        prepare(
-            root,
-            address,
-            physical.start(),
-            physical.length(),
-            access,
-            mode,
-        )
-    }
-}
-
 pub(crate) struct Editor<'a, 'control, 'scope> {
     pub(crate) binding: DeckId,
     pub(crate) qualification: &'static Qualification,
-    pub(crate) root: &'a mut metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
+    pub(crate) root: &'a mut Usage<'control, 'scope, CellPage>,
     pub(crate) work: &'a mut Work,
 }
 
@@ -181,7 +150,7 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
     pub(crate) fn processor(
         binding: DeckId,
         qualification: &'static Qualification,
-        root: &'a mut metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
+        root: &'a mut Usage<'control, 'scope, CellPage>,
         work: &'a mut Work,
     ) -> Self {
         Self {
@@ -202,7 +171,7 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
 
     pub(crate) fn with_fault_usage<R>(
         &self,
-        query: impl FnOnce(DeckId, &metal::memory::mmu::internal::Usage<'_, '_, CellPage>) -> R,
+        query: impl FnOnce(DeckId, &Usage<'_, '_, CellPage>) -> R,
     ) -> R {
         query(self.binding, self.root)
     }
@@ -216,170 +185,6 @@ impl<'control, 'scope> Custody<'control, 'scope> {
             root: &mut self.payload.root,
             work: &mut self.payload.work,
         }
-    }
-}
-
-impl Custody<'_, '_> {
-    /// Settle an unaccepted native preparation. It never wrote a leaf.
-    pub fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
-        self.view_editor().cancel_preparation(mode)
-    }
-}
-
-impl Custody<'_, '_> {
-    /// Drive the actual native effect outside Nest/Cell Turns, then settle
-    /// its original Memo. A Busy acknowledgement retains the work.
-    ///
-    /// # Safety
-    /// All independent users of a removing or protecting mapping have
-    /// stopped and cannot reenter the old revision. Retain the original
-    /// local root, backing RAM and native control scope.
-    pub unsafe fn advance_view(
-        &mut self,
-        id: ViewId,
-        mode: TurnMode,
-    ) -> Result<ViewProgress, Error> {
-        unsafe { self.view_editor().advance_view(id, mode) }
-    }
-}
-
-impl Editor<'_, '_, '_> {
-    pub(crate) fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
-        if self.work.has_preparation() {
-            self.work.cancel(|translation| {
-                assert!(matches!(
-                    translation.phase(),
-                    TranslationPhase::Prepared | TranslationPhase::Removing
-                ));
-                // At most four original, never-written leaves. A failed step
-                // retains the exact remaining claims for a later cancellation.
-                while translation.phase() != TranslationPhase::Removed {
-                    unsafe { self.root.remove_translation(translation, mode) }
-                        .map_err(Error::from)?;
-                }
-                Ok(())
-            })?;
-        }
-        Ok(())
-    }
-}
-
-impl Custody<'_, '_> {
-    /// Apply the same Project registration and native checks on the installed worker.
-    ///
-    /// # Safety
-    /// The caller holds the live CPU root exclusively and preserves its execution
-    /// and table-access paths for the entire native update.
-    pub unsafe fn project(
-        &mut self,
-        request: ProjectRequest,
-        receiver: &'static grip::Palm,
-        access: grip::Id,
-        mode: TurnMode,
-    ) -> Result<ViewId, Error> {
-        unsafe { self.view_editor().project(request, receiver, access, mode) }
-    }
-}
-
-impl Editor<'_, '_, '_> {
-    pub(crate) unsafe fn project(
-        &mut self,
-        request: ProjectRequest,
-        receiver: &'static grip::Palm,
-        access: grip::Id,
-        mode: TurnMode,
-    ) -> Result<ViewId, Error> {
-        self.check_project(request)?;
-        let input = receiver.discover_access(access).map_err(Error::Cell)?;
-        unsafe { self.project_checked(request, &input, None, mode) }
-    }
-
-    fn check_edit(&self, deck: DeckId) -> Result<(), Error> {
-        if self.binding != deck {
-            return Err(Error::Scope);
-        }
-        if self.work.has_preparation() || self.work.is_editing() || self.root.has_pending_edit() {
-            return Err(Error::Busy);
-        }
-        Ok(())
-    }
-
-    fn check_project(&self, request: ProjectRequest) -> Result<(), Error> {
-        self.root.installed().ok_or(Error::Scope)?;
-        self.check_edit(request.deck())
-    }
-
-    // Discovery supplies the plan only. Adoption must still resolve the
-    // original preparation and source under the complete publication Turn.
-    unsafe fn project_checked(
-        &mut self,
-        request: ProjectRequest,
-        input: &grip::Hint,
-        publish: Option<&Resolution>,
-        mode: TurnMode,
-    ) -> Result<ViewId, Error> {
-        let binding = self.binding;
-        let qualification = self.qualification;
-        let leaf = view_leaf(input).map_err(Error::Cell)?;
-        let (position, custody) = binding.state().acquire(|state| {
-            let (position, _) = state.project_position(&request)?;
-            let custody = state
-                .custody_position(request.deck())?
-                .ok_or(Error::Scope)?;
-            Ok::<_, Error>((position, custody))
-        })??;
-        let relation = position.relation();
-        if input.rights() != request.rights
-            || input.slice() != relation.target
-            || !self
-                .root
-                .admits_span(super::range(relation.range), mode)
-                .map_err(Error::Table)?
-        {
-            return Err(Error::Scope);
-        }
-        let (recovery, privilege) = binding
-            .state()
-            .acquire(|state| state.project_source(relation.placement, request, publish))??;
-        let effect = self.work.free_effect()?;
-        let physical = input.physical();
-        let mut space = TurnWorkspace::<RECOVERY_TURNS>::new();
-        let mut pins = [const { None }; RECOVERY_PINS];
-        let mut plan = space.plan_with_pins(&mut pins);
-        plan.insert(binding.state()).expect("original Nest");
-        qualification.plan(&mut plan)?;
-        request.permit.plan(&mut plan).map_err(Error::Pend)?;
-        input.plan_access(&mut plan).map_err(Error::Cell)?;
-        // The Memo retains its Span and the Span its original source.
-        // Joint publication rechecks that exact placement, permit and
-        // request. Only the request's own registration remains to join.
-        if let Some(window) = recovery {
-            window.plan(&mut plan).map_err(Error::Flat)?;
-        }
-        if let Some(publish) = publish {
-            publish.plan_grant(&mut plan)?;
-        }
-        position.plan_span(&mut plan)?;
-        let translation = Self::prepare_native(
-            self.root,
-            super::range(relation.range).start(),
-            physical,
-            leaf,
-            privilege,
-            mode,
-        )
-        .map_err(Error::Table)?;
-        effect.stage(input.id(), translation);
-        let result = plan
-            .acquire(mode, |held| {
-                custody.project(&position, input, publish, &mut *self, held)
-            })
-            .map_err(Error::from)
-            .and_then(core::convert::identity);
-        if result.is_err() {
-            self.cancel_preparation(mode)?;
-        }
-        result
     }
 }
 
@@ -434,6 +239,16 @@ impl Custody<'_, '_> {
 }
 
 impl Editor<'_, '_, '_> {
+    fn check_edit(&self, deck: DeckId) -> Result<(), Error> {
+        if self.binding != deck {
+            return Err(Error::Scope);
+        }
+        if self.work.has_preparation() || self.work.is_editing() || self.root.has_pending_edit() {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+
     pub(crate) fn protect_selected(
         &mut self,
         request: ProtectRequest,

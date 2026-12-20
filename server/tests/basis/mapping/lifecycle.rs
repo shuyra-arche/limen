@@ -174,6 +174,12 @@ fn projection_preserves_target_presence_through_interrupted_protection() {
         assert!(stage.remove());
         let after = project(&stage);
         assert_eq!(after, ViewStage::Removing(pending));
+        // Narrowing has no replacement access, but its target still
+        // invalidates a discovery made against the active revision.
+        assert_eq!(stage.retains_target(ViewPhase::Active), pending.is_none());
+        assert!(stage.retains_target(before.phase()));
+        assert!(!stage.remove());
+        assert_eq!(after, project(&stage));
         assert_eq!(before.protection(revision), after.protection(revision));
         assert_eq!(
             after.protection(revision),

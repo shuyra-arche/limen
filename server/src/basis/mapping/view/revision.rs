@@ -260,16 +260,14 @@ impl NestLocator<'static> {
                         .access(self.state())
                         .expect("original Nest")
                         .source_audience(id.deck(), qualification, replacement.audience)?;
-                    let allowed = replacement
+                    let pair = replacement
                         .check_prepared(held, audience)
                         .map_err(Error::Cell)?;
-                    if !allowed.matches_scope(id.deck(), qualification.id())
-                        || !audience.matches_scope(id.deck(), qualification.id())
-                    {
+                    if !pair.matches_scope(id.deck(), qualification.id()) {
                         return Err(Error::Scope);
                     }
                     let adopted = replacement
-                        .accept(held, id.consumer(), audience)
+                        .accept(held, id.consumer(), audience, &[])
                         .map_err(Error::Cell)?;
                     Some((rights, adopted))
                 }
@@ -294,6 +292,7 @@ impl NestLocator<'static> {
                 .refresh_view(id)
                 .expect("validated View")
                 .view
+                .stage
                 .begin_protection(Protection {
                     completion,
                     replacement,
@@ -327,11 +326,10 @@ impl NestLocator<'static> {
         }
         plan.acquire(mode, |held| {
             let state = held.access(self.state()).expect("original Nest");
-            let current = state.refresh_view(id)?.view.protect_completion(id);
-            let key = |(ticket, receiver)| (ticket, ptr::from_ref(receiver));
-            if current.map(key) != completion.map(key) {
-                return Err(Error::Busy);
-            }
+            state
+                .refresh_view(id)?
+                .view
+                .check_completion(id, completion)?;
             self.require_deck(held, id.deck())?;
             let (progress, retired) =
                 admission.with_refreshed_view(self, held, qualification, |edit, cell| {
@@ -387,7 +385,7 @@ impl View {
                 .settle_replaced(cell, id.consumer(), replacement, physical)
                 .map_err(Error::Cell)?,
         }
-        let replacement = self.complete_protection().replacement;
+        let replacement = self.stage.complete_protection().replacement;
         let retired = replacement.map(|(_, access)| core::mem::replace(&mut self.access, access));
         self.revision = next;
         self.rights = rights;

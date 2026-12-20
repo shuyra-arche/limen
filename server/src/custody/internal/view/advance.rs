@@ -1,48 +1,58 @@
 //! Select under the logical owners, issue outside their Turn, then
 //! acknowledge only the original effect and view.
 use super::{
-    Editor, EffectPosition, Error, TableError, TranslationPhase, TurnMode, ViewId, ViewPhase,
-    ViewProgress, Work, material, rights,
+    Custody, Editor, Error, TranslationPhase, TurnMode, ViewId, ViewPhase, Work, material, rights,
 };
-use crate::basis::mapping::view::ViewEdit;
+use crate::basis::{
+    mapping::{
+        ViewProgress,
+        view::{EffectPosition, ViewEdit},
+    },
+    material::table::TableError,
+};
 
-enum Revision {
-    Install,
-    Protect,
-}
-
-enum Action {
-    Revise(Revision),
-    Remove,
+impl Custody<'_, '_> {
+    /// Drive the actual native effect outside Nest/Cell Turns, then settle
+    /// its original Memo. A Busy acknowledgement retains the work.
+    ///
+    /// # Safety
+    /// All independent users of a removing or protecting mapping have
+    /// stopped and cannot reenter the old revision. Retain the original
+    /// local root, backing RAM and native control scope.
+    pub unsafe fn advance_view(
+        &mut self,
+        id: ViewId,
+        mode: TurnMode,
+    ) -> Result<ViewProgress, Error> {
+        unsafe { self.view_editor().advance_view(id, mode) }
+    }
 }
 
 impl Work {
+    // Recheck an active effect while its logical gates are held. Every
+    // other phase claims the original edit before leaving the Turn.
     fn select(
         &mut self,
         id: ViewId,
         mut original: ViewEdit<'_>,
-    ) -> Result<Option<(EffectPosition, Action)>, Error> {
+    ) -> Result<(EffectPosition, ViewPhase), Error> {
         if self.removing(id) {
             original.remove();
         }
         let ticket = original.view().effect_position(id)?;
-        let action = match original.view().phase() {
-            ViewPhase::Installing => Action::Revise(Revision::Install),
-            ViewPhase::Protecting => Action::Revise(Revision::Protect),
-            ViewPhase::Removing => Action::Remove,
-            ViewPhase::Active => {
-                let effect = self.retained(ticket)?;
-                if effect.phase() != TranslationPhase::Active
-                    || crate::basis::nest::logical_range(effect.range()) != original.range()
-                    || rights(effect.access()) != original.view().rights()
-                {
-                    return Err(Error::State);
-                }
-                return Ok(None);
+        let phase = original.view().phase();
+        if phase == ViewPhase::Active {
+            let effect = self.retained(ticket)?;
+            if effect.phase() != TranslationPhase::Active
+                || crate::basis::nest::logical_range(effect.range()) != original.range()
+                || rights(effect.access()) != original.view().rights()
+            {
+                return Err(Error::State);
             }
-        };
-        self.begin_edit(ticket)?;
-        Ok(Some((ticket, action)))
+        } else {
+            self.begin_edit(ticket)?;
+        }
+        Ok((ticket, phase))
     }
 }
 
@@ -66,36 +76,38 @@ impl Editor<'_, '_, '_> {
         {
             return Err(Error::Busy);
         }
-        let Some((ticket, action)) = self.binding.locator().with_refreshed_view(
+        let (ticket, phase) = self.binding.locator().with_refreshed_view(
             id,
             self.qualification,
             mode,
             |original, _| self.work.select(id, original),
-        )?
-        else {
-            return Ok(ViewProgress::Active);
-        };
-        let translation = self.work.editing_mut(ticket);
-        let revision = match action {
-            Action::Revise(revision) => revision,
-            Action::Remove => {
+        )?;
+
+        // No Nest or Cell Turn covers the native step. Each translation
+        // keeps its own progress across a failed logical acknowledgement.
+        let step = match phase {
+            ViewPhase::Active => return Ok(ViewProgress::Active),
+            ViewPhase::Removing => {
+                let translation = self.work.editing_mut(ticket);
                 unsafe { self.root.remove_translation(translation, mode) }.map_err(Error::from)?;
                 if translation.phase() != TranslationPhase::Removed {
                     return Ok(ViewProgress::Pending);
                 }
                 return self.settle_view(ticket, mode);
             }
+            ViewPhase::Installing => unsafe {
+                self.root
+                    .install_translation(self.work.editing_mut(ticket), mode)
+            },
+            ViewPhase::Protecting => unsafe {
+                self.root
+                    .advance_protection(self.work.editing_mut(ticket), mode)
+            },
         };
-        let result = match revision {
-            Revision::Install => {
-                unsafe { self.root.install_translation(translation, mode) }.map(|_| ())
-            }
-            Revision::Protect => {
-                unsafe { self.root.advance_protection(translation, mode) }.map(|_| ())
-            }
-        };
-        if let Err(error) = result {
+        if let Err(error) = step {
             let error = Error::from(error);
+            // Contention retries this edit. Any other failure obliges the
+            // next logical visit to withdraw this exact effect.
             if error
                 != Error::Table(TableError::Acquire(
                     metal::memory::mmu::treaty::AcquireError::Busy,
@@ -105,12 +117,15 @@ impl Editor<'_, '_, '_> {
             }
             return Err(error);
         }
-        if translation.phase() != TranslationPhase::Active {
+        if self.work.retained(ticket)?.phase() != TranslationPhase::Active {
             return Ok(ViewProgress::Pending);
         }
-        match revision {
-            Revision::Install => self.finish_install(ticket, mode),
-            Revision::Protect => self.finish_protect(ticket, mode),
+        // Native completion alone cannot change the View. The next Turn
+        // may already find a closure or an interrupted protection.
+        if phase == ViewPhase::Installing {
+            self.finish_install(ticket, mode)
+        } else {
+            self.finish_protect(ticket, mode)
         }
     }
 
@@ -163,9 +178,7 @@ impl Editor<'_, '_, '_> {
                 Ok((physical, rights, move || work.complete_edit(ticket)))
             })
     }
-}
 
-impl Editor<'_, '_, '_> {
     // Release only the original view. The last native withdrawal owns
     // the address index and any observation of the original Memo.
     fn settle_view(

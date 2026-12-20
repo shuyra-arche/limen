@@ -120,13 +120,14 @@ impl Hint {
         Ok(self.source.plan(plan)?)
     }
 
+    /// Observe the two selections in their one checked scope. This cannot
+    /// take the preparation, reserve registration space or create an access.
     pub(crate) fn check_prepared(
         &self,
         held: &mut TurnAccess<'_>,
         target: Audience,
-    ) -> Result<Audience, Error> {
+    ) -> Result<Audience<2>, Error> {
         self.resolve_preparation(held, target, None)
-            .map(|_| self.audience)
     }
 
     fn resolve_preparation(
@@ -181,21 +182,10 @@ impl Hint {
         Ok(audience)
     }
 
-    /// Accept the exact discovered preparation under the complete plan.
-    /// The caller must first check the target descriptor plan, exact
-    /// original consumer and extent under this same protection.
+    /// Accept an ordinary physical use after the consumer checks its
+    /// destination. Include any outer uses still prepared in this Turn
+    /// because independent branches can draw from the same edge supply.
     pub(crate) fn accept(
-        &self,
-        held: &mut TurnAccess<'_>,
-        owner: Consumer,
-        target: Audience,
-    ) -> Result<Access, Error> {
-        self.accept_for(held, owner, target, false, &[])
-    }
-
-    /// Accept a physical use with other exact uses still prepared in this
-    /// Turn. Their independent branches may consume the same edge supply.
-    pub(crate) fn accept_after(
         &self,
         held: &mut TurnAccess<'_>,
         owner: Consumer,

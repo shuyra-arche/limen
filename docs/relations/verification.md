@@ -13,11 +13,11 @@ to the earlier revision. Use separate Cargo target directories.
 
 ### Failure and retry
 
-- [Private cancellation](../../server/tests/basis/material/mod.rs#L411)
+- [Private cancellation](../../server/tests/basis/material/mod.rs#L413)
   can be pending beside the withdrawal of another View. Presenting
   the wrong Grip leaves both intact. Acceptance changes the owner
   without relocating the stored translation.
-- [Successful device unmap](../../server/tests/basis/mapping/memo.rs#L358)
+- [Successful device unmap](../../server/tests/basis/mapping/memo.rs#L367)
   leaves an occupied position with an empty leaf until the logical
   settlement succeeds. A second edit sees no leaf to unmap.
 - [CPU refusal](../../server/tests/metal/memory/mmu/internal/mapping.rs#L309)
@@ -257,7 +257,7 @@ cargo rustc --locked -p limen-server --lib --release \
 
 Each object contains nine frames of at least 4 KiB. A single frame
 excludes descendants, interrupts and stack switches. The
-[Map workspaces](../../server/src/custody/internal/view/mod.rs#L37)
+[Map workspaces](../../server/src/custody/internal/view/mod.rs#L30)
 keep their original bounds of 17 Turn positions and 8 pins for ordinary
 admission, 26 and 10 for resident, 39 and 18 for recovery. Those are
 prepaid capacities. Actual participation depends on the grants and shared
@@ -313,7 +313,7 @@ at [`0b4438b0`](https://github.com/shuyra-arche/limen/tree/0b4438b092db0643aa754
 The storage and stack comparisons in the later sections cover the earlier
 Flat and Nest review. Keep its CSV and test counts with that revision.
 
-- Run the [receiver reuse test](../../server/tests/basis/material/mod.rs#L783)
+- Run the [receiver reuse test](../../server/tests/basis/material/mod.rs#L785)
   with the original holding still live. Reusing the same Palm, byte range
   and source must invalidate the old Hint and cancel request.
 - Run the [RV64 byte request](../../server/tests/metal/memory/mmu/riscv64/internal/owned/direct_bytes.rs#L176)

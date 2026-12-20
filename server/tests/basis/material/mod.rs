@@ -354,7 +354,9 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         candidate.plan_access(&mut plan).unwrap();
         plan.acquire(TurnMode::Fast, |held| {
             let owner = current.consumer::<ByteRequest>();
-            let accepted = candidate.accept(held, owner, candidate.audience).unwrap();
+            let accepted = candidate
+                .accept(held, owner, candidate.audience, &[])
+                .unwrap();
             assert_eq!(accepted.id(), current);
             let mut cell = slot.locked(held);
             let other_range = ByteRange::new(ByteOffset::new(8), ByteOffset::new(4096)).unwrap();
@@ -827,7 +829,11 @@ fn reused_preparation_rechecks_the_original_use_and_its_own_holding() {
     assert_eq!(current.0.slot(), old.0.slot());
     assert_eq!(check(&stale), Err(Error::Scope));
     let candidate = receiver.discover_access(current).unwrap();
-    assert_eq!(check(&candidate), Ok(candidate.audience));
+    assert_eq!(
+        check(&candidate).unwrap().members(),
+        [candidate.audience; 2]
+    );
+    assert_eq!(receiver.observe(), Ok(Some(current)));
 
     second.1.release().unwrap();
     assert_eq!(check(&candidate), Err(Error::Pend(pend::Error::Exhausted)));

@@ -249,9 +249,11 @@ pub struct View {
     access: grip::Access,
     stage: ViewStage<Protection>,
     retirement: Option<&'static ViewRetirement>,
-    authorization: Option<RegisteredUse>,
+    // The Deck permit and the original Span each contribute their own
+    // edge when present. A first View can have just the Span.
+    deck_grant: Option<RegisteredUse>,
+    span_grant: Option<RegisteredUse>,
     qualification: &'static Qualification,
-    span: Option<RegisteredUse>,
     // Neither endpoint can be reclaimed or rebound until this View
     // leaves both lists. Cross-Turn callers still use full ViewIds.
     memo: Slot,
@@ -282,27 +284,13 @@ impl View {
     fn deck_links(views: &mut Views, at: Slot) -> &mut Neighbours<Slot> {
         &mut Self::member(views, at).deck_links
     }
-}
 
-impl View {
     pub(crate) fn phase(&self) -> ViewPhase {
         self.stage.phase()
     }
 
-    fn activate(&mut self) {
-        self.stage.activate();
-    }
-
     fn replacement(&self) -> Option<&grip::Access> {
         self.stage.target()?.replacement()
-    }
-
-    fn begin_protection(&mut self, target: Protection) {
-        self.stage.begin_protection(target);
-    }
-
-    fn complete_protection(&mut self) -> Protection {
-        self.stage.complete_protection()
     }
 
     pub(crate) fn revision(&self) -> u64 {
@@ -325,9 +313,21 @@ impl View {
         let (revision, target) = self.stage.protection(self.revision)?;
         Some((ProtectId { view: id, revision }, target.completion?))
     }
-}
 
-impl View {
+    // Both application and withdrawal must complete the very same
+    // successor at the very same receiver discovered before this Turn.
+    fn check_completion(
+        &self,
+        id: ViewId,
+        expected: Option<(ProtectId, &'static ProtectCompletion)>,
+    ) -> Result<(), Error> {
+        let key = |(ticket, receiver)| (ticket, core::ptr::from_ref(receiver));
+        if self.protect_completion(id).map(key) != expected.map(key) {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+
     fn observation(&self, placement: Option<SpanId>, range: NestRange) -> ViewObservation {
         ViewObservation {
             placement,
@@ -340,9 +340,7 @@ impl View {
                 .project(|target| target.position(self.access.id())),
         }
     }
-}
 
-impl View {
     // A provider without protection edits can use the original terms
     // only while the first revision still has no successor in flight.
     fn initial_rights(&self) -> Result<Rights, Error> {
@@ -354,8 +352,8 @@ impl View {
 
     fn grants(&self) -> [Option<Registration>; 4] {
         [
-            self.authorization.as_ref().map(RegisteredUse::locator),
-            self.span.as_ref().map(RegisteredUse::locator),
+            self.deck_grant.as_ref().map(RegisteredUse::locator),
+            self.span_grant.as_ref().map(RegisteredUse::locator),
             Some(self.access.registration()),
             self.replacement().map(|access| access.registration()),
         ]
@@ -415,7 +413,7 @@ impl ViewEdit<'_> {
     /// The native owner has confirmed this exact effect under the joined
     /// view gates. Only the original Installing view can activate.
     pub(crate) fn activate(&mut self) {
-        self.view.activate();
+        self.view.stage.activate();
     }
 
     fn memo_open(&self) -> bool {

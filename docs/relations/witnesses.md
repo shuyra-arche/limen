@@ -71,7 +71,7 @@ Check the assertions in the linked routine as well.
 | H58 | [`removing_the_last_view_closes_admission_before_retirement`](../../server/tests/basis/mapping/lifecycle.rs#L88) | `basis/mapping/lifecycle` |
 | H59 | [`removing_the_first_view_keeps_the_next_admitted_member`](../../server/tests/basis/mapping/lifecycle.rs#L106) | `basis/mapping/lifecycle` |
 | H60 | [`only_the_original_access_pair_can_change_a_protection_revision`](../../server/tests/basis/mapping/lifecycle.rs#L130) | `basis/mapping/lifecycle` |
-| H61 | [`rediscovery_rejects_a_new_target_even_after_an_immediate_close`](../../server/tests/basis/mapping/lifecycle.rs#L187) | `basis/mapping/lifecycle` |
+| H61 | [`rediscovery_rejects_a_new_target_even_after_an_immediate_close`](../../server/tests/basis/mapping/lifecycle.rs#L193) | `basis/mapping/lifecycle` |
 | H62 | [`both_profiles_retain_private_and_published_seats_to_their_own_exit`](../../server/tests/basis/mapping/seat.rs#L10) | `basis/mapping/seat` |
 | H63 | [`counted_seat_blocks_drain_after_the_private_reservation_rolls_back`](../../server/tests/basis/mapping/seat.rs#L57) | `basis/mapping/seat` |
 | H64 | [`tracked_reservation_blocks_drain_after_the_published_unit_leaves`](../../server/tests/basis/mapping/seat.rs#L62) | `basis/mapping/seat` |
@@ -81,7 +81,7 @@ Check the assertions in the linked routine as well.
 | H68 | [`history_search_respects_budget_and_keeps_a_foreign_cursor_intact`](../../server/tests/basis/hold/content.rs#L360) | `basis/hold/content` |
 | H69 | [`losing_all_content_history_authority_keeps_the_original_flat_shutting`](../../server/tests/basis/hold/recoverable_integration.rs#L98) | `basis/hold/recoverable_integration` |
 | H70 | [`projection_preserves_target_presence_through_interrupted_protection`](../../server/tests/basis/mapping/lifecycle.rs#L161) | `basis/mapping/lifecycle` |
-| H71 | [`failed_cancellation_and_withdrawal_keep_distinct_effect_slots`](../../server/tests/basis/material/mod.rs#L411) | `basis/material` |
+| H71 | [`failed_cancellation_and_withdrawal_keep_distinct_effect_slots`](../../server/tests/basis/material/mod.rs#L413) | `basis/material` |
 | H72 | [`equal_directory_keys_cannot_exchange_use_targets_or_parents`](../../server/tests/basis/mapping/memo.rs#L16) | `basis/mapping/memo` |
 | H73 | [`the_same_pool_retains_ended_records_for_inspect_grants`](../../server/tests/basis/unit/record.rs#L280) | `basis/unit/record` |
 | H74 | [`closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation`](../../server/tests/basis/copy/mod.rs#L544) | `basis/copy` |

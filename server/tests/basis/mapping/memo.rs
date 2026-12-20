@@ -330,6 +330,13 @@ fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
     assert_eq!(effects.begin_edit(b), Err(Error::Busy));
     assert_eq!(effects.vacant(), Err(Error::Capacity));
     effects.require_removal(a);
+    // The same native position in a different View generation cannot
+    // observe the failure, take over the edit or consume its result.
+    let reused = (replacement, a.1);
+    assert_eq!(effects.begin_edit(reused), Err(Error::Busy));
+    assert_eq!(effects.retained(reused), Err(Error::State));
+    assert!(!effects.removing(replacement));
+    assert_eq!(effects.editing(), Some(a));
     assert!(effects.removing(first));
     assert!(!effects.removing(other));
     effects.begin_edit(a).unwrap();
@@ -346,7 +353,9 @@ fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
     assert_eq!(effects.vacancy().unwrap().publish(replacement, 44), a.1);
     assert_eq!(effects.begin_edit(a), Err(Error::State));
     assert_eq!(effects.editing(), None);
-    let current: EffectPosition = (replacement, a.1);
+    let current: EffectPosition = reused;
+    assert!(!effects.removing(first));
+    assert!(!effects.removing(replacement));
     assert_eq!(effects.retained(current), Ok(&44));
     effects.begin_edit(current).unwrap();
     effects.settle(current);

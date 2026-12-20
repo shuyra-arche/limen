@@ -1,5 +1,10 @@
-//! One first-View admission for ordinary, resident and recovered mappings.
-use super::{Custody, Editor, MAP_PINS, MAP_TURNS, view_leaf};
+//! CPU Map and Project share one preparation handoff. Before adoption
+//! cancellation belongs to this editor. After adoption only the exact
+//! View can drive the retained native translation through withdrawal.
+use super::{
+    Custody, Editor, MAP_PINS, MAP_TURNS, ProjectRequest, RECOVERY_PINS, RECOVERY_TURNS,
+    Resolution, view_leaf,
+};
 use crate::{
     basis::{
         hold::{RecoveryWindow, ResidentPage},
@@ -14,13 +19,16 @@ use crate::{
     custody::effect::Staged,
     utils::{
         identity::treaty::Slot,
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace},
     },
 };
 use core::ops::ControlFlow;
 use metal::{
-    memory::mmu::internal::{Translation, TranslationPhase},
-    model::InternalAddress,
+    memory::mmu::{
+        internal::{Translation, TranslationPhase, Usage},
+        treaty::{LeafAccess, Privilege},
+    },
+    model::{InternalAddress, PhysicalRange},
 };
 
 impl<'native, 'turn> Native<'turn> for &'native mut Editor<'_, '_, '_> {
@@ -63,6 +71,30 @@ impl<'native, 'turn> Native<'turn> for &'native mut Editor<'_, '_, '_> {
         _: &mut TurnAccess<'turn>,
     ) -> ControlFlow<Slot, Option<Slot>> {
         ControlFlow::Break(work.accept(id))
+    }
+}
+
+impl Editor<'_, '_, '_> {
+    fn prepare_native(
+        root: &mut Usage<'_, '_, CellPage>,
+        address: InternalAddress,
+        physical: PhysicalRange,
+        access: LeafAccess,
+        privilege: Privilege,
+        mode: TurnMode,
+    ) -> Result<Translation<CellPage>, TableError> {
+        let prepare = match privilege {
+            Privilege::Kernel => Usage::prepare_translation,
+            Privilege::User => Usage::prepare_user_translation,
+        };
+        prepare(
+            root,
+            address,
+            physical.start(),
+            physical.length(),
+            access,
+            mode,
+        )
     }
 }
 
@@ -165,13 +197,159 @@ impl Editor<'_, '_, '_> {
         let translation = Self::prepare_native(self.root, address, physical, leaf, privilege, mode)
             .map_err(Error::Table)?;
         slot.stage(input.id(), translation);
-        let result = plan
-            .acquire(mode, |held| custody.map(&position, input, &mut *self, held))
-            .map_err(Error::from)
-            .and_then(core::convert::identity);
-        if result.is_err() {
-            self.cancel_preparation(mode)?;
+        let admitted = plan.acquire(mode, |held| custody.map(&position, input, &mut *self, held));
+        self.finish_preparation(admitted, mode)
+    }
+}
+
+impl Custody<'_, '_> {
+    /// Apply the same Project registration and native checks on the installed worker.
+    ///
+    /// # Safety
+    /// The caller holds the live CPU root exclusively and preserves its execution
+    /// and table-access paths for the entire native update.
+    pub unsafe fn project(
+        &mut self,
+        request: ProjectRequest,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
+        mode: TurnMode,
+    ) -> Result<ViewId, Error> {
+        unsafe { self.view_editor().project(request, receiver, access, mode) }
+    }
+}
+
+impl Editor<'_, '_, '_> {
+    pub(crate) unsafe fn project(
+        &mut self,
+        request: ProjectRequest,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
+        mode: TurnMode,
+    ) -> Result<ViewId, Error> {
+        self.check_project(request)?;
+        let input = receiver.discover_access(access).map_err(Error::Cell)?;
+        unsafe { self.project_checked(request, &input, None, mode) }
+    }
+
+    pub(super) fn check_project(&self, request: ProjectRequest) -> Result<(), Error> {
+        self.root.installed().ok_or(Error::Scope)?;
+        self.check_edit(request.deck())
+    }
+
+    // Discovery supplies the plan only. Adoption must still resolve the
+    // original preparation and source under the complete publication Turn.
+    pub(super) unsafe fn project_checked(
+        &mut self,
+        request: ProjectRequest,
+        input: &grip::Hint,
+        publish: Option<&Resolution>,
+        mode: TurnMode,
+    ) -> Result<ViewId, Error> {
+        let binding = self.binding;
+        let qualification = self.qualification;
+        let leaf = view_leaf(input).map_err(Error::Cell)?;
+        let (position, custody) = binding.state().acquire(|state| {
+            let (position, _) = state.project_position(&request)?;
+            let custody = state
+                .custody_position(request.deck())?
+                .ok_or(Error::Scope)?;
+            Ok::<_, Error>((position, custody))
+        })??;
+        let relation = position.relation();
+        if input.rights() != request.rights
+            || input.slice() != relation.target
+            || !self
+                .root
+                .admits_span(super::super::range(relation.range), mode)
+                .map_err(Error::Table)?
+        {
+            return Err(Error::Scope);
         }
-        result
+        let (recovery, privilege) = binding
+            .state()
+            .acquire(|state| state.project_source(relation.placement, request, publish))??;
+        let effect = self.work.free_effect()?;
+        let physical = input.physical();
+        let mut space = TurnWorkspace::<RECOVERY_TURNS>::new();
+        let mut pins = [const { None }; RECOVERY_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
+        plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        request.permit.plan(&mut plan).map_err(Error::Pend)?;
+        input.plan_access(&mut plan).map_err(Error::Cell)?;
+        // The Memo retains its Span and the Span its original source.
+        // Joint publication rechecks that exact placement, permit and
+        // request. Only the request's own registration remains to join.
+        if let Some(window) = recovery {
+            window.plan(&mut plan).map_err(Error::Flat)?;
+        }
+        if let Some(publish) = publish {
+            publish.plan_grant(&mut plan)?;
+        }
+        position.plan_span(&mut plan)?;
+        let translation = Self::prepare_native(
+            self.root,
+            super::super::range(relation.range).start(),
+            physical,
+            leaf,
+            privilege,
+            mode,
+        )
+        .map_err(Error::Table)?;
+        effect.stage(input.id(), translation);
+        let admitted = plan.acquire(mode, |held| {
+            custody.project(&position, input, publish, &mut *self, held)
+        });
+        self.finish_preparation(admitted, mode)
+    }
+}
+
+impl Custody<'_, '_> {
+    /// Settle an unaccepted native preparation. It never wrote a leaf.
+    pub fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
+        self.view_editor().cancel_preparation(mode)
+    }
+}
+
+impl Editor<'_, '_, '_> {
+    // Failure to acquire and refusal under the Turn leave the same private
+    // claim. Cancellation can itself be interrupted. Only a successful
+    // adoption moved this claim to the View, even if no leaf is active yet.
+    fn finish_preparation(
+        &mut self,
+        admitted: Result<Result<ViewId, Error>, TurnAcquireError>,
+        mode: TurnMode,
+    ) -> Result<ViewId, Error> {
+        let refusal = match admitted {
+            Ok(Ok(id)) => {
+                debug_assert!(!self.work.has_preparation());
+                return Ok(id);
+            }
+            Ok(Err(error)) => error,
+            Err(error) => error.into(),
+        };
+        debug_assert!(self.work.has_preparation());
+        self.cancel_preparation(mode)?;
+        Err(refusal)
+    }
+
+    pub(crate) fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
+        if self.work.has_preparation() {
+            self.work.cancel(|translation| {
+                assert!(matches!(
+                    translation.phase(),
+                    TranslationPhase::Prepared | TranslationPhase::Removing
+                ));
+                // At most four original, never-written leaves. A failed step
+                // retains the exact remaining claims for a later cancellation.
+                while translation.phase() != TranslationPhase::Removed {
+                    unsafe { self.root.remove_translation(translation, mode) }
+                        .map_err(Error::from)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 }
