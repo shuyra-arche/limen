@@ -2,6 +2,142 @@
 
 [Method](README.md) · [Operation checks](operations.md) · [Test index](witnesses.md) · [Measured layouts](layouts.csv)
 
+## Original requests and settlement
+
+Compare [261f0184](https://github.com/shuyra-arche/limen/tree/261f0184b0511ac87c013317667cee35f40b813b)
+and [91201d2b](https://github.com/shuyra-arche/limen/tree/91201d2b35fc80d6d23d0dad6d8e6c80062854b4).
+Both already use the original requests for Zero and Copy. Follow
+[the action table](../memory-maintenance.md#content-decisions) for the
+admission rules and [the ownership walk](memory.md) for the joint commits.
+The older comparisons below keep their own baselines.
+
+### What a retry must preserve
+
+The same named checks ran on both sides of each change. The five
+selections overlap (66, 68, 78, 101 and 167 host tests respectively).
+They cover 167 distinct cases.
+
+- [Content history](../../server/tests/basis/hold/content.rs#L400).
+  Closing can make a prepared Resume read as cancelled while its Slot
+  still owes settlement. An acknowledgement for the replaced Resume
+  leaves the new Discard and original publication intact.
+- [Care takeover](../../server/tests/basis/hold/recoverable_integration.rs#L1116).
+  Repeating consent and attempting takeover must preserve the original
+  round. A [spent confirmation](../../server/tests/basis/hold/recoverable_integration.rs#L1004)
+  cannot open the Cell a second time.
+- [Placement](../../server/tests/basis/hold/instance_reuse.rs#L73).
+  Refusal leaves the private Cell available. A successful retry needs
+  no replacement input. A saved Release survives physical return.
+- [Narrowing](../../server/tests/basis/mapping/lifecycle.rs#L161) can
+  leave a target without a replacement Grip. [A reused native position](../../server/tests/basis/mapping/memo.rs#L292)
+  cannot complete the original edit.
+- [Cage reuse](../../server/tests/basis/cage/receive.rs#L691).
+  Even equal local keys and an identical wire value cannot substitute
+  for the original Cage and installation.
+
+### Host and target checks
+
+On `nightly-2026-11-25` the host workspace passed 721 tests, including
+418 Server tests, with warnings denied.
+
+```sh
+RUSTFLAGS=-Dwarnings cargo test --locked --offline --workspace --no-fail-fast
+```
+
+All 418 Server cases also passed on the earlier production sources
+with the updated tests. To repeat, use `server/tests` from the candidate
+on the earlier checkout and run `cargo test --locked -p limen-server --lib`.
+Two calls in [the material fixture](../../server/tests/basis/material/mod.rs)
+require the earlier private API. The unadapted fixture reports `E0061`
+and `E0599`. Use the three-argument `Hint::accept` and compare the single
+audience returned by `check_prepared` on that checkout. Keep the assertion
+that observing the prepared access leaves the Palm intact. The candidate
+checks both audience members.
+
+The two opt-in x86_64 TSC tests passed separately. The verification
+workspace passed 40 tests. The all-targets host check, repository checks,
+Treaty and Sync compiler contracts, Debug and Release builds of Server,
+Client and Platform, and Boot contracts passed. The target builds and
+Boot checks covered RV64, x86_64 UEFI and AArch64 UEFI.
+
+RV64 public rustdoc JSON matched for 844 exported paths, 1,048 public
+functions, 1,613 non-blanket implementations and 4,242 auto trait
+implementations. Resolve re-exports before comparison. The two private
+payloads behind existing aliases moved within `hold/data`. Normalize
+`decision::Record` to `index::Record` and `evidence::ContentEvidenceBinding`
+to `confirmation::ContentEvidenceBinding` only when the type itself has
+no exported name. The Treaty sources did not change.
+
+### Capacity and frame changes
+
+`reserve_from_cage` still allows ten Turn positions. Seven cover the
+holding path, two cover the issuing Unit and Cage, and one covers the
+reservation. [The pin array](../../server/src/span.rs#L180) now reserves
+four entries for the Pend depth. It previously used the nine source
+Turn positions as its size. Neither static owner pins a Pend node.
+
+The [RV64 Release procedure](#storage-and-single-frames) measured 152
+to 136 bytes for `Admission<NestReserve>` and 176 to 160 for
+`ReserveDelivery`. `Data` and `Grip` remain 24 bytes each. The decision
+record and the confirmation binding remain 104 bytes each. The Flat
+maintenance request payload (`Work`) remains 128 bytes, `Active` 88,
+an access 136 and a View 440.
+
+| RV64 Release frame, bytes | Before | After |
+| --- | ---: | ---: |
+| `Flat::hold_private` | 1,200 | 1,184 |
+| `Flat::hold_shared` | 1,312 | 1,248 |
+| `Flat::transfer` | 1,728 | 1,712 |
+| `Flat::release` | 1,024 | 1,248 |
+| `Flat::begin_maintenance_held` | 336 | 400 |
+| `Editor::advance_view` | 2,496 | 2,512 |
+| `Custody::reserve_span_authorized` | 800 | 624 |
+| `Custody::reserve_from_cage` | 1,408 | 1,024 |
+
+Of 2,167 single frames paired by unique demangled name, 34 changed and
+seven grew. The largest increase was 224 bytes in `Flat::release`.
+Both objects had nine frames of at least 4 KiB. `Flat::merge` remained
+the largest at 11,360 bytes. These counts exclude the cost of callees.
+
+### Paired memory guests
+
+Build separate target directories for the revisions. Run `flat-conversion`,
+`zero-native` and `execution-lifecycle` in both profiles on all three
+architectures. Include `owned-root` and `view-withdrawal` on RV64,
+`smmu-nest` on AArch64 and `nest-lifecycle` on x86_64. Keep the ordinary
+guest settings. Compare the recorded platform apart from the guest
+digest, the firmware inputs and the QEMU executable digest. All 26
+pairs matched those inputs with QEMU 11.1.3. Each checkout built its own
+runner from the same sources.
+
+The first RV64 Debug `owned-root` runs failed at different points.
+The earlier image (`f539aa3dc86e`) failed waiting for the shared secondary
+command at `GrantsReturned`. The candidate (`954eec832868`) reported
+`Execution(Timing)` on Fund resume after Tock. Each unchanged image
+passed in isolation and again in the complete Debug selection. The
+timeouts and assertions stayed unchanged. The cause remains open.
+
+The completed selections reported explicit completion for every guest.
+In each profile, all 208 `PASS` lines and 12 `zero-native` records matched
+by value and count within each pair. Of 120 layout records per profile,
+only three WaitSet sizes changed on each of the three targets. In bytes,
+`WaitSet<1,1>` went from 3,936 to 3,920, `<2,2>` from 7,952 to 7,920 and
+`<1,32>` from 117,272 to 116,760.
+
+These are all changes among 18 stack readings per profile. The smallest
+observed margin after the change was 4,392 bytes. The measurements
+cover these emulated paths only.
+
+| Guest stack touched, bytes | Before | After |
+| --- | ---: | ---: |
+| x86_64 Debug Nest dispatcher | 31,096 | 30,952 |
+| AArch64 Release execution Major | 6,384 | 6,608 |
+| AArch64 Release Zero | 5,536 | 5,520 |
+| x86_64 Release execution Major | 7,176 | 6,872 |
+| x86_64 Release execution dispatcher | 11,256 | 11,208 |
+| x86_64 Release Flat split, 32 parts | 65,848 | 65,928 |
+| x86_64 Release Flat merge, 32 parts | 100,248 | 100,328 |
+
 ## Native handoff checks
 
 Compare [07031f48](https://github.com/shuyra-arche/limen/tree/07031f48936724d3c298811bb8e3f6df6479cf3c)
