@@ -4,19 +4,23 @@ use {
     crate::{
         basis::{
             hold::RecoveryWindow,
-            mapping::{DeckId, DeckPermit, Error, MemoId, SpanId, ViewId},
+            mapping::{
+                DeckId, DeckPermit, Error, MemoId, ProjectRequest, Qualification, SpanId, ViewId,
+                ViewPhase,
+                view::{EffectPosition, VIEW_PINS, VIEW_TURNS},
+            },
             material::grip,
             pager::{RecoveryAttempt, RecoveryDecision, RecoveryInput},
-            pend::{HoldingAccess, Registration},
+            pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration},
         },
-        utils::sync::treaty::{TurnAccess, TurnPlan},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::memory::mmu::treaty::Privilege,
 };
 
 /// A retry discovers the original request before touching a new receiver.
-/// Only this module can assemble a new resolution. The native owner still
-/// rechecks it inside the same Turn that adopts the prepared access.
+/// Only this module can assemble a new resolution. Mapping rechecks it
+/// under the Turn that observes a live View or adopts the prepared access.
 pub(crate) struct Resolution {
     binding: DeckId,
     source: RecoveryWindow,
@@ -76,7 +80,7 @@ impl Resolution {
         apply(&work, &prepared, extent.range.start())
     }
 
-    pub(crate) fn span(&self) -> SpanId {
+    pub(in crate::basis::mapping) fn span(&self) -> SpanId {
         self.span
     }
 
@@ -84,11 +88,11 @@ impl Resolution {
         self.existing
     }
 
-    pub(crate) fn permit(&self) -> HoldingAccess<DeckPermit> {
+    pub(in crate::basis::mapping) fn permit(&self) -> HoldingAccess<DeckPermit> {
         self.permit
     }
 
-    pub(crate) fn privilege(&self) -> Privilege {
+    pub(in crate::basis::mapping) fn privilege(&self) -> Privilege {
         self.privilege
     }
 
@@ -96,13 +100,13 @@ impl Resolution {
         self.grant.plan_admission(plan).map_err(Error::Pend)
     }
 
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    pub(in crate::basis::mapping) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.source.plan(plan).map_err(Error::Flat)?;
         self.plan_grant(plan)?;
         self.permit.plan(plan).map_err(Error::Pend)
     }
 
-    pub(crate) fn validate(
+    pub(in crate::basis::mapping) fn validate(
         &self,
         held: &mut TurnAccess<'_>,
         target: NestRange,
@@ -159,7 +163,64 @@ impl Resolution {
         .map_err(Error::Flat)
     }
 
-    pub(crate) fn record(&self, held: &mut TurnAccess<'_>, view: ViewId, revision: u64) {
+    /// Reuse a live View without adopting another access. Only an absent
+    /// endpoint can fall through to Project. A refused observation leaves
+    /// the attempt and the original preparation untouched.
+    pub(crate) fn observe(
+        &self,
+        input: &grip::Hint,
+        qualification: &'static Qualification,
+        mode: TurnMode,
+        installed: impl FnOnce() -> Result<(), Error>,
+        active: impl FnOnce(EffectPosition, Privilege) -> Result<(), Error>,
+    ) -> Result<Option<ViewId>, Error> {
+        let memo = self.existing.ok_or(Error::Scope)?;
+        let binding = self.binding.locator();
+        let Some(id) = binding
+            .state()
+            .acquire(|state| state.at_endpoints(memo, self.binding))??
+        else {
+            return Ok(None);
+        };
+        let admission = binding.view_admission(id)?;
+        let mut workspace = TurnWorkspace::<
+            { 3 + VIEW_TURNS + RecoveryWindow::TURNS + 2 * HOLDING_TURNS + CHAIN_TURNS },
+        >::new();
+        let mut pins = [const { None }; VIEW_PINS + RecoveryWindow::PINS + 3 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        input.plan_access(&mut plan).map_err(Error::Cell)?;
+        admission.plan(&mut plan)?;
+        self.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            qualification.check_open(held)?;
+            let state = held.access(binding.state()).expect("original Nest");
+            let range = state.recovery_memo_target(memo, self.span, input.slice())?;
+            let audience = state.source_audience(self.binding, qualification, input.audience)?;
+            input.check_prepared(held, audience).map_err(Error::Cell)?;
+            self.validate(held, range, input)?;
+            installed()?;
+            let revision =
+                admission.with_refreshed_view(binding, held, qualification, |edit, _| {
+                    let view = edit.view();
+                    active(view.effect_position(id)?, self.privilege)?;
+                    if view.phase() != ViewPhase::Active || !view.rights().covers(input.rights()) {
+                        return Err(Error::Shut);
+                    }
+                    Ok(view.revision())
+                })?;
+            self.record(held, id, revision);
+            Ok(Some(id))
+        })?
+    }
+
+    pub(in crate::basis::mapping) fn record(
+        &self,
+        held: &mut TurnAccess<'_>,
+        view: ViewId,
+        revision: u64,
+    ) {
         held.access(self.binding.state())
             .expect("original Nest")
             .publish_recovery_result(self.attempt, self.input, view, revision);
@@ -167,6 +228,29 @@ impl Resolution {
 }
 
 impl super::super::State {
+    /// Select the original window for a native projection. A User
+    /// source requires its exact recovery attempt and receiving grant.
+    pub(crate) fn project_source(
+        &self,
+        placement: Option<SpanId>,
+        request: ProjectRequest,
+        resolution: Option<&Resolution>,
+    ) -> Result<(Option<RecoveryWindow>, Privilege), Error> {
+        let source = self.projection_source(placement, request.deck())?;
+        match (source, resolution) {
+            (Some((window, privilege)), Some(work))
+                if placement == Some(work.span)
+                    && request.permit == work.permit
+                    && privilege == work.privilege =>
+            {
+                Ok((Some(window), privilege))
+            }
+            (Some((window, Privilege::Kernel)), None) => Ok((Some(window), Privilege::Kernel)),
+            (None, None) => Ok((None, Privilege::Kernel)),
+            _ => Err(Error::Scope),
+        }
+    }
+
     /// Only the Pager can supply a request for a new recovered Memo. A
     /// one-shot resident selection still needs an ordinary reservation.
     pub(in crate::basis::mapping) fn check_mapping_source(

@@ -11,7 +11,7 @@ use {
             mapping::{
                 DeckId, DeckPermit, Error, Progress, ProjectRequest, ProtectCompletion, ProtectId,
                 ProtectRequest, Qualification, SpanId, ViewId, ViewPhase, ViewProgress,
-                view::{EffectPosition, VIEW_PINS, VIEW_TURNS},
+                view::EffectPosition,
             },
             material::{
                 self, Rights, grip,
@@ -337,21 +337,9 @@ impl Editor<'_, '_, '_> {
         {
             return Err(Error::Scope);
         }
-        let (recovery, privilege) = binding.state().acquire(|state| {
-            let source = state.projection_source(relation.placement, request.deck())?;
-            match (source, publish) {
-                (Some((window, privilege)), Some(publish))
-                    if relation.placement == Some(publish.span())
-                        && request.permit == publish.permit()
-                        && privilege == publish.privilege() =>
-                {
-                    Ok((Some(window), privilege))
-                }
-                (Some((window, Privilege::Kernel)), None) => Ok((Some(window), Privilege::Kernel)),
-                (None, None) => Ok((None, Privilege::Kernel)),
-                _ => Err(Error::Scope),
-            }
-        })??;
+        let (recovery, privilege) = binding
+            .state()
+            .acquire(|state| state.project_source(relation.placement, request, publish))??;
         let effect = self.work.free_effect()?;
         let physical = input.physical();
         let mut space = TurnWorkspace::<RECOVERY_TURNS>::new();
@@ -552,55 +540,6 @@ impl Editor<'_, '_, '_> {
     }
 }
 
-impl Editor<'_, '_, '_> {
-    fn observe_recovery_memo(
-        &self,
-        id: ViewId,
-        publish: &Resolution,
-        input: &grip::Hint,
-        mode: TurnMode,
-    ) -> Result<ViewId, Error> {
-        let qualification = self.qualification;
-        let binding = self.binding.locator();
-        let memo = id.memo();
-        let admission = binding.view_admission(id)?;
-        let mut workspace = TurnWorkspace::<
-            { 3 + VIEW_TURNS + RecoveryWindow::TURNS + 2 * HOLDING_TURNS + CHAIN_TURNS },
-        >::new();
-        let mut pins = [const { None }; VIEW_PINS + RecoveryWindow::PINS + 3 * HOLDING_PINS];
-        let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(binding.state()).expect("original Nest");
-        qualification.plan(&mut plan)?;
-        input.plan_access(&mut plan).map_err(Error::Cell)?;
-        admission.plan(&mut plan)?;
-        publish.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            qualification.check_open(held)?;
-            let state = held.access(binding.state()).expect("original Nest");
-            let target = input.slice();
-            let range = state.recovery_memo_target(memo, publish.span(), target)?;
-            let audience = state.source_audience(self.binding, qualification, input.audience)?;
-            input.check_prepared(held, audience).map_err(Error::Cell)?;
-            publish.validate(held, range, input)?;
-            self.root.installed().ok_or(Error::Scope)?;
-            let revision =
-                admission.with_refreshed_view(binding, held, qualification, |edit, _| {
-                    let native = self.work.retained(edit.view().effect_position(id)?)?;
-                    if edit.view().phase() != ViewPhase::Active
-                        || !edit.view().rights().covers(input.rights())
-                        || native.phase() != TranslationPhase::Active
-                        || native.privilege() != publish.privilege()
-                    {
-                        return Err(Error::Shut);
-                    }
-                    Ok(edit.view().revision())
-                })?;
-            publish.record(held, id, revision);
-            Ok(id)
-        })?
-    }
-}
-
 impl Custody<'_, '_> {
     /// Commit a current Resident page under its original request. An exact
     /// replay reads the retained result even after the native mapping retires.
@@ -639,11 +578,22 @@ impl Editor<'_, '_, '_> {
             permit,
             |work, prepared, address| {
                 if let Some(existing) = work.existing() {
-                    let view = binding
-                        .state()
-                        .acquire(|state| state.at_endpoints(existing, binding))??;
-                    if let Some(view) = view {
-                        return self.observe_recovery_memo(view, work, prepared, mode);
+                    if let Some(view) = work.observe(
+                        prepared,
+                        self.qualification,
+                        mode,
+                        || self.root.installed().map(|_| ()).ok_or(Error::Scope),
+                        |position, privilege| {
+                            let native = self.work.retained(position)?;
+                            if native.phase() != TranslationPhase::Active
+                                || native.privilege() != privilege
+                            {
+                                return Err(Error::Shut);
+                            }
+                            Ok(())
+                        },
+                    )? {
+                        return Ok(view);
                     }
                     let project =
                         ProjectRequest::new(existing, binding, permit, prepared.rights())?;

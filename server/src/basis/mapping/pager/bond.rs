@@ -22,9 +22,9 @@ pub struct Bond {
     pub(super) span: Slot,
     grants: [pend::RegisteredUse; 2],
     pub(super) route: Option<delivery::route::FaultRoute<pend::RegisteredUse>>,
-    pub(crate) source: RecoveryWindow,
+    pub(super) source: RecoveryWindow,
     pub(super) draining: bool,
-    pub(crate) ceiling: Rights,
+    pub(super) ceiling: Rights,
     // The Span keeps the Nest alive. A User Deck can leave and be
     // replaced first, so keep its entire local key, including generation.
     user_deck: Option<Key<()>>,
@@ -205,17 +205,31 @@ impl super::super::State {
         Ok(self.placement_source(placement)?.is_some())
     }
 
-    pub(crate) fn placement_source(
+    pub(in crate::basis::mapping) fn placement_source(
         &self,
         placement: Option<super::SpanId>,
-    ) -> Result<Option<&Bond>, Error> {
+    ) -> Result<Option<RecoveryWindow>, Error> {
         match placement {
-            Some(span) if self.recoverable_span(span)? => self.recovery_for(span).map(Some),
+            Some(span) if self.recoverable_span(span)? => {
+                self.recovery_for(span).map(|bond| Some(bond.source))
+            }
             _ => Ok(None),
         }
     }
 
-    pub(crate) fn projection_source(
+    /// Founding joins a Unit to a User recovery source. Its caller
+    /// supplies the protected Deck and Span, never a claimed privilege.
+    pub(crate) fn check_user_recovery(&self, span: SpanId, deck: DeckId) -> Result<(), Error> {
+        let (_, privilege) = self
+            .projection_source(Some(span), deck)?
+            .ok_or(Error::Scope)?;
+        if self.span_observation(span)?.phase != SpanPhase::Open || privilege != Privilege::User {
+            return Err(Error::Scope);
+        }
+        Ok(())
+    }
+
+    pub(super) fn projection_source(
         &self,
         placement: Option<SpanId>,
         deck: DeckId,
@@ -230,7 +244,16 @@ impl super::super::State {
         Ok(Some((source.source, privilege)))
     }
 
-    pub(in crate::basis::mapping) fn source_for_deck(
+    pub(in crate::basis::mapping) fn source_privilege(
+        &self,
+        span: SpanId,
+        deck: DeckId,
+    ) -> Result<Privilege, Error> {
+        self.source_for_deck(span, deck)
+            .map(|(_, privilege)| privilege)
+    }
+
+    pub(super) fn source_for_deck(
         &self,
         span: SpanId,
         deck: DeckId,

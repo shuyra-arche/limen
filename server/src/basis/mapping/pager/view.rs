@@ -129,7 +129,7 @@ impl NestStorage {
 impl super::super::State {
     /// Validate the retained address relation before publishing an exact
     /// recovery result against its still-live view.
-    pub(crate) fn recovery_memo_target(
+    pub(super) fn recovery_memo_target(
         &self,
         memo: MemoId,
         span: super::super::SpanId,
@@ -152,10 +152,7 @@ impl super::super::State {
         id: super::super::ViewId,
     ) -> Result<crate::basis::hold::RecoveryWindow, Error> {
         let placement = self.original_view(id)?.placement();
-        Ok(self
-            .placement_source(placement)?
-            .ok_or(Error::State)?
-            .source)
+        self.placement_source(placement)?.ok_or(Error::State)
     }
 }
 impl NestLocator<'static> {

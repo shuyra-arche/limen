@@ -10,7 +10,7 @@ use {
     crate::{
         basis::{
             cage::{CageLocator, CageOwner, CageTarget},
-            mapping::{DeckId, DeckPermit, SpanId, SpanPhase},
+            mapping::{DeckId, DeckPermit, SpanId},
             pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
             room::{Occupancy, Room},
             sign::{Sign, SignId},
@@ -21,7 +21,6 @@ use {
     },
     metal::{
         chrono::treaty::{Clock, Deadline},
-        memory::mmu::treaty::Privilege,
         processor::treaty::{self, ProcessorId, extension::Supply},
     },
 };
@@ -861,14 +860,7 @@ fn qualify_deck_grant(
             return Err(Error::State);
         }
         let state = held.access(memory.deck().state()).expect("original Nest");
-        let (_, privilege) = state
-            .projection_source(Some(recovery.span), memory.deck())?
-            .ok_or(crate::basis::mapping::Error::Scope)?;
-        if state.span_observation(recovery.span)?.phase != SpanPhase::Open
-            || privilege != Privilege::User
-        {
-            return Err(crate::basis::mapping::Error::Scope.into());
-        }
+        state.check_user_recovery(recovery.span, memory.deck())?;
     }
     Ok(())
 }

@@ -47,7 +47,7 @@ impl ViewAdmission {
         };
         if self.id.deck() != binding
             || !view.range().covers(span)
-            || state.source_for_deck(reservation, binding)?.1 != Privilege::User
+            || state.source_privilege(reservation, binding)? != Privilege::User
         {
             return Err(Error::Scope);
         }
