@@ -15,10 +15,7 @@ use super::{
 };
 use crate::basis::{
     cage::Published,
-    cell::{
-        Cell, CellId, CellLocator, CellObject, CellPermit, CellReturn, PrivateCell, UseId,
-        UseReceiver, UseRequest,
-    },
+    cell::{Cell, CellId, CellLocator, CellObject, CellPermit, CellReturn, PrivateCell, grip},
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 
@@ -351,10 +348,10 @@ impl Flat {
         select: HoldingAccess<FlatPermit>,
         physical: HoldingAccess<CellPermit>,
         range: ByteRange,
-        request: UseRequest,
-        receiver: &'static UseReceiver,
+        request: grip::Spec,
+        receiver: &'static grip::Palm,
         mode: TurnMode,
-    ) -> Result<UseId, Error> {
+    ) -> Result<grip::Id, Error> {
         let original = self.prepare_slot(expected)?;
         let cell = original.reference();
         let pages = self.selected_pages(expected, range)?;

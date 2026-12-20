@@ -1,7 +1,7 @@
 //! Joint Map and Project acceptance with exact native preparation handoff.
 use crate::{
     basis::{
-        cell::{Audience, UseCandidate},
+        cell::{Audience, grip},
         nest::{
             CustodyPosition, DeckId, DeckPermit, Error, MemoObservation, ProjectRequest,
             Qualification, SpanId, State, ViewId, view::View,
@@ -17,7 +17,7 @@ fn audience(
     state: &mut State,
     binding: DeckId,
     qualification: &'static Qualification,
-    input: &UseCandidate,
+    input: &grip::Hint,
     pier: Option<Audience>,
 ) -> Result<Audience, Error> {
     match pier {
@@ -35,7 +35,7 @@ pub(crate) fn publish_map<'turn, Native>(
     binding: DeckId,
     placement: Option<SpanId>,
     range: NestRange,
-    input: &UseCandidate,
+    input: &grip::Hint,
     qualification: &'static Qualification,
     pier: Option<Audience>,
     permit: Option<HoldingAccess<DeckPermit>>,
@@ -100,7 +100,7 @@ pub(crate) fn publish_project<'turn, Native>(
     binding: DeckId,
     request: ProjectRequest,
     original: MemoObservation,
-    input: &UseCandidate,
+    input: &grip::Hint,
     qualification: &'static Qualification,
     pier: Option<Audience>,
     original_span: Option<Registration>,

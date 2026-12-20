@@ -1,28 +1,29 @@
 //! Recheck or settle the original accepted use under the original Cell Turn.
-use super::{AdoptedUse, UseCandidate, physical};
-use crate::basis::cell::{Error, Rights, UseConsumer};
+use super::super::{Consumer, Mark};
+use super::{Access, Hint, physical};
+use crate::basis::cell::{Error, Rights};
 use core::ptr;
 use metal::model::{ByteRange, PhysicalRange};
 
-impl AdoptedUse {
+impl Access {
     fn original<'a>(
         &self,
         held: &'a mut crate::basis::cell::CellTurn<'_>,
-        owner: UseConsumer,
-    ) -> Result<(&'a super::super::UseRecord, PhysicalRange), Error> {
-        let key = self.access.position(held)?;
+        owner: Consumer,
+    ) -> Result<(&'a Mark, PhysicalRange), Error> {
+        let key = self.grip.position(held)?;
         let slot = held.state.general_mut()?;
         let base = slot.record()?.plot.physical().start();
-        let record = slot.uses.accepted(key, owner)?;
+        let record = slot.grips.accepted(key, owner)?;
         Ok((record, physical(base, record.range)?))
     }
 
     fn original_locked<'a>(
         &self,
         held: &'a mut crate::basis::cell::CellTurn<'_>,
-        owner: UseConsumer,
+        owner: Consumer,
         extent: PhysicalRange,
-    ) -> Result<&'a super::super::UseRecord, Error> {
+    ) -> Result<&'a Mark, Error> {
         let (record, original) = self.original(held, owner)?;
         if original != extent {
             return Err(Error::Scope);
@@ -36,7 +37,7 @@ impl AdoptedUse {
     pub(in crate::basis) fn original_extent(
         &self,
         held: &mut crate::basis::cell::CellTurn<'_>,
-        owner: UseConsumer,
+        owner: Consumer,
         bytes: ByteRange,
         rights: Rights,
     ) -> Result<PhysicalRange, Error> {
@@ -56,10 +57,10 @@ impl AdoptedUse {
     pub(crate) fn check_protection(
         &self,
         held: &mut crate::basis::cell::CellTurn<'_>,
-        owner: UseConsumer,
+        owner: Consumer,
         extent: PhysicalRange,
         old: Rights,
-        replacement: Option<&UseCandidate>,
+        replacement: Option<&Hint>,
     ) -> Result<(), Error> {
         let record = self.original_locked(held, owner, extent)?;
         if record.rights != old {
@@ -81,15 +82,15 @@ impl AdoptedUse {
     pub(crate) fn narrow(
         &self,
         held: &mut crate::basis::cell::CellTurn<'_>,
-        owner: UseConsumer,
+        owner: Consumer,
         extent: PhysicalRange,
     ) -> Result<(), Error> {
         self.original_locked(held, owner, extent)?;
         held.state
             .general_mut()?
-            .uses
+            .grips
             .entries
-            .get_mut(self.access.key)
+            .get_mut(self.grip.key)
             .ok_or(Error::Scope)?
             .narrow()
     }
@@ -97,7 +98,7 @@ impl AdoptedUse {
     fn check_pair(
         &self,
         held: &mut crate::basis::cell::CellTurn<'_>,
-        owner: UseConsumer,
+        owner: Consumer,
         replacement: &Self,
         extent: PhysicalRange,
     ) -> Result<Rights, Error> {
@@ -120,19 +121,19 @@ impl AdoptedUse {
     }
 
     fn settle(&self, held: &mut crate::basis::cell::CellTurn<'_>) {
-        let key = self.access.position(held).expect("validated Cell");
+        let key = self.grip.position(held).expect("validated Cell");
         let store = held
             .state
             .general_mut()
             .expect("validated general access store");
-        store.uses.settle(key);
+        store.grips.settle(key);
     }
 
     /// Settle the old access after the consumer installs its replacement.
     pub(crate) fn settle_replaced(
         &self,
         held: &mut crate::basis::cell::CellTurn<'_>,
-        owner: UseConsumer,
+        owner: Consumer,
         replacement: &Self,
         extent: PhysicalRange,
     ) -> Result<(), Error> {
@@ -145,7 +146,7 @@ impl AdoptedUse {
     pub(crate) fn finish_locked(
         &self,
         held: &mut crate::basis::cell::CellTurn<'_>,
-        owner: UseConsumer,
+        owner: Consumer,
         extent: PhysicalRange,
         rights: Rights,
         replacement: Option<&Self>,

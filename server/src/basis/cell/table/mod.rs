@@ -1,7 +1,5 @@
 //! Private Cell custody for the MMU's dedicated table-page material.
-use super::{
-    Cell, CellId, CellStorage, CellTurn, Error, MappedRange, Plot, RetainedRange, UsePhase,
-};
+use super::{Cell, CellId, CellStorage, CellTurn, Error, MappedRange, Plot, RetainedRange};
 use crate::basis::pend;
 use core::mem::MaybeUninit;
 use {
@@ -22,6 +20,14 @@ use {
     },
     metal::memory::mmu::treaty::AcquireError,
 };
+
+// A dedicated table page retains its exclusive mapping across both
+// operations. Neither exclusive ownership nor exposure implies admission.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Phase {
+    Issued,
+    Adopted,
+}
 
 impl From<TurnAcquireError> for AcquireError {
     fn from(error: TurnAcquireError) -> Self {
@@ -44,7 +50,7 @@ pub(super) struct TableRecord {
 // position and first generation never vary. Only accepted bytes can be
 // retained across a hardware publication.
 enum TableMaterial {
-    Exclusive(MappedRange<'static>, Option<UsePhase>),
+    Exclusive(MappedRange<'static>, Option<Phase>),
     Retained(RetainedRange<'static>),
 }
 

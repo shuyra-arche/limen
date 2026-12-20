@@ -5,7 +5,7 @@ pub(in crate::basis) struct IssueSeal(());
 use crate::basis::cell::{
     ByteRange, CareId, Cell, CellId, CellLocator, CellPermit, CellReturn, CellStorage, Error,
     Generation, Handle, InitializedCell, MappedStorage, Rights, TurnAccess, TurnMode, TurnPlan,
-    TurnWorkspace, UseRequest,
+    TurnWorkspace, grip,
 };
 use crate::basis::pend::HoldingIdentity;
 use crate::basis::{
@@ -391,7 +391,7 @@ impl Published<CellObject> {
         &self,
         supply: RootSupply<CellPermit>,
         range: ByteRange,
-        request: UseRequest,
+        request: grip::Spec,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
         let cell = self.access_cell(mode)?;
@@ -419,7 +419,7 @@ impl Published<CellObject> {
         held: &mut TurnAccess<'_>,
         cell: CellLocator,
         range: ByteRange,
-        request: UseRequest,
+        request: grip::Spec,
     ) -> Result<CellPermit, Error> {
         let original = self.resident(held)?.permit;
         if original.cell.id() != cell.id()

@@ -14,8 +14,9 @@ use crate::basis::flat::{Error, Flat, HeldAt, data::Boundary};
 use crate::{
     basis::{
         cell::{
-            CareId, CellLocator, Rights, UseId,
-            care::usage::{self, AccessSpec, AdoptedUse, IssuedUse, ReceiverId},
+            CareId, CellLocator, Rights,
+            care::usage::{self, AccessSpec, ReceiverId, Ticket, Work},
+            grip,
         },
         pend::{self, Registration},
     },
@@ -67,7 +68,7 @@ pub(super) struct Side<P = AccessSpec> {
 }
 
 impl Side {
-    fn boundary(&self, after: Option<UseId>) -> Boundary {
+    fn boundary(&self, after: Option<grip::Id>) -> Boundary {
         Boundary {
             held: self.slot,
             maintenance: self.physical.round,
@@ -113,7 +114,7 @@ impl CareReceiver {
     }
 
     // Cell compares this stable nonzero receiver address with its original round
-    // and UseId. Recovery takes the actual reference from the checked Slot.
+    // and grip::Id. Recovery takes the actual reference from the checked Slot.
     pub(in crate::basis::flat) fn id(self) -> ReceiverId {
         match self {
             Self::Zero(receiver) => ReceiverId::of(receiver),
@@ -121,7 +122,7 @@ impl CareReceiver {
         }
     }
 
-    /// Advance an exact shared physical Use through its actual receiver.
+    /// Advance a shared physical registration through its original receiver.
     /// A revoke does not discard an accepted operation or its material.
     ///
     /// # Safety
@@ -157,7 +158,7 @@ impl CareReceiver {
 
     /// Cancel an original preparation or finish an already completed effect.
     /// An accepted effect still waiting or executing retains its material.
-    pub fn recover(self, access: UseId, mode: TurnMode) -> Result<CareOutcome, Error> {
+    pub fn recover(self, access: grip::Id, mode: TurnMode) -> Result<CareOutcome, Error> {
         match self {
             Self::Zero(receiver) => receiver.recover::<5>(access, mode),
             Self::Copy(receiver) => receiver.recover::<9>(access, mode),
@@ -170,7 +171,7 @@ impl CareReceiver {
     /// The caller preserves the originally admitted coherent RAM mapping
     /// and exclusion for the entire effect. This may perform the accepted
     /// byte operation if no other executor has started it.
-    pub unsafe fn advance(self, access: UseId, mode: TurnMode) -> Result<CareOutcome, Error> {
+    pub unsafe fn advance(self, access: grip::Id, mode: TurnMode) -> Result<CareOutcome, Error> {
         match self.recover(access, mode) {
             Err(Error::Acquire(TurnAcquireError::Busy)) => {}
             result => return result,
@@ -206,13 +207,13 @@ struct Group<const N: usize, S, T> {
 pub(super) type History = Side<(CareId, Key<()>)>;
 
 impl History {
-    fn access(self) -> UseId {
+    fn access(self) -> grip::Id {
         let (round, key) = self.physical;
         round.access(key)
     }
 }
 
-type Access<const N: usize> = Group<N, HeldAt, Use<[IssuedUse; N], [AdoptedUse; N]>>;
+type Access<const N: usize> = Group<N, HeldAt, Use<[Ticket; N], [Work; N]>>;
 type Receipt<const N: usize> = Group<N, History, CareOutcome>;
 
 // Discovery collects only the original settlement locks. All or none of
@@ -220,20 +221,20 @@ type Receipt<const N: usize> = Group<N, History, CareOutcome>;
 type Settlement<const N: usize> = Group<N, History, Option<[Registration; N]>>;
 
 impl<const N: usize, T> Group<N, History, T> {
-    fn ids(&self) -> [UseId; N] {
+    fn ids(&self) -> [grip::Id; N] {
         self.sides.map(History::access)
     }
 }
 
-// The original UseIds already identify this position. The only observers
+// The original grip::Id values identify this position. The only observers
 // are protected reads. The executor keeps its own independent effect word.
 type Position<const N: usize> = Outcome<Access<N>, Receipt<N>>;
 
 impl<const N: usize> Access<N> {
-    fn ids(&self) -> [UseId; N] {
+    fn ids(&self) -> [grip::Id; N] {
         match &self.state {
-            Use::Pending(uses) => uses.each_ref().map(IssuedUse::id),
-            Use::Ready(uses) => uses.each_ref().map(AdoptedUse::id),
+            Use::Pending(uses) => uses.each_ref().map(Ticket::id),
+            Use::Ready(uses) => uses.each_ref().map(Work::id),
         }
     }
 
@@ -258,14 +259,14 @@ impl<const N: usize> Access<N> {
             }),
             state: match &self.state {
                 Use::Pending(_) => None,
-                Use::Ready(uses) => Some(uses.each_ref().map(AdoptedUse::registration)),
+                Use::Ready(uses) => Some(uses.each_ref().map(Work::registration)),
             },
         }
     }
 }
 
 impl<const N: usize> Receipt<N> {
-    fn read(position: &Position<N>, uses: [UseId; N]) -> Option<Self> {
+    fn read(position: &Position<N>, uses: [grip::Id; N]) -> Option<Self> {
         match position {
             Position::Ready(receipt) if receipt.ids() == uses => Some(*receipt),
             _ => None,
@@ -274,7 +275,7 @@ impl<const N: usize> Receipt<N> {
 
     fn replay(
         position: &Position<N>,
-        uses: [UseId; N],
+        uses: [grip::Id; N],
         outcome: CareOutcome,
         matches: impl FnOnce([History; N]) -> bool,
     ) -> Result<bool, Error> {
@@ -326,9 +327,9 @@ impl<const N: usize> Operation<N> {
         held: &mut TurnAccess<'held>,
         flats: [&Flat; N],
         sides: &[Side; N],
-        after: [Option<UseId>; N],
+        after: [Option<grip::Id>; N],
         cells: [CellLocator; N],
-    ) -> Result<[UseId; N], Error>
+    ) -> Result<[grip::Id; N], Error>
     where
         CareReceiver: From<&'static Self>,
     {
@@ -369,7 +370,7 @@ impl<const N: usize> Operation<N> {
             sides[index].slot.attach_receiver(held, receiver);
             access
         });
-        let ids = uses.each_ref().map(IssuedUse::id);
+        let ids = uses.each_ref().map(Ticket::id);
         self.effect.store(READY, Relaxed);
         *self.position(held) = Position::Pending(Access {
             sides: sides.each_ref().map(|side| side.slot),
@@ -382,13 +383,13 @@ impl<const N: usize> Operation<N> {
         Ok(ids)
     }
 
-    pub(super) fn active_ids(&self) -> Result<Option<[UseId; N]>, Error> {
+    pub(super) fn active_ids(&self) -> Result<Option<[grip::Id; N]>, Error> {
         Ok(self
             .position
             .acquire(|position| position.pending().map(Access::ids))?)
     }
 
-    pub(super) fn original_operation(&self, access: UseId) -> Result<[UseId; N], Error> {
+    pub(super) fn original_operation(&self, access: grip::Id) -> Result<[grip::Id; N], Error> {
         self.position.acquire(|position| {
             let ids = match position {
                 Position::Ready(receipt) => receipt.ids(),
@@ -400,7 +401,7 @@ impl<const N: usize> Operation<N> {
 
     pub(super) fn original_sides(
         &self,
-        uses: [UseId; N],
+        uses: [grip::Id; N],
         controls: &[CareControl; N],
     ) -> Result<[Side; N], Error> {
         self.position.acquire(|position| {
@@ -420,7 +421,7 @@ impl<const N: usize> Operation<N> {
         })?
     }
 
-    fn access_for_registration(&self, original: Registration) -> Result<Option<UseId>, Error> {
+    fn access_for_registration(&self, original: Registration) -> Result<Option<grip::Id>, Error> {
         Ok(self.position.acquire(|position| match position {
             Position::Pending(Access {
                 state: Use::Ready(uses),
@@ -428,18 +429,18 @@ impl<const N: usize> Operation<N> {
             }) => uses
                 .iter()
                 .find(|access| access.registration() == original)
-                .map(AdoptedUse::id),
+                .map(Work::id),
             _ => None,
         })?)
     }
 
-    pub(super) fn outcome(&self, uses: [UseId; N]) -> Result<Option<CareOutcome>, Error> {
+    pub(super) fn outcome(&self, uses: [grip::Id; N]) -> Result<Option<CareOutcome>, Error> {
         Ok(self
             .position
             .acquire(|position| Receipt::read(position, uses).map(|receipt| receipt.state))?)
     }
 
-    pub(super) fn forget(&self, uses: [UseId; N]) -> Result<(), Error> {
+    pub(super) fn forget(&self, uses: [grip::Id; N]) -> Result<(), Error> {
         self.position.acquire(|position| {
             Receipt::read(position, uses).ok_or(Error::Scope)?;
             assert!(position.forget(|_| None));
@@ -451,7 +452,7 @@ impl<const N: usize> Operation<N> {
         &'static self,
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
-        uses: [UseId; N],
+        uses: [grip::Id; N],
     ) -> Result<(), Error>
     where
         CareReceiver: From<&'static Self>,
@@ -503,7 +504,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         id: CareId,
-        access: UseId,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<CareReceiver, Error> {
         self.with_slot(expected, mode, |held, cell| {

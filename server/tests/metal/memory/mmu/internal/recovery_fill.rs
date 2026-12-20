@@ -33,7 +33,7 @@ pub(super) struct Restored {
     pub grants: NativeGrants,
     pub publication: Publication,
     pub restored_decision: flat::Decision,
-    pub backing_after: UseId,
+    pub backing_after: grip::Id,
 }
 impl Fill<'_> {
     #[inline(never)]
@@ -47,7 +47,7 @@ impl Fill<'_> {
             .reclaim(Fast)
             .unwrap();
         let request =
-            |deck| cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ_WRITE);
+            |deck| cell::grip::Spec::for_admitted(deck, self.qualification, Rights::READ_WRITE);
         let (primary, _) = object
             .issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
@@ -150,7 +150,7 @@ impl Fill<'_> {
             object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
-                cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ),
+                cell::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
                 Fast
             ),
             Err(cell::Error::Shut)
@@ -184,7 +184,7 @@ impl Fill<'_> {
         object: &Published<CellObject>,
         input: Maintained,
         ticket: CareRequestId,
-        restored: [UseId; 2],
+        restored: [grip::Id; 2],
     ) -> (Publication, flat::Decision) {
         let supply = self.cell_supply;
         let Self {
@@ -225,7 +225,7 @@ impl Fill<'_> {
                 &select,
                 input.authority,
                 bytes,
-                cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ),
+                cell::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
                 &NATIVE_ACCESS,
                 Fast
             )
@@ -249,7 +249,7 @@ impl Fill<'_> {
             object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
-                cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ),
+                cell::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
                 Fast
             ),
             Err(cell::Error::Shut)

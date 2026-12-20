@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{self, AdoptedUse, Rights, UseCandidate, UseId},
+        cell::{self, Rights, grip},
         nest::{
             DeckId, DeckPermit, Error, NestLocator, NestStorage, Phase, ProtectCompletion,
             ProtectId, ProtectOutcome, Qualification, State,
@@ -67,7 +67,7 @@ impl State {
         revision: u64,
         qualification: &'static Qualification,
         target: Rights,
-        replacement: Option<&UseCandidate>,
+        replacement: Option<&grip::Hint>,
     ) -> Result<(EffectPosition, Slot, NestRange, Rights), Error> {
         let edit = self.refresh_view(id)?;
         if edit.view.phase() != ViewPhase::Active {
@@ -119,7 +119,7 @@ impl NestLocator<'static> {
         effect: EffectPosition,
         revision: u64,
         rights: Rights,
-        input: Option<&UseCandidate>,
+        input: Option<&grip::Hint>,
         operation: Option<HoldingAccess<DeckPermit>>,
         completion: Option<&'static ProtectCompletion>,
         qualification: &'static Qualification,
@@ -369,7 +369,7 @@ impl View {
         id: ViewId,
         physical: PhysicalRange,
         rights: Rights,
-    ) -> Result<Option<AdoptedUse>, Error> {
+    ) -> Result<Option<grip::Access>, Error> {
         if self.phase() != ViewPhase::Protecting {
             return Err(Error::State);
         }
@@ -400,11 +400,11 @@ impl View {
 // The original revision is immutable until the target is consumed.
 pub(super) struct Protection {
     pub(super) completion: Option<&'static ProtectCompletion>,
-    replacement: Option<(Rights, AdoptedUse)>,
+    replacement: Option<(Rights, grip::Access)>,
 }
 
 impl Protection {
-    pub(super) fn position(&self, current: UseId) -> Option<(Rights, Key<()>)> {
+    pub(super) fn position(&self, current: grip::Id) -> Option<(Rights, Key<()>)> {
         self.replacement.as_ref().map(|(rights, access)| {
             let position = current
                 .cell()
@@ -420,7 +420,7 @@ impl Protection {
             .map_or(Rights::READ, |(rights, _)| *rights)
     }
 
-    pub(super) fn replacement(&self) -> Option<&AdoptedUse> {
+    pub(super) fn replacement(&self) -> Option<&grip::Access> {
         self.replacement.as_ref().map(|(_, access)| access)
     }
 }

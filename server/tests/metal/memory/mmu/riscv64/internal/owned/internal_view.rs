@@ -5,7 +5,7 @@ use limen_server::cross::custody::internal::DeckSlot;
 use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-        cell::{self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseStorage},
+        cell::{self, CellObject, CellPermit, CellReturn, Rights, grip},
         nest::{MemoRetirement, ProjectRequest, ViewId, ViewProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
@@ -24,9 +24,9 @@ static PRIMARY_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static PEER_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static SPEND: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static PRIMARY: UseReceiver = UseReceiver::new();
-static PEER: UseReceiver = UseReceiver::new();
-static mut ACCESSES: UseStorage<3> = UseStorage::new();
+static PRIMARY: grip::Palm = grip::Palm::new();
+static PEER: grip::Palm = grip::Palm::new();
+static mut ACCESSES: grip::Pool<3> = grip::Pool::new();
 static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static FIRST_REMOVAL: nest::ViewRetirement = nest::ViewRetirement::new();
 static RECEIPT: MemoRetirement = MemoRetirement::new();
@@ -104,18 +104,18 @@ fn return_cell(
 }
 
 enum Command {
-    Project(ProjectRequest, UseId, &'static UseReceiver),
+    Project(ProjectRequest, grip::Id, &'static grip::Palm),
     Publish(
         nest::DeckId,
         nest::RecoveryAttempt,
         nest::RecoveryInput,
-        &'static UseReceiver,
+        &'static grip::Palm,
         HoldingAccess<nest::DeckPermit>,
     ),
     ReadWord(u64, u64),
     Protect(
         nest::ProtectRequest,
-        Option<UseId>,
+        Option<grip::Id>,
         Result<u64, nest::Error>,
     ),
     Advance(ViewId, ViewProgress),
@@ -134,13 +134,13 @@ fn issue(command: Command) {
     smp::run_view();
 }
 
-fn project(request: ProjectRequest, access: UseId) -> Result<ViewId, nest::Error> {
+fn project(request: ProjectRequest, access: grip::Id) -> Result<ViewId, nest::Error> {
     project_from(request, access, &PEER)
 }
 pub(super) fn project_from(
     request: ProjectRequest,
-    access: UseId,
-    receiver: &'static UseReceiver,
+    access: grip::Id,
+    receiver: &'static grip::Palm,
 ) -> Result<ViewId, nest::Error> {
     issue(Command::Project(request, access, receiver));
     RESULT.acquire(|s| s.take().unwrap()).unwrap()
@@ -150,7 +150,7 @@ pub(super) fn publish(
     deck: nest::DeckId,
     attempt: nest::RecoveryAttempt,
     input: nest::RecoveryInput,
-    receiver: &'static UseReceiver,
+    receiver: &'static grip::Palm,
     permit: HoldingAccess<nest::DeckPermit>,
 ) -> Result<nest::ViewId, nest::Error> {
     issue(Command::Publish(deck, attempt, input, receiver, permit));
@@ -239,8 +239,8 @@ fn check_shared_project(
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let qualification = owner.qualification().id();
     let primary_request =
-        cell::UseRequest::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
-    let peer_request = cell::UseRequest::for_admitted(deck, qualification, Rights::READ);
+        cell::grip::Spec::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
+    let peer_request = cell::grip::Spec::for_admitted(deck, qualification, Rights::READ);
     let (primary, _) = object
         .issue_access(
             RootSupply::new(supply, &FIRST),
@@ -368,7 +368,7 @@ pub(super) fn check(
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
     deck_supply: &'static PendPool<nest::DeckPermit>,
-    close_deck: impl FnOnce(&mut Custody<'_, '_>, ViewId, nest::ProtectRequest, UseId),
+    close_deck: impl FnOnce(&mut Custody<'_, '_>, ViewId, nest::ProtectRequest, grip::Id),
 ) {
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(start >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
@@ -380,8 +380,8 @@ pub(super) fn check(
     let (home, object, cell, allocation) = publish_cell(tree, cell_slot, start);
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let qualification = owner.qualification().id();
-    let primary = cell::UseRequest::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
-    let peer = cell::UseRequest::for_admitted(deck, qualification, Rights::READ_WRITE);
+    let primary = cell::grip::Spec::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
+    let peer = cell::grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE);
     let (primary, _) = object
         .issue_access(
             RootSupply::new(supply, &PRIMARY_PHYSICAL),
@@ -416,7 +416,7 @@ pub(super) fn check(
             .prepare(
                 physical.primary,
                 bytes,
-                cell::UseRequest::for_admitted(
+                cell::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -456,9 +456,9 @@ pub(super) fn check(
                 physical.peer,
                 bytes,
                 if primary_first {
-                    cell::UseRequest::for_units(deck, qualification, &[], Rights::READ).unwrap()
+                    cell::grip::Spec::for_units(deck, qualification, &[], Rights::READ).unwrap()
                 } else {
-                    cell::UseRequest::for_admitted(deck, qualification, Rights::READ)
+                    cell::grip::Spec::for_admitted(deck, qualification, Rights::READ)
                 },
                 Fast,
             )
@@ -571,7 +571,7 @@ pub(super) fn check(
                 .prepare(
                     physical.primary,
                     bytes,
-                    cell::UseRequest::for_admitted(
+                    cell::grip::Spec::for_admitted(
                         owner.deck(),
                         owner.qualification().id(),
                         Rights::READ_WRITE,
@@ -751,7 +751,7 @@ pub(super) fn check(
         .prepare(
             physical.primary,
             bytes,
-            cell::UseRequest::for_admitted(
+            cell::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -773,7 +773,7 @@ pub(super) fn check(
         .prepare(
             physical.peer,
             bytes,
-            cell::UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ_WRITE),
+            cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -783,7 +783,7 @@ pub(super) fn check(
         .prepare(
             physical.peer,
             bytes,
-            cell::UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ),
+            cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -868,7 +868,7 @@ fn check_reserved(
         .prepare(
             physical.primary,
             bytes,
-            cell::UseRequest::for_admitted(
+            cell::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -898,7 +898,7 @@ fn check_reserved(
         PEER.prepare(
             physical.peer,
             bytes,
-            cell::UseRequest::for_admitted(deck, qualification, Rights::READ),
+            cell::grip::Spec::for_admitted(deck, qualification, Rights::READ),
             Fast,
         )
         .unwrap()
@@ -1025,11 +1025,11 @@ fn writable(
     bytes: ByteRange,
     deck: nest::DeckId,
     qualification: nest::QualificationId,
-) -> UseId {
+) -> grip::Id {
     PEER.prepare(
         physical,
         bytes,
-        cell::UseRequest::for_admitted(deck, qualification, Rights::READ_WRITE),
+        cell::grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE),
         Fast,
     )
     .unwrap()
@@ -1187,7 +1187,7 @@ fn check_protect(
     parent.release().unwrap();
 }
 
-pub(super) fn reject_closed_deck(request: nest::ProtectRequest, input: UseId) {
+pub(super) fn reject_closed_deck(request: nest::ProtectRequest, input: grip::Id) {
     issue(Command::Protect(
         request,
         Some(input),

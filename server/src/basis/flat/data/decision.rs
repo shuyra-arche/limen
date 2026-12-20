@@ -10,7 +10,7 @@ use crate::basis::{
     flat::{TurnAccess, TurnScope},
 };
 use crate::{
-    basis::cell::{CareId, UseId},
+    basis::cell::{CareId, grip},
     utils::identity::treaty::Key,
 };
 use core::num::NonZeroU64;
@@ -25,7 +25,7 @@ pub type DecisionId = super::super::identity::Id<Key<FlatId>>;
 pub struct Boundary {
     pub held: HeldAt,
     pub maintenance: CareId,
-    pub after: Option<UseId>,
+    pub after: Option<grip::Id>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

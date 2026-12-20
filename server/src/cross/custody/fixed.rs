@@ -2,7 +2,7 @@
 use {
     crate::{
         basis::{
-            cell::{Rights, UseId, UseReceiver},
+            cell::{Rights, grip},
             nest::{
                 CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion, NestId,
                 NestStorage, Phase, Progress, ViewId, ViewPhase, ViewProgress,
@@ -276,8 +276,8 @@ impl Custody<'_, '_> {
         deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         address: InternalAddress,
-        receiver: &'static UseReceiver,
-        access: UseId,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         if deck != self.deck() {

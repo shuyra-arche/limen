@@ -100,7 +100,7 @@ fn take_material(held: &mut TurnAccess<'_>, cell: Cell) -> (Retired, RetainedRan
     let state = held.access(&cell.slot().0).expect("preflighted input Cell");
     assert_eq!(state.generation, Some(cell.reference.generation));
     let slot = state.general_mut().expect("original general Cell");
-    assert!(slot.uses.is_empty());
+    assert!(slot.grips.is_empty());
     assert!(slot.record().expect("original Cell").admission.state == Admission::Shut);
     let GeneralRecord {
         plot: allocation,

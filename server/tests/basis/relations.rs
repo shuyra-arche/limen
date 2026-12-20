@@ -211,29 +211,50 @@ pub fn forge_observation(observation: nest::ViewObservation) {
 
 pub fn discovery(
     history: flat::ContentHistoryDiscovery,
-    access: cell::UseDiscovery,
+    access: cell::grip::Step,
     record: limen_server::basis::pend::RecordDiscovery<flat::FlatPermit>,
 ) {
     if let flat::ContentHistoryDiscovery::Found(decision) = history {
         let _ = decision.id;
     }
-    if let cell::UseDiscovery::Found((consumer, id)) = access {
-        let _: (cell::UseConsumer, cell::UseId) = (consumer, id);
+    if let cell::grip::Step::Found((consumer, id)) = access {
+        let _: (cell::grip::Consumer, cell::grip::Id) = (consumer, id);
     }
     if let limen_server::basis::pend::RecordDiscovery::Found(issued) = record {
         let _ = issued.pend_id();
     }
 }
 
+pub fn observe_grip(palm: &cell::grip::Palm) -> Result<Option<cell::grip::Id>, cell::Error> {
+    palm.observe()
+}
+
+#[cfg(contract = "basis-grip-fields")]
+pub fn extract_grip(palm: &cell::grip::Palm, id: cell::grip::Id) {
+    let _ = palm.0;
+    let _ = id.0;
+}
+
+#[cfg(contract = "basis-grip-hint")]
+pub fn discover_grip(palm: &'static cell::grip::Palm, id: cell::grip::Id) {
+    let _ = palm.discover_access(id);
+}
+
+#[cfg(contract = "basis-grip-identity")]
+pub fn exchange_grip(id: cell::grip::Id, cell: cell::CellId) {
+    let _: cell::CellId = id;
+    let _: cell::grip::Id = cell;
+}
+
 #[cfg(contract = "basis-discovery")]
 pub fn exchange_discovery(
     history: flat::ContentHistoryDiscovery,
-    access: cell::UseDiscovery,
+    access: cell::grip::Step,
     record: limen_server::basis::pend::RecordDiscovery<flat::FlatPermit>,
 ) {
     let _: flat::ContentHistoryDiscovery = access;
-    let _: cell::UseDiscovery = history;
-    let _: cell::UseDiscovery = record;
+    let _: cell::grip::Step = history;
+    let _: cell::grip::Step = record;
 }
 
 #[cfg(contract = "basis-cursor")]
@@ -271,7 +292,7 @@ pub fn original_issuer(slot: flat::SlotRequestId, care: flat::CareRequestId) {
     let _ = care.generation();
 }
 
-pub const CELL: cell::UseStorage<1> = cell::UseStorage::new();
+pub const CELL: cell::grip::Pool<1> = cell::grip::Pool::new();
 pub const DECISIONS: flat::ContentStorage<1> = flat::ContentStorage::new();
 pub const SLOTS: flat::SlotStorage<1> = flat::SlotStorage::new();
 pub const SPANS: nest::SpanStorage<1> = nest::SpanStorage::new();
@@ -303,7 +324,7 @@ pub fn mixed_storage() {
     let _: nest::SpanStorage<1> = MEMOS;
     let _: flat::SlotStorage<1> = SPANS;
     let _: nest::MemberStorage<1> = DECKS;
-    let _: cell::UseStorage<1> = DECISIONS;
+    let _: cell::grip::Pool<1> = DECISIONS;
     let _: nest::ViewStorage<1> = MEMBERS;
     let _: nest::RecoveryStorage<1> = LINKS;
     let _: nest::RecoveryRequests<1> = SOURCES;

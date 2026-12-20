@@ -1,8 +1,7 @@
 //! A trusted CPU byte request through the Cell's retained RAM relationship.
 use crate::basis::cell::{
-    Admission, AdoptedUse, ByteRange, CellPermit, CellStorage, Error, GeneralMaterial,
-    PhysicalRange, Rights, TurnLock, TurnMode, TurnWorkspace, UseConsumer, UseCursor, UseId,
-    UseReceiver, UseRequest, pend, ptr,
+    Admission, ByteRange, CellPermit, CellStorage, Error, GeneralMaterial, PhysicalRange, Rights,
+    TurnLock, TurnMode, TurnWorkspace, grip, pend, ptr,
 };
 use crate::basis::pend::{
     CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PreparedUse, RegisteredUse,
@@ -30,7 +29,7 @@ pub enum Outcome {
 }
 
 struct Pending {
-    access: AdoptedUse,
+    access: grip::Access,
     registration: RegisteredUse,
     range: ByteRange,
     extent: PhysicalRange,
@@ -38,8 +37,8 @@ struct Pending {
     operation: Option<Operation>,
 }
 
-// The Cell's UseId names both the live access and its retained result.
-type Position = crate::utils::identity::treaty::Outcome<Pending, (UseId, Outcome)>;
+// The Cell's grip::Id names both the live access and its retained result.
+type Position = crate::utils::identity::treaty::Outcome<Pending, (grip::Id, Outcome)>;
 
 enum Step {
     Finished(Outcome),
@@ -52,7 +51,7 @@ pub struct ByteRequest {
     control: Control,
 }
 
-impl UseRequest {
+impl grip::Spec {
     pub fn for_direct_bytes(owner: &'static ByteRequest, rights: Rights) -> Self {
         Self::for_direct(owner, rights)
     }
@@ -83,8 +82,8 @@ impl ByteRequest {
     /// together with the consumer control before any byte effect.
     pub fn submit_prepared(
         &'static self,
-        preparation: &'static UseReceiver,
-        id: UseId,
+        preparation: &'static grip::Palm,
+        id: grip::Id,
         authority: HoldingAccess<Permit>,
         op: Operation,
         mode: TurnMode,
@@ -157,7 +156,7 @@ impl ByteRequest {
         authority: HoldingAccess<Permit>,
         op: Operation,
         mode: TurnMode,
-    ) -> Result<UseId, Error> {
+    ) -> Result<grip::Id, Error> {
         let required = match op {
             Operation::Read => Rights::READ,
             Operation::Write(_) => Rights::WRITE,
@@ -165,7 +164,7 @@ impl ByteRequest {
         if range.length() != ByteLength::new(1) {
             return Err(Error::Access);
         }
-        let request = UseRequest::for_direct_bytes(self, required);
+        let request = grip::Spec::for_direct_bytes(self, required);
         let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = discovery.plan_with_pins(&mut pins);
@@ -223,7 +222,7 @@ impl ByteRequest {
                 {
                     return Err(Error::Scope);
                 }
-                slot.uses.direct_position(cell.id())?
+                slot.grips.direct_position(cell.id())?
             };
             let target = id.consumer::<Self>();
             let control_use = authority.prepare_use(held, target)?;
@@ -236,12 +235,12 @@ impl ByteRequest {
                     .expect("preflighted Cell")
                     .general_mut()
                     .expect("preflighted general Cell")
-                    .uses
+                    .grips
                     .publish_direct(id, range, required, target)
             };
             let registration = control_use.publish(held);
             let physical = physical_use.publish(held);
-            let access = AdoptedUse::direct(cell, access, audience, physical);
+            let access = grip::Access::direct(cell, access, audience, physical);
             *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
                 access,
                 registration,
@@ -260,7 +259,7 @@ impl ByteRequest {
 
     /// The one-byte native effect and its receipt share the final Turn. An
     /// interrupted observer retries by identity; completed writes never replay.
-    pub fn advance(&self, id: UseId, mode: TurnMode) -> Result<Outcome, Error> {
+    pub fn advance(&self, id: grip::Id, mode: TurnMode) -> Result<Outcome, Error> {
         let info = self.state.acquire(|s| match s {
             Position::Ready((current, result)) if *current == id => Ok(Step::Finished(*result)),
             Position::Pending(p) if p.access.id() == id => Ok(Step::Pending(
@@ -381,9 +380,9 @@ impl ByteRequest {
 
     pub fn accept_closed_access(
         &self,
-        cursor: &mut UseCursor,
-        consumer: UseConsumer,
-        id: UseId,
+        cursor: &mut grip::Scan,
+        consumer: grip::Consumer,
+        id: grip::Id,
         mode: TurnMode,
     ) -> Result<(), Error> {
         if consumer != id.consumer::<Self>() {
@@ -410,7 +409,7 @@ impl ByteRequest {
         })?
     }
 
-    pub fn forget(&self, id: UseId) -> Result<(), Error> {
+    pub fn forget(&self, id: grip::Id) -> Result<(), Error> {
         self.state.acquire(|s| {
             if !matches!(s, Position::Ready((current, _)) if *current == id) {
                 return Err(Error::Scope);

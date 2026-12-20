@@ -28,8 +28,8 @@ pub(super) fn check(
     static RETURN: CellReturn = CellReturn::new();
     static CPU: HoldingSlot<CellPermit> = HoldingSlot::new();
     static DEVICE: HoldingSlot<CellPermit> = HoldingSlot::new();
-    static CPU_ACCESS: UseReceiver = UseReceiver::new();
-    static DEVICE_ACCESS: UseReceiver = UseReceiver::new();
+    static CPU_ACCESS: grip::Palm = grip::Palm::new();
+    static DEVICE_ACCESS: grip::Palm = grip::Palm::new();
 
     let before = tree.allowance.balance().unwrap();
     let (material, spending, closing) =
@@ -46,7 +46,7 @@ pub(super) fn check(
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
     let request =
-        UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
+        grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
     let (cpu, _) = object
         .issue_access(RootSupply::new(supply, &CPU), bytes, request, Fast)
         .unwrap();
@@ -66,7 +66,7 @@ pub(super) fn check(
         Ok(ViewProgress::Active)
     );
     let deck = native.deck();
-    let request = UseRequest::for_pier(deck, source.id(), Rights::READ);
+    let request = grip::Spec::for_pier(deck, source.id(), Rights::READ);
     let (physical, revoke) = object
         .issue_access(RootSupply::new(supply, &DEVICE), bytes, request, Fast)
         .unwrap();

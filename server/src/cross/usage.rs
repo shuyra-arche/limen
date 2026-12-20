@@ -1,8 +1,9 @@
 //! One local, exclusive PCI source with a retained coherent DMA aperture.
 use crate::basis::{
     cell::{
-        AdoptedUse, Error, Rights, UseConsumer, UseCursor, UseId, UseReceiver,
+        Error, Rights,
         direct::{Control, ControlOwner, Permit, PublishedControl},
+        grip,
     },
     pend,
 };
@@ -70,7 +71,7 @@ pub enum Outcome {
 }
 
 struct Active {
-    access: AdoptedUse,
+    access: grip::Access,
     extent: PhysicalRange,
     rights: Rights,
     grant: RegisteredUse,
@@ -78,7 +79,7 @@ struct Active {
 }
 
 // The access remains pending until the device and its fabric have drained.
-type Position = crate::utils::identity::treaty::Outcome<Active, (UseId, Outcome)>;
+type Position = crate::utils::identity::treaty::Outcome<Active, (grip::Id, Outcome)>;
 
 struct Controller {
     function: EcamBusMaster<'static>,
@@ -97,8 +98,8 @@ pub struct Command {
 
 impl Command {
     /// Select this exact qualified source as the physical access audience.
-    pub fn access_request(&'static self, rights: Rights) -> crate::basis::cell::UseRequest {
-        crate::basis::cell::UseRequest::for_direct(self, rights)
+    pub fn access_request(&'static self, rights: Rights) -> grip::Spec {
+        grip::Spec::for_direct(self, rights)
     }
 
     /// # Safety
@@ -158,7 +159,7 @@ impl Command {
             .map_err(|_| Error::Access)
     }
 
-    pub fn original(&self) -> Result<Option<UseId>, Error> {
+    pub fn original(&self) -> Result<Option<grip::Id>, Error> {
         Ok(self
             .controller()?
             .position
@@ -174,8 +175,8 @@ impl Command {
     /// leaves the request active for the independent drain worker.
     pub fn submit(
         &'static self,
-        receiver: &'static UseReceiver,
-        id: UseId,
+        receiver: &'static grip::Palm,
+        id: grip::Id,
         authority: HoldingAccess<Permit>,
         direction: Direction,
         mode: TurnMode,
@@ -248,7 +249,7 @@ impl Command {
         Ok(Outcome::Pending)
     }
 
-    pub fn advance(&self, id: UseId, mode: TurnMode) -> Result<Outcome, Error> {
+    pub fn advance(&self, id: grip::Id, mode: TurnMode) -> Result<Outcome, Error> {
         let mut state = self.controller_mut()?;
         match &state.position {
             Position::Ready((original, outcome)) if *original == id => return Ok(*outcome),
@@ -334,12 +335,12 @@ impl Command {
     }
 
     /// A closing Cell can hand the exact issued command to its original
-    /// drain owner. The accepted Use remains live until advance.
+    /// drain owner. The consumer holds the Grip until advance.
     pub fn accept_closed_access(
         &self,
-        cursor: &mut UseCursor,
-        consumer: UseConsumer,
-        id: UseId,
+        cursor: &mut grip::Scan,
+        consumer: grip::Consumer,
+        id: grip::Id,
         mode: TurnMode,
     ) -> Result<(), Error> {
         if consumer != id.consumer::<Self>() {
@@ -415,7 +416,7 @@ impl Owner {
         self.original.control.shut()
     }
 
-    pub fn forget(&self, id: UseId) -> Result<(), Error> {
+    pub fn forget(&self, id: grip::Id) -> Result<(), Error> {
         let mut state = self.original.controller_mut()?;
         if !matches!(state.position, Position::Ready((original, _)) if original == id) {
             return Err(Error::Scope);

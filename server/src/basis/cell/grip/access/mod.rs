@@ -4,11 +4,10 @@ use core::ptr;
 
 use metal::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
 
-use super::{Use, UseState};
-use crate::basis::cell::usage::audience::ConsumerKey;
+use super::{Audience, Consumer, Id, Owner, Palm, Spec, audience::ConsumerKey};
 use crate::basis::cell::{
-    Admission, Audience, CellLocator, CellPermit, CellStorage, Error, GeneralMaterial, Key, Rights,
-    TurnAccess, TurnPlan, UseConsumer, UseId, UseReceiver, UseRequest,
+    Admission, CellLocator, CellPermit, CellStorage, Error, GeneralMaterial, Grip, Key, Rights,
+    TurnAccess, TurnPlan,
 };
 use crate::basis::pend::{HoldingAccess, PreparedUse, RegisteredUse, Registration};
 
@@ -21,25 +20,21 @@ fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Er
 
 /// Discovery snapshot of a real preparation. None of these copied values
 /// authorizes acceptance after dropping protection.
-pub(crate) struct UseCandidate {
-    receiver: &'static UseReceiver,
+pub(crate) struct Hint {
+    receiver: &'static Palm,
     source: HoldingAccess<CellPermit>,
     slot: &'static CellStorage,
-    id: UseId,
+    id: Id,
     range: ByteRange,
     rights: Rights,
     physical: PhysicalRange,
     pub(crate) audience: Audience,
 }
 
-impl UseReceiver {
-    pub(crate) fn discover_access(&'static self, id: UseId) -> Result<UseCandidate, Error> {
+impl Palm {
+    pub(crate) fn discover_access(&'static self, id: Id) -> Result<Hint, Error> {
         let (slot, key, audience) = self.0.acquire(|state| {
-            state
-                .as_ref()
-                .filter(|original| original.id() == id)
-                .map(|original| (original.slot, original.key, original.audience))
-                .ok_or(Error::Scope)
+            Self::lookup(state, id).map(|(grip, audience)| (grip.slot, grip.key, *audience))
         })??;
         slot.0.acquire(|state| {
             if state.generation != Some(id.0.scope().generation) {
@@ -47,15 +42,15 @@ impl UseReceiver {
             }
             let general = state.general()?;
             let base = general.record()?.plot.physical().start();
-            let record = general.uses.entries.get(key).ok_or(Error::Scope)?;
-            let UseState::Issued { receiver, source } = record.state else {
+            let record = general.grips.entries.get(key).ok_or(Error::Scope)?;
+            let Owner::Palm { receiver, source } = record.owner else {
                 return Err(Error::Scope);
             };
             if !ptr::eq(receiver, self) {
                 return Err(Error::Scope);
             }
             let physical = physical(base, record.range)?;
-            Ok(UseCandidate {
+            Ok(Hint {
                 receiver: self,
                 audience,
                 source,
@@ -69,8 +64,8 @@ impl UseReceiver {
     }
 }
 
-impl UseCandidate {
-    pub(crate) fn id(&self) -> UseId {
+impl Hint {
+    pub(crate) fn id(&self) -> Id {
         self.id
     }
 
@@ -79,10 +74,10 @@ impl UseCandidate {
     pub(crate) fn accept_direct<T: 'static>(
         &self,
         held: &mut TurnAccess<'_>,
-        consumer: UseConsumer,
+        consumer: Consumer,
         owner: &'static T,
         control: &PreparedUse,
-    ) -> Result<AdoptedUse, Error> {
+    ) -> Result<Access, Error> {
         self.accept_for(
             held,
             consumer,
@@ -149,7 +144,7 @@ impl UseCandidate {
         &self,
         held: &mut TurnAccess<'_>,
         target: Audience,
-        consumer: Option<(UseConsumer, bool)>,
+        consumer: Option<(Consumer, bool)>,
     ) -> Result<Audience<2>, Error> {
         let cell_id = self.id.0.scope();
         self.source.check_access(
@@ -157,18 +152,15 @@ impl UseCandidate {
             cell_id,
             self.slot,
             self.range,
-            UseRequest {
+            Spec {
                 rights: self.rights,
                 audience: Some(self.audience),
             },
         )?;
         let (receiver, locked) = self.slot.together(held, &self.receiver.0);
-        let original = receiver
-            .as_ref()
-            .filter(|p| p.id() == self.id)
-            .ok_or(Error::Scope)?;
-        let audience = original.audience.pair(target).ok_or(Error::Scope)?;
-        if original.audience != self.audience {
+        let (original, selected) = Palm::lookup(receiver, self.id)?;
+        let audience = selected.pair(target).ok_or(Error::Scope)?;
+        if *selected != self.audience {
             return Err(Error::Scope);
         }
         let key = original.position(&locked)?;
@@ -184,7 +176,7 @@ impl UseCandidate {
             if exclusive && !matches!(cell.storage, GeneralMaterial::Retained(_)) {
                 return Err(Error::Access);
             }
-            slot.uses.accept(
+            slot.grips.accept(
                 key,
                 self.receiver,
                 self.source,
@@ -194,7 +186,7 @@ impl UseCandidate {
                 exclusive,
             )?;
         } else {
-            slot.uses
+            slot.grips
                 .check_prepared(key, self.receiver, self.source, self.range, self.rights)?;
         }
         Ok(audience)
@@ -206,9 +198,9 @@ impl UseCandidate {
     pub(crate) fn accept(
         &self,
         held: &mut TurnAccess<'_>,
-        owner: UseConsumer,
+        owner: Consumer,
         target: Audience,
-    ) -> Result<AdoptedUse, Error> {
+    ) -> Result<Access, Error> {
         self.accept_for(held, owner, target, false, &[])
     }
 
@@ -217,21 +209,21 @@ impl UseCandidate {
     pub(crate) fn accept_after(
         &self,
         held: &mut TurnAccess<'_>,
-        owner: UseConsumer,
+        owner: Consumer,
         target: Audience,
         earlier: &[Option<&PreparedUse>],
-    ) -> Result<AdoptedUse, Error> {
+    ) -> Result<Access, Error> {
         self.accept_for(held, owner, target, false, earlier)
     }
 
     fn accept_for(
         &self,
         held: &mut TurnAccess<'_>,
-        owner: UseConsumer,
+        owner: Consumer,
         target: Audience,
         exclusive: bool,
         earlier: &[Option<&PreparedUse>],
-    ) -> Result<AdoptedUse, Error> {
+    ) -> Result<Access, Error> {
         let physical = self.source.prepare_use(held, owner)?;
         // The physical edge commits before these outer roles. They must
         // name distinct branches so their per-index ordinals cannot alias.
@@ -252,28 +244,26 @@ impl UseCandidate {
         )?;
         let audience = self.resolve_preparation(held, target, Some((owner, exclusive)))?;
         let receiver = held.access(&self.receiver.0).expect("original receiver");
-        let original = receiver.take().expect("validated prepared access");
-        Ok(AdoptedUse {
-            access: Use {
-                audience,
-                slot: original.slot,
-                generation: original.generation,
-                key: original.key,
-            },
+        let (grip, _) = receiver.take().expect("validated prepared access");
+        Ok(Access {
+            grip,
+            audience,
             physical: physical.publish(held),
         })
     }
 }
 
-/// Linear credential retained by the exact accepted consumer until settlement.
+/// A consumer owns the original Grip together with the actual Pend edge
+/// and the intersection of its two audience selections until settlement.
 #[must_use]
-pub(crate) struct AdoptedUse {
+pub(crate) struct Access {
     // Both selections stay immutable in the same admitted scope.
-    access: Use<2>,
+    grip: Grip,
+    audience: Audience<2>,
     physical: RegisteredUse,
 }
 
-impl AdoptedUse {
+impl Access {
     pub(in crate::basis::cell) fn direct(
         cell: CellLocator,
         key: Key<()>,
@@ -281,12 +271,12 @@ impl AdoptedUse {
         physical: RegisteredUse,
     ) -> Self {
         Self {
-            access: Use {
+            grip: Grip {
                 slot: cell.slot(),
                 generation: cell.id().generation,
                 key,
-                audience: audience.pair(audience).expect("exact direct consumer"),
             },
+            audience: audience.pair(audience).expect("exact direct consumer"),
             physical,
         }
     }
@@ -298,7 +288,7 @@ impl AdoptedUse {
     }
 
     pub(crate) fn audiences(&self) -> [Audience; 2] {
-        self.access.audience.members()
+        self.audience.members()
     }
 
     pub(crate) fn matches_scope(
@@ -306,7 +296,7 @@ impl AdoptedUse {
         deck: crate::basis::nest::DeckId,
         qualification: crate::basis::nest::QualificationId,
     ) -> bool {
-        self.access.audience.matches_scope(deck, qualification)
+        self.audience.matches_scope(deck, qualification)
     }
 
     pub(crate) fn admits_unit(
@@ -343,19 +333,19 @@ impl AdoptedUse {
             .all(|audience| audience.covers(member))
     }
 
-    pub(crate) fn id(&self) -> UseId {
-        self.access.id()
+    pub(crate) fn id(&self) -> Id {
+        self.grip.id()
     }
 
     pub(crate) fn slot(&self) -> &'static CellStorage {
-        self.access.slot
+        self.grip.slot
     }
 
     pub(crate) fn admission_open(
         &self,
         held: &crate::basis::cell::CellTurn<'_>,
     ) -> Result<bool, Error> {
-        self.access.position(held)?;
+        self.grip.position(held)?;
         Ok(held.state.general()?.record()?.admission.state == Admission::Open)
     }
 }

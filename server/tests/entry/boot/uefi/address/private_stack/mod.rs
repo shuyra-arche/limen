@@ -8,10 +8,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectSlot, Published},
-            cell::{
-                CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
-                UseStorage,
-            },
+            cell::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
             nest::{NestStorage, ViewId, ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
@@ -47,14 +44,14 @@ mod ordinary_ram;
 pub(super) use execution::run;
 
 static mut RECORDS: pend::Storage<CellPermit> = pend::Storage::new();
-static mut USES: UseStorage<1> = UseStorage::new();
+static mut USES: grip::Pool<1> = grip::Pool::new();
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static RETURN: CellReturn = CellReturn::new();
 static SPEND: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static HOLDING: HoldingSlot<CellPermit> = HoldingSlot::new();
-static ACCESS: UseReceiver = UseReceiver::new();
+static ACCESS: grip::Palm = grip::Palm::new();
 
 pub(super) struct Mapping {
     view: ViewId,
@@ -163,7 +160,7 @@ pub(super) fn map(
         )
     };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(BYTES)).unwrap();
-    let request = UseRequest::for_admitted(
+    let request = grip::Spec::for_admitted(
         custody.deck(),
         custody.qualification().id(),
         Rights::READ_WRITE,

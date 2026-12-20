@@ -15,7 +15,7 @@ pub(crate) struct ConsumerKey {
 }
 
 impl ConsumerKey {
-    pub(in crate::basis::cell) fn of<T: 'static>(position: &'static T) -> Self {
+    pub(super) fn of<T: 'static>(position: &'static T) -> Self {
         Self {
             contract: core::any::TypeId::of::<T>(),
             position: core::ptr::from_ref(position).addr(),
@@ -129,7 +129,7 @@ impl Audience {
         qualification: QualificationId,
         members: &'static [UnitId],
     ) -> Result<Self, Error> {
-        if members.len() > UseRequest::MAX_RESERVATIONS {
+        if members.len() > Spec::MAX_RESERVATIONS {
             return Err(Error::Capacity);
         }
         Ok(Self::selected(
@@ -230,12 +230,12 @@ impl Audience<2> {
 /// View admission request permits the eligible members of one exact Deck
 /// to use these bytes under the supplied rights.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct UseRequest {
+pub struct Spec {
     pub(in crate::basis::cell) rights: Rights,
     pub(in crate::basis::cell) audience: Option<Audience>,
 }
 
-impl From<Rights> for UseRequest {
+impl From<Rights> for Spec {
     /// A byte access without any View audience.
     fn from(rights: Rights) -> Self {
         Self {
@@ -245,7 +245,7 @@ impl From<Rights> for UseRequest {
     }
 }
 
-impl UseRequest {
+impl Spec {
     /// Authorize one separately qualified source in this exact Deck.
     /// The resulting access remains restricted to that source position.
     pub fn for_pier(deck: DeckId, source: PierId, rights: Rights) -> Self {
@@ -330,7 +330,7 @@ impl UseRequest {
     }
 }
 
-impl UseRequest {
+impl Spec {
     pub(in crate::basis) fn for_maintenance(
         round: CareId,
         receiver: ReceiverId,

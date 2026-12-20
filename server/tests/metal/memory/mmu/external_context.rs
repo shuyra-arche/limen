@@ -12,10 +12,7 @@ use limen_server::cross::custody::external::{
 };
 use limen_server::{
     basis::{
-        cell::{
-            CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
-            UseStorage,
-        },
+        cell::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
         nest::{
             self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, NestClose, NestId,
             NestStorage, Progress, SpanStorage, ViewProgress, ViewRetirement,
@@ -184,7 +181,7 @@ fn transfer(
     static ALLOCATIONS: [AllocationConstruction; 2] = [const { AllocationConstruction::new() }; 2];
     static READ: InitialSpend = InitialSpend::for_executable_cells();
     static WRITE: InitialSpend = InitialSpend::for_cells();
-    static INPUT: UseReceiver = UseReceiver::new();
+    static INPUT: grip::Palm = grip::Palm::new();
     static MAP: MemoRetirement = MemoRetirement::new();
     static VIEW: ViewRetirement = ViewRetirement::new();
     let before = allowance.balance().unwrap();
@@ -215,7 +212,7 @@ fn transfer(
     assert_eq!(source.cancel_reservation(cancelled), Err(nest::Error::Gone));
     let rights = if read { Rights::READ } else { Rights::WRITE };
     let bytes = ByteOffset::new(0).range(target.length()).unwrap();
-    let request = UseRequest::for_pier(deck, source.id(), rights);
+    let request = grip::Spec::for_pier(deck, source.id(), rights);
     let (physical, _) = object
         .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
@@ -440,7 +437,7 @@ pub(crate) fn check_via(
     ) -> Result<Attached, (OriginalRoot, nest::Error)>,
 ) -> Custody {
     static mut DATA: MaybeUninit<CellStorage> = MaybeUninit::uninit();
-    static mut ACCESSES: UseStorage<1> = UseStorage::new();
+    static mut ACCESSES: grip::Pool<1> = grip::Pool::new();
     let (allowance, start) = prepare_ram(boot);
     let baseline = allowance.balance().unwrap();
     let funding = unsafe {

@@ -13,7 +13,7 @@ use {
             },
             cell::{
                 self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-                CellStorage, Rights, UseDiscovery, UseId, UseReceiver, UseStorage,
+                CellStorage, Rights, grip,
             },
             flat::{
                 self, CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId,
@@ -87,7 +87,7 @@ static STAGE_RETURN: FlatRetirement = FlatRetirement::new();
 static mut SLOTS: [SlotStorage<1>; 2] = [const { SlotStorage::new() }; 2];
 static mut FLATS: [MaybeUninit<FlatStorage>; 2] = [const { MaybeUninit::uninit() }; 2];
 static mut CONTENT: ContentStorage<2> = ContentStorage::new();
-static mut ACCESSES: [UseStorage<3>; 2] = [const { UseStorage::new() }; 2];
+static mut ACCESSES: [grip::Pool<3>; 2] = [const { grip::Pool::new() }; 2];
 static mut CELLS: [MaybeUninit<CellStorage>; 2] = [const { MaybeUninit::uninit() }; 2];
 static STAGE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
@@ -111,7 +111,7 @@ static RECOVERED_PEER: HoldingSlot<CellPermit> = HoldingSlot::new();
 static RECOVERED_BYTES: HoldingSlot<CellPermit> = HoldingSlot::new();
 static CANDIDATE_MAINTENANCE: CareRequest = CareRequest::new();
 static RESIDENT_MAINTENANCE: CareRequest = CareRequest::new();
-static NATIVE_ACCESS: UseReceiver = UseReceiver::new();
+static NATIVE_ACCESS: grip::Palm = grip::Palm::new();
 static COPY: CareCopy = CareCopy::new();
 static EVIDENCE: [ContentEvidenceIssue; 6] = [const { ContentEvidenceIssue::new() }; 6];
 static PROOFS: [ContentEvidenceReceiver; 6] = [const { ContentEvidenceReceiver::new() }; 6];
@@ -189,10 +189,10 @@ fn confirm(
 struct NativeView {
     span: SpanId,
     mapped_view: ViewId,
-    access: UseId,
+    access: grip::Id,
 }
 
-unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: UseId) -> NativeView {
+unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: grip::Id) -> NativeView {
     let span = owner
         .reserve_span(limen_server::basis::nest::logical_range(range(
             address,
@@ -237,10 +237,10 @@ unsafe fn drain(
     view: NativeView,
 ) {
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
-    let next = |cursor: &mut cell::UseCursor| {
+    let next = |cursor: &mut cell::grip::Scan| {
         for _ in 0..=3 {
             let result = cursor.advance(Fast);
-            if result != Ok(UseDiscovery::More) {
+            if result != Ok(grip::Step::More) {
                 return result;
             }
         }
@@ -248,7 +248,7 @@ unsafe fn drain(
     };
     assert_eq!(
         next(&mut cursor),
-        Ok(UseDiscovery::Found((
+        Ok(grip::Step::Found((
             view.mapped_view.consumer(),
             view.access
         )))
@@ -258,7 +258,7 @@ unsafe fn drain(
         .locate(owner.id())
         .accept_closed_access(&mut cursor, view.mapped_view.consumer(), view.access, Fast)
         .unwrap();
-    assert_eq!(next(&mut cursor), Ok(UseDiscovery::End));
+    assert_eq!(next(&mut cursor), Ok(grip::Step::End));
     #[cfg(target_arch = "riscv64")]
     let retained = flat.recovery_span() == Ok(Some(view.span));
     #[cfg(not(target_arch = "riscv64"))]
@@ -317,7 +317,7 @@ fn cancel_failed_copy(
     (read, write)
 }
 
-unsafe fn copy(source: &Flat, read: Maintained, target: &Flat, write: Maintained) -> [UseId; 2] {
+unsafe fn copy(source: &Flat, read: Maintained, target: &Flat, write: Maintained) -> [grip::Id; 2] {
     #[cfg(target_arch = "riscv64")]
     let (read, write) = cancel_failed_copy(source, read, target, write);
     let ids = source
@@ -563,7 +563,7 @@ unsafe fn prepare_stage(
     flat_authority::root(flat_supply, &publication, stage_hold.pend_id())
         .reclaim(Fast)
         .unwrap();
-    let request = cell::UseRequest::for_admitted(
+    let request = cell::grip::Spec::for_admitted(
         owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -944,7 +944,7 @@ pub(crate) unsafe fn check(
                 &select,
                 grants.primary,
                 bytes,
-                cell::UseRequest::for_admitted(
+                cell::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -1178,7 +1178,7 @@ pub(crate) unsafe fn check(
                     &select,
                     grants.primary,
                     bytes,
-                    cell::UseRequest::for_admitted(
+                    cell::grip::Spec::for_admitted(
                         owner.deck(),
                         owner.qualification().id(),
                         Rights::READ_WRITE,
@@ -1197,7 +1197,7 @@ pub(crate) unsafe fn check(
                 )
                 .unwrap();
             use limen_server::basis::nest::{RecoveryAddress, RecoveryDecision, RecoveryInput};
-            static ACTIVE: UseReceiver = UseReceiver::new();
+            static ACTIVE: grip::Palm = grip::Palm::new();
             let terms = RecoveryAddress {
                 deck: owner.deck(),
                 span: bound,
@@ -1215,7 +1215,7 @@ pub(crate) unsafe fn check(
                     &select,
                     grants.primary,
                     bytes,
-                    cell::UseRequest::for_admitted(
+                    cell::grip::Spec::for_admitted(
                         terms.deck,
                         owner.qualification().id(),
                         Rights::READ,
@@ -1504,7 +1504,7 @@ pub(crate) unsafe fn check(
         .reclaim(Fast)
         .unwrap();
     let request =
-        cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
+        cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
     let (stage_physical, _) = stage_object
         .issue_access(RootSupply::new(supply, &STAGE_NATIVE), bytes, request, Fast)
         .unwrap();

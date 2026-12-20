@@ -1,9 +1,8 @@
 //! Temporary general admission closure of the exact held physical instance.
 
-use super::usage::GeneralUses;
 use crate::basis::cell::{
     Admission, CellId, CellLocator, CellStorage, Error, GeneralMaterial, Generation, Key,
-    TurnAccess, UseId,
+    TurnAccess, grip,
 };
 
 pub(in crate::basis) mod usage;
@@ -19,13 +18,17 @@ pub struct CareId {
 }
 
 impl CareId {
+    pub(in crate::basis::cell) fn matches_round(self, generation: Option<Generation>) -> bool {
+        generation == Some(self.round)
+    }
+
     // The round already identifies the Cell. An access in its history
     // still needs its exact local position and generation.
-    pub(in crate::basis) fn position(self, access: UseId) -> Option<Key<()>> {
+    pub(in crate::basis) fn position(self, access: grip::Id) -> Option<Key<()>> {
         self.cell.position(access)
     }
 
-    pub(in crate::basis) fn access(self, position: Key<()>) -> UseId {
+    pub(in crate::basis) fn access(self, position: Key<()>) -> grip::Id {
         self.cell.access(position)
     }
 }
@@ -36,7 +39,7 @@ pub enum CareMode {
     ReadWrite,
 }
 
-/// The cursor is actual discovery progress, not the number of live uses.
+/// The cursor is actual discovery progress, not the number of live grips.
 /// After identifies the exact last canceled or completed exception.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CarePhase {
@@ -44,15 +47,15 @@ pub enum CarePhase {
         next: usize,
     },
     Synchronizing {
-        after: Option<UseId>,
+        after: Option<grip::Id>,
     },
     Quiescent {
-        after: Option<UseId>,
+        after: Option<grip::Id>,
     },
     /// An exception remains registered, including preparation and completed
     /// byte work awaiting settlement. This is not an execution observation.
     Accessing {
-        access: UseId,
+        access: grip::Id,
     },
 }
 
@@ -62,7 +65,7 @@ pub enum CarePhase {
 pub struct CareObservation {
     slot: &'static CellStorage,
     round: CareId,
-    after: Option<UseId>,
+    after: Option<grip::Id>,
 }
 
 impl PartialEq for CareObservation {
@@ -111,12 +114,12 @@ struct Maintained<'a> {
     cell: CellId,
     care: &'a mut Care,
     material: &'a mut GeneralMaterial,
-    uses: &'a mut GeneralUses,
+    grips: &'a mut grip::Book,
 }
 
-fn phase(cell: CellId, care: &Care, uses: &GeneralUses) -> CarePhase {
-    let last = || uses.last_exception(cell);
-    if uses.exception.state.is_some() {
+fn phase(cell: CellId, care: &Care, grips: &grip::Book) -> CarePhase {
+    let last = || grips.last_exception(cell);
+    if grips.exception.state.is_some() {
         return CarePhase::Accessing { access: last() };
     }
     match care.progress {
@@ -132,7 +135,7 @@ fn phase(cell: CellId, care: &Care, uses: &GeneralUses) -> CarePhase {
 
 impl Maintained<'_> {
     fn phase(&self) -> CarePhase {
-        phase(self.cell, self.care, self.uses)
+        phase(self.cell, self.care, self.grips)
     }
 
     fn check_control(&self, current: HoldingIdentity) -> Result<(), Error> {
@@ -156,7 +159,7 @@ impl CellStorage {
         }
         let slot = state.general_mut()?;
         let record = slot.record.as_mut().ok_or(Error::Scope)?;
-        if record.admission.generation != Some(id.round) {
+        if !id.matches_round(record.admission.generation) {
             return Err(Error::Scope);
         }
         match &mut record.admission.state {
@@ -164,7 +167,7 @@ impl CellStorage {
                 cell: id.cell,
                 care,
                 material: &mut record.storage,
-                uses: &mut slot.uses,
+                grips: &mut slot.grips,
             }),
             _ => Err(Error::Scope),
         }
@@ -225,7 +228,7 @@ impl CellLocator {
         self.check_open(held)?;
         let state = held.access(&self.slot.0).expect("original Cell");
         let slot = state.general_mut()?;
-        slot.uses.next_exception()?;
+        slot.grips.next_exception()?;
         let record = slot.record_mut()?;
         if !matches!(record.storage, GeneralMaterial::Retained(_)) {
             return Err(Error::Access);
@@ -266,7 +269,7 @@ impl CellLocator {
         if state.care.current == successor {
             return Err(Error::Scope);
         }
-        if state.uses.exception.state.is_some() {
+        if state.grips.exception.state.is_some() {
             return Err(Error::Access);
         }
         state.care.current = successor;
@@ -288,7 +291,7 @@ impl CellLocator {
         self,
         held: &mut TurnAccess<'_>,
         round: CareId,
-        after: Option<UseId>,
+        after: Option<grip::Id>,
     ) -> Result<CareObservation, Error> {
         self.maintained(held, round)?;
         Ok(CareObservation {
@@ -314,7 +317,7 @@ impl CellLocator {
         id: CareId,
     ) -> Result<CarePhase, Error> {
         let state = self.maintained(held, id)?;
-        if matches!(state.phase(), CarePhase::Draining { .. }) && state.uses.is_empty() {
+        if matches!(state.phase(), CarePhase::Draining { .. }) && state.grips.is_empty() {
             state.care.progress = RoundProgress::Synchronizing {
                 after_access: false,
             };
@@ -333,10 +336,10 @@ impl CellLocator {
         self,
         held: &mut TurnAccess<'_>,
         id: CareId,
-        after: Option<UseId>,
+        after: Option<grip::Id>,
     ) -> Result<CarePhase, Error> {
         let state = self.maintained(held, id)?;
-        if !state.uses.is_empty() {
+        if !state.grips.is_empty() {
             return Err(Error::Access);
         }
         match state.phase() {
@@ -373,7 +376,7 @@ impl CellLocator {
                         cell: self.id(),
                         round,
                     },
-                    phase(self.id(), maintenance, &slot.uses),
+                    phase(self.id(), maintenance, &slot.grips),
                 )))
             }
             Admission::Open | Admission::Shut => Ok(None),
@@ -384,11 +387,11 @@ impl CellLocator {
         self,
         held: &mut TurnAccess<'_>,
         id: CareId,
-        after: Option<UseId>,
+        after: Option<grip::Id>,
     ) -> Result<(), Error> {
         let state = self.maintained(held, id)?;
         if state.phase() != (CarePhase::Quiescent { after })
-            || !state.uses.is_empty()
+            || !state.grips.is_empty()
             || !matches!(state.material, GeneralMaterial::Retained(_))
         {
             return Err(Error::Access);
@@ -402,7 +405,7 @@ impl CellLocator {
         self,
         held: &mut TurnAccess<'_>,
         id: CareId,
-        after: Option<UseId>,
+        after: Option<grip::Id>,
         exit: CareExit,
     ) -> Result<(), Error> {
         self.check_maintenance_exit(held, id, after)?;

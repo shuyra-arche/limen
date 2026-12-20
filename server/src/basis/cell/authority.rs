@@ -1,7 +1,7 @@
 //! Delegation and narrowing of a physical access ceiling.
 use crate::basis::cell::{
     Audience, ByteRange, CellId, CellLocator, CellStorage, Error, TurnAccess, TurnMode,
-    TurnWorkspace, UseRequest,
+    TurnWorkspace, grip,
 };
 use crate::basis::pend::Derivation;
 use crate::basis::pend::{
@@ -44,12 +44,12 @@ impl CellPermit {
     pub(in crate::basis::cell) fn narrow(
         self,
         range: ByteRange,
-        request: UseRequest,
+        request: grip::Spec,
     ) -> Result<Self, Error> {
         if !self.range.covers(range) {
             return Err(Error::Scope);
         }
-        let ceiling = UseRequest {
+        let ceiling = grip::Spec {
             rights: self.rights,
             audience: self.audience,
         };
@@ -72,7 +72,7 @@ impl HoldingAccess<CellPermit> {
         cell: CellId,
         slot: &'static CellStorage,
         range: ByteRange,
-        request: UseRequest,
+        request: grip::Spec,
     ) -> Result<(), Error> {
         let permit = self.resolve(held)?.narrow(range, request)?;
         if permit.cell.id() != cell || !core::ptr::eq(permit.cell.slot(), slot) {
@@ -88,7 +88,7 @@ impl CellLocator {
     pub(in crate::basis::cell) fn check_issuance(
         self,
         held: &mut TurnAccess<'_>,
-        request: UseRequest,
+        request: grip::Spec,
     ) -> Result<(), Error> {
         match request.audience {
             Some(Audience::Care { round, .. }) => {
@@ -109,7 +109,7 @@ pub fn derive_access(
     pool: &'static PendPool<CellPermit>,
     receiver: &'static HoldingSlot<CellPermit>,
     range: ByteRange,
-    request: UseRequest,
+    request: grip::Spec,
     mode: TurnMode,
 ) -> Result<(HoldingAccess<CellPermit>, BranchRevoker), Error> {
     let cell = distributing_cell(source, mode)?;
@@ -145,7 +145,7 @@ fn narrow_access(
     source: HoldingAccess<CellPermit>,
     cell: CellLocator,
     range: ByteRange,
-    request: UseRequest,
+    request: grip::Spec,
 ) -> Result<CellPermit, Error> {
     let parent = source.resolve_distribution(held)?;
     if parent.cell.id() != cell.id() {

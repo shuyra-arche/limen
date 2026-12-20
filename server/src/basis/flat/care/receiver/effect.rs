@@ -1,13 +1,15 @@
 //! Claim and complete one physical effect for the original accepted work.
 use super::{CareOutcome, Operation, Receipt, Use};
-use crate::basis::cell::UseId;
 use core::sync::atomic::{
     AtomicU8,
     Ordering::{Acquire, Release},
 };
 use {
     crate::{
-        basis::{cell, flat::Error},
+        basis::{
+            cell::{self, grip},
+            flat::Error,
+        },
         utils::sync::treaty::TurnAcquireError,
     },
     metal::memory::access::treaty::ram::RetainedBytes,
@@ -51,7 +53,7 @@ impl EffectClaim<2> {
 impl<const N: usize> Operation<N> {
     pub(in crate::basis::flat::care) fn claim(
         &'static self,
-        ids: [UseId; N],
+        ids: [grip::Id; N],
     ) -> Result<Option<EffectClaim<N>>, Error> {
         self.position.acquire(|position| {
             if let Some(receipt) = Receipt::read(position, ids) {

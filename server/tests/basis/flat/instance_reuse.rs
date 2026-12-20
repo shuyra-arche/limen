@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{CellReturn, CellStorage, UseStorage},
+        cell::{CellReturn, CellStorage, grip},
         flat::{self, FlatRight, RetirementProgress, SlotOperation, SlotResult},
     },
     utils::sync::local,
@@ -29,7 +29,7 @@ pub(super) fn place_page(
     let (material, spend, close) = one_cell_page(allowance);
     let allocation = material.id();
     let storage = Box::leak(Box::new(
-        CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(grip::Pool::<1>::new()))).unwrap(),
     ));
     let cell = storage.create_private(spend, material, Fast).ok().unwrap();
     let id = cell.id();

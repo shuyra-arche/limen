@@ -1,20 +1,19 @@
 //! Prepaid receiver of one revocable general access preparation.
-use super::Use;
-use crate::basis::cell::{Audience, CellPermit, UseRequest};
+use super::{Audience, Id, Spec};
 use crate::basis::cell::{
-    CellLocator, Error, GeneralMaterial, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
-    UseId,
+    CellLocator, CellPermit, Error, GeneralMaterial, Grip, TurnAccess, TurnLock, TurnMode,
+    TurnPlan, TurnWorkspace,
 };
 use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess};
 use metal::model::ByteRange;
 
 /// Actual durable receiving position for one general prepared access. The
 /// original Cell and this receiver jointly publish and cancel its linear
-/// credential. The Cell's Issued record retains the exact source locator.
-/// An observed UseId grants no right to adopt the preparation.
-pub struct UseReceiver(pub(super) TurnLock<Option<Use>>);
+/// credential. The Cell's Mark retains the exact source locator.
+/// An observed Id grants no right to adopt the preparation.
+pub struct Palm(pub(super) TurnLock<Option<(Grip, Audience)>>);
 
-impl UseReceiver {
+impl Palm {
     pub const fn new() -> Self {
         Self(TurnLock::new(None))
     }
@@ -25,9 +24,9 @@ impl UseReceiver {
         &'static self,
         source: HoldingAccess<CellPermit>,
         range: ByteRange,
-        request: UseRequest,
+        request: Spec,
         mode: TurnMode,
-    ) -> Result<UseId, Error> {
+    ) -> Result<Id, Error> {
         if !matches!(
             request.audience,
             Some(Audience::Direct(_) | Audience::Deck(_))
@@ -66,9 +65,9 @@ impl UseReceiver {
         held: &mut TurnAccess<'_>,
         cell: CellLocator,
         range: ByteRange,
-        request: UseRequest,
+        request: Spec,
         source: HoldingAccess<CellPermit>,
-    ) -> Result<UseId, Error> {
+    ) -> Result<Id, Error> {
         let audience = match request.audience {
             Some(audience @ (Audience::Direct(_) | Audience::Deck(_))) => audience,
             _ => return Err(Error::Access),
@@ -89,54 +88,60 @@ impl UseReceiver {
             ) {
                 return Err(Error::Access);
             }
-            general.uses.prepare(range, request.rights, self, source)?
+            general.grips.prepare(range, request.rights, self, source)?
         };
-        let access = Use {
+        let grip = Grip {
             slot,
             generation: id.generation,
             key,
-            audience,
         };
-        let id = access.id();
-        *held.access(&self.0).expect("original access receiver") = Some(access);
+        let id = grip.id();
+        *held.access(&self.0).expect("original access receiver") = Some((grip, audience));
         Ok(id)
     }
 
-    pub fn observe(&self) -> Result<Option<UseId>, Error> {
-        Ok(self.0.acquire(|state| state.as_ref().map(Use::id))?)
+    // Discovery drops protection before joining the Cell. Recheck the
+    // full identity on every visit, including after reuse of this Palm.
+    pub(super) fn lookup(
+        state: &Option<(Grip, Audience)>,
+        id: Id,
+    ) -> Result<&(Grip, Audience), Error> {
+        state
+            .as_ref()
+            .filter(|(grip, _)| grip.id() == id)
+            .ok_or(Error::Scope)
+    }
+
+    pub fn observe(&self) -> Result<Option<Id>, Error> {
+        Ok(self
+            .0
+            .acquire(|state| state.as_ref().map(|(grip, _)| grip.id()))?)
     }
 
     /// Cancel only the exact unaccepted preparation. Revocation and release
     /// of its source holding cannot invalidate this settlement path.
-    pub fn cancel(&self, id: UseId, mode: TurnMode) -> Result<(), Error> {
-        let slot = self.0.acquire(|state| {
-            state
-                .as_ref()
-                .filter(|p| p.id() == id)
-                .map(|p| p.slot)
-                .ok_or(Error::Scope)
-        })??;
+    pub fn cancel(&self, id: Id, mode: TurnMode) -> Result<(), Error> {
+        let slot = self
+            .0
+            .acquire(|state| Self::lookup(state, id).map(|(grip, _)| grip.slot))??;
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.0).expect("original access receiver");
         slot.plan(&mut plan);
         plan.acquire(mode, |held| {
             let (preparation, locked) = slot.together(held, &self.0);
-            let original = preparation
-                .as_ref()
-                .filter(|p| p.id() == id)
-                .ok_or(Error::Scope)?;
+            let (original, _) = Self::lookup(preparation, id)?;
             let key = original.position(&locked)?;
             let slot = locked.state.general_mut()?;
             slot.record()?;
-            slot.uses.cancel(key, self)?;
+            slot.grips.cancel(key, self)?;
             *preparation = None;
             Ok(())
         })?
     }
 }
 
-impl Default for UseReceiver {
+impl Default for Palm {
     fn default() -> Self {
         Self::new()
     }

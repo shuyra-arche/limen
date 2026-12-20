@@ -2,7 +2,7 @@
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        cell::{CareMode, CarePhase, CellStorage, UseStorage},
+        cell::{CareMode, CarePhase, CellStorage, grip},
         flat::{
             CareReceipt, CareRequest, CareRequestState, CareResult, ConversionSource, Flat,
             FlatPermit, HeldAt,
@@ -72,7 +72,7 @@ pub(super) fn converted(source: ConversionSource, taken_over: bool) {
 }
 
 pub(super) fn cell_slots<const N: usize>(
-    stores: &'static mut [UseStorage<1>; N],
+    stores: &'static mut [grip::Pool<1>; N],
     slots: &'static mut [MaybeUninit<CellStorage>; N],
 ) -> [&'static CellStorage; N] {
     let mut pairs = stores.into_iter().zip(slots);

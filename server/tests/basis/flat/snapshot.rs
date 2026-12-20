@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::UseStorage,
+        cell::grip,
         flat::{RetirementProgress, SlotStorage},
     },
     utils::{
@@ -46,7 +46,7 @@ fn placement() -> Placement {
             FlatStorage::new(Box::leak(Box::new(SlotStorage::<2>::new()))).unwrap(),
         )),
         cell: Box::leak(Box::new(
-            CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+            CellStorage::for_general(Box::leak(Box::new(grip::Pool::<1>::new()))).unwrap(),
         )),
         retirement: Box::leak(Box::new(FlatRetirement::new())),
     }

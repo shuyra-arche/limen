@@ -1,39 +1,41 @@
-//! General Cell access from issue or direct adoption through settlement.
-//! A prepared Use already counts against exclusivity. Care's separately
-//! prepaid exception is outside this count but must also drain before sync.
-use crate::basis::cell::{
-    Audience, ByteRange, CellId, CellPermit, CellStorage, CellTurn, Error, Generation,
-    GenerationTable, Key, ReserveError, Rights, UseConsumer, UseId, care, ptr,
+//! A Grip follows one physical registration from its Palm to a consumer.
+//! The Cell keeps the endpoint needed for cancellation or withdrawal.
+//! Care has a separately prepaid position outside ordinary exclusivity.
+use super::{
+    ByteRange, CellId, CellPermit, CellStorage, CellTurn, Error, Generation, GenerationTable, Key,
+    ReserveError, Rights, care, ptr,
 };
 use crate::basis::pend::HoldingAccess;
 
-mod adoption;
-mod discovery;
-mod issue;
-mod record;
-mod snapshot;
-mod store;
+mod access;
+mod audience;
+mod id;
+mod mark;
+mod palm;
+mod pool;
+mod scan;
 
-pub(crate) use adoption::{AdoptedUse, UseCandidate};
-pub use discovery::{UseCursor, UseDiscovery};
-pub use issue::UseReceiver;
-use record::{UseRecord, UseState};
-pub use store::UseStorage;
+pub(crate) use access::{Access, Hint};
+pub(crate) use audience::Audience;
+pub use audience::Spec;
+pub use id::{Consumer, Id};
+use mark::{Mark, Owner};
+pub use palm::Palm;
+pub use pool::Pool;
+pub use scan::{Scan, Step};
 
-/// The sole credential moves from the receiver to the actual consumer.
-/// Its Cell reference supplies the address and keeps the original reachable.
-/// A local position may be used only after matching the held instance.
+/// The one non-copyable registration. Its original position is checked
+/// against both generations whenever a holder uses the local key.
 #[must_use]
-struct Use<const N: usize = 1> {
+pub(crate) struct Grip {
     slot: &'static CellStorage,
     generation: Generation,
     key: Key<()>,
-    audience: Audience<N>,
 }
 
-impl<const N: usize> Use<N> {
-    fn id(&self) -> UseId {
-        UseId(self.key.in_scope(self.slot.identity(self.generation)))
+impl Grip {
+    fn id(&self) -> Id {
+        Id(self.key.in_scope(self.slot.identity(self.generation)))
     }
 
     fn position(&self, held: &CellTurn<'_>) -> Result<Key<()>, Error> {
@@ -44,8 +46,8 @@ impl<const N: usize> Use<N> {
     }
 }
 
-pub(in crate::basis::cell) struct GeneralUses {
-    entries: GenerationTable<'static, (), UseRecord>,
+pub(super) struct Book {
+    entries: GenerationTable<'static, (), Mark>,
     // Exclusive admission requires the sole occupied position. Shared
     // access can also be alone, so the mode cannot be inferred from count.
     exclusive: bool,
@@ -55,12 +57,12 @@ pub(in crate::basis::cell) struct GeneralUses {
         crate::utils::identity::treaty::LocalPosition<Option<care::usage::ReceiverId>>,
 }
 
-impl GeneralUses {
-    pub(in crate::basis::cell) fn prepare(
+impl Book {
+    pub(super) fn prepare(
         &mut self,
         range: ByteRange,
         rights: Rights,
-        receiver: &'static UseReceiver,
+        receiver: &'static Palm,
         source: HoldingAccess<CellPermit>,
     ) -> Result<Key<()>, Error> {
         if self.exclusive {
@@ -74,10 +76,10 @@ impl GeneralUses {
         self.entries
             .publish(
                 reservation,
-                UseRecord {
+                Mark {
                     range,
                     rights,
-                    state: UseState::Issued { receiver, source },
+                    owner: Owner::Palm { receiver, source },
                 },
             )
             .expect("original reserved access position");
@@ -86,7 +88,7 @@ impl GeneralUses {
 
     /// Preflight the exact access for a direct, exclusive acceptance.
     /// No separate preparation is published in this combined operation.
-    pub(in crate::basis::cell) fn direct_position(&self, cell: CellId) -> Result<UseId, Error> {
+    pub(super) fn direct_position(&self, cell: CellId) -> Result<Id, Error> {
         if !self.entries.is_empty() {
             return Err(Error::Occupied);
         }
@@ -94,41 +96,37 @@ impl GeneralUses {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
-        Ok(UseId(key.in_scope(cell)))
+        Ok(Id(key.in_scope(cell)))
     }
 
     /// All participants, including the persistent authorization edges, were
     /// preflighted under the same Turn before the first publication.
-    pub(in crate::basis::cell) fn publish_direct(
+    pub(super) fn publish_direct(
         &mut self,
-        id: UseId,
+        id: Id,
         range: ByteRange,
         rights: Rights,
-        consumer: UseConsumer,
+        consumer: Consumer,
     ) -> Key<()> {
         assert_eq!(self.direct_position(id.0.scope()), Ok(id));
         let key = id.0.local();
         self.entries.publish_next(
             key,
-            UseRecord {
+            Mark {
                 range,
                 rights,
-                state: UseState::Adopted(consumer),
+                owner: Owner::Consumer(consumer),
             },
         );
         self.exclusive = true;
         key
     }
 
-    pub(in crate::basis::cell) fn cancel(
-        &mut self,
-        key: Key<()>,
-        receiver: &UseReceiver,
-    ) -> Result<(), Error> {
+    pub(super) fn cancel(&mut self, key: Key<()>, receiver: &Palm) -> Result<(), Error> {
         let record = self.entries.get(key).ok_or(Error::Scope)?;
-        let original = match record.state {
-            UseState::Issued { receiver, .. } => receiver,
-            UseState::Adopted(_) => return Err(Error::Scope),
+        let original = match record.owner {
+            Owner::Palm { receiver, .. } => receiver,
+            Owner::Consumer(_) => return Err(Error::Scope),
         };
         if !ptr::eq(original, receiver) {
             return Err(Error::Scope);
@@ -141,7 +139,7 @@ impl GeneralUses {
     fn check_prepared(
         &self,
         key: Key<()>,
-        receiver: &UseReceiver,
+        receiver: &Palm,
         source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
@@ -149,27 +147,23 @@ impl GeneralUses {
         self.entries
             .get(key)
             .ok_or(Error::Scope)?
-            .check_issued(receiver, source, range, rights)
+            .check_palm(receiver, source, range, rights)
     }
 
-    pub(in crate::basis::cell) fn accepted(
-        &self,
-        key: Key<()>,
-        consumer: UseConsumer,
-    ) -> Result<&UseRecord, Error> {
+    pub(super) fn accepted(&self, key: Key<()>, consumer: Consumer) -> Result<&Mark, Error> {
         let record = self.entries.get(key).ok_or(Error::Scope)?;
         record.check_consumer(consumer)?;
         Ok(record)
     }
 
-    pub(in crate::basis::cell) fn accept(
+    pub(super) fn accept(
         &mut self,
         key: Key<()>,
-        receiver: &UseReceiver,
+        receiver: &Palm,
         source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
-        consumer: UseConsumer,
+        consumer: Consumer,
         exclusive: bool,
     ) -> Result<(), Error> {
         if self.exclusive || (exclusive && self.entries.occupied() != 1) {
@@ -185,9 +179,9 @@ impl GeneralUses {
         Ok(())
     }
 
-    pub(in crate::basis::cell) fn settle(&mut self, key: Key<()>) {
+    pub(super) fn settle(&mut self, key: Key<()>) {
         let record = self.entries.get(key).expect("validated accepted access");
-        assert!(matches!(record.state, UseState::Adopted(_)));
+        assert!(matches!(record.owner, Owner::Consumer(_)));
         self.remove(key);
     }
 
@@ -196,11 +190,11 @@ impl GeneralUses {
         self.exclusive = false;
     }
 
-    pub(in crate::basis::cell) fn general_empty(&self) -> bool {
+    pub(super) fn general_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
-    pub(in crate::basis::cell) fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.exception.state.is_none() && self.general_empty()
     }
 }

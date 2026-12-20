@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        cell::{CareId, CareMode, CarePhase, CellLocator, UseCursor, UseId},
+        cell::{CareId, CareMode, CarePhase, CellLocator, grip},
         pend::HoldingIdentity,
     },
     utils::{
@@ -69,7 +69,7 @@ impl Active {
     pub(super) fn receipt(
         &self,
         held: HeldAt,
-        after: Option<UseId>,
+        after: Option<grip::Id>,
         result: CareResult,
     ) -> CareReceipt {
         CareReceipt {
@@ -107,7 +107,7 @@ pub enum CareResult {
 pub struct CareReceipt {
     pub held: HeldAt,
     pub round: CareId,
-    pub after: Option<UseId>,
+    pub after: Option<grip::Id>,
     pub result: CareResult,
     pub taken_over: bool,
 }
@@ -315,7 +315,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         id: CareId,
-        after: Option<UseId>,
+        after: Option<grip::Id>,
         mode: TurnMode,
     ) -> Result<crate::basis::cell::CareObservation, Error> {
         self.with_slot(expected, mode, |held, cell| {
@@ -330,10 +330,10 @@ impl Flat {
         expected: HeldAt,
         id: CareId,
         mode: TurnMode,
-    ) -> Result<UseCursor, Error> {
+    ) -> Result<grip::Scan, Error> {
         self.with_slot(expected, mode, |held, cell| {
             cell.maintenance_phase(held, id)?;
-            Ok(UseCursor::maintaining(id, cell.slot(), held)?)
+            Ok(grip::Scan::maintaining(id, cell.slot(), held)?)
         })
     }
 

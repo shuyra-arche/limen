@@ -53,6 +53,7 @@ for group in management:E0308:5 unsealed:E0624:5 issuer-move:E0382:2 \
     receipt-kinds:E0308:4 receipt-fields:E0616:2 receipt-access:E0624:4 \
     position-roles:E0308:5 position-keys:E0616:2 position-issuers:E0624:5 \
     nest-authority:E0308:3 entries:E0308:12 entry-keys:E0624:4 view-observation:E0616:3 \
+    grip-fields:E0616:2 grip-hint:E0624:1 grip-identity:E0308:2 \
     discovery:E0308:3 cursor:E0624:2 ticket:E0308:2 action:E0599:2 request:E0616:4 issuer:E0624:5 wrong-storage:E0308:13 \
     fields:E0616:7 table:E0624:2 grant:E0599:3 returned:E0308:2 republish:E0599:1 notice:E0616:3 \
     cage-custody:E0308:6 cage-custody-move:E0382:3 \

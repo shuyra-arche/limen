@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::{
     cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-    cell::{CellObject, CellPermit, CellReturn, UseRequest},
+    cell::{CellObject, CellPermit, CellReturn, grip},
     nest::{
         self, DeckPermit, NestReserve, NestStorage, RecoveryAddress, RecoveryDecision,
         RecoveryInput,
@@ -24,7 +24,7 @@ struct Resident {
     allocation: AllocationId,
     publication: Publication,
     decision: flat::Decision,
-    backing_after: UseId,
+    backing_after: grip::Id,
 }
 
 #[inline(never)]
@@ -40,7 +40,7 @@ pub(super) unsafe fn check(
     successor: RecoveryHolding,
     address: u64,
     load: &impl Fn(u64) -> u64,
-) -> UseId {
+) -> grip::Id {
     let before = fill.allowance.balance().unwrap();
     let original = unsafe { restore(fill) };
     let backing_after = original.backing_after;
@@ -239,8 +239,8 @@ unsafe fn exercise(
     let supply = fill.cell_supply;
     static GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
     static WIDE: HoldingSlot<CellPermit> = HoldingSlot::new();
-    static INPUT: UseReceiver = UseReceiver::new();
-    static OBSERVE: UseReceiver = UseReceiver::new();
+    static INPUT: grip::Palm = grip::Palm::new();
+    static OBSERVE: grip::Palm = grip::Palm::new();
 
     let flat = fill.flat;
     let object = &original.object;
@@ -251,7 +251,7 @@ unsafe fn exercise(
     let bytes = fill.bytes;
     let qualification = owner.qualification().id();
     let deck = owner.deck();
-    let read = UseRequest::for_admitted(deck, qualification, Rights::READ);
+    let read = grip::Spec::for_admitted(deck, qualification, Rights::READ);
     let (grant, _) = object
         .issue_access(RootSupply::new(supply, &GRANT), bytes, read, Fast)
         .unwrap();
@@ -379,9 +379,9 @@ unsafe fn exercise(
     {
         use super::super::super::internal_view as remote;
         static PEER_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
-        static PEER_ACCESS: UseReceiver = UseReceiver::new();
+        static PEER_ACCESS: grip::Palm = grip::Palm::new();
         let (deck, permit) = peer;
-        let read = UseRequest::for_admitted(deck, qualification, Rights::READ);
+        let read = grip::Spec::for_admitted(deck, qualification, Rights::READ);
         let (peer, revoke) = object
             .issue_access(RootSupply::new(supply, &PEER_GRANT), bytes, read, Fast)
             .unwrap();
@@ -478,7 +478,7 @@ unsafe fn exercise(
     }
 
     // The accepted physical use changes only at native Protect completion.
-    let writable = UseRequest::for_admitted(deck, qualification, Rights::READ_WRITE);
+    let writable = grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE);
     let (wide, revoke) = object
         .issue_access(RootSupply::new(supply, &WIDE), bytes, writable, Fast)
         .unwrap();

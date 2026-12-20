@@ -13,8 +13,8 @@ use crate::{
     },
 };
 
-static FIRST: UseReceiver = UseReceiver::new();
-static SECOND: UseReceiver = UseReceiver::new();
+static FIRST: grip::Palm = grip::Palm::new();
+static SECOND: grip::Palm = grip::Palm::new();
 
 // These record-level tests exercise a detached index, not a native effect.
 // Their physical source is nevertheless an actually published Cell and its
@@ -76,7 +76,7 @@ impl Fixture {
             .issue_access(
                 RootSupply::new(supply, position),
                 range,
-                UseRequest::for_direct_bytes(self.consumer, Rights::READ_WRITE),
+                grip::Spec::for_direct_bytes(self.consumer, Rights::READ_WRITE),
                 TurnMode::Fast,
             )
             .unwrap();
@@ -128,12 +128,12 @@ impl Fixture {
 
 fn ordinary_slot() -> &'static CellStorage {
     Box::leak(Box::new(
-        CellStorage::for_general(Box::leak(Box::new(UseStorage::<2>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(grip::Pool::<2>::new()))).unwrap(),
     ))
 }
 
-fn consumer() -> UseConsumer {
-    UseConsumer::new::<CellId>(
+fn consumer() -> grip::Consumer {
+    grip::Consumer::new::<CellId>(
         1,
         Generation::FIRST,
         Slot::new(0).unwrap(),
@@ -180,7 +180,7 @@ fn prepared_access_is_not_an_accepted_access() {
         let b = fixture.grant(funding.supply);
         let source = a.1;
         let other_source = b.1;
-        let mut store = GeneralUses::new(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap();
+        let mut store = grip::Book::new(Box::leak(Box::new(grip::Pool::<1>::new()))).unwrap();
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
         let consumer = consumer();
         let rights = Rights::READ_WRITE;
@@ -203,7 +203,7 @@ fn prepared_access_is_not_an_accepted_access() {
         store
             .accept(key, &FIRST, source, range, rights, consumer, false)
             .unwrap();
-        let other = UseConsumer::new::<CellId>(
+        let other = grip::Consumer::new::<CellId>(
             2,
             Generation::FIRST,
             Slot::new(0).unwrap(),
@@ -240,12 +240,12 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         let physical = fixture.physical;
         let allocation = fixture.allocation;
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-        let receiver = Box::leak(Box::new(UseReceiver::new()));
+        let receiver = Box::leak(Box::new(grip::Palm::new()));
         let original = receiver
             .prepare(
                 old_grant.1,
                 range,
-                UseRequest::for_direct_bytes(fixture.consumer, Rights::READ),
+                grip::Spec::for_direct_bytes(fixture.consumer, Rights::READ),
                 TurnMode::Fast,
             )
             .unwrap();
@@ -273,7 +273,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
             .prepare(
                 new_grant.1,
                 range,
-                UseRequest::for_direct_bytes(fixture.consumer, Rights::READ),
+                grip::Spec::for_direct_bytes(fixture.consumer, Rights::READ),
                 TurnMode::Fast,
             )
             .unwrap();
@@ -324,9 +324,9 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         };
         for stale in [
             original,
-            UseId(Key::new(first, current.0.slot(), current.0.generation())),
-            UseId(Key::new(foreign, current.0.slot(), current.0.generation())),
-            UseId(Key::new(next, current.0.slot(), original.0.generation())),
+            grip::Id(Key::new(first, current.0.slot(), current.0.generation())),
+            grip::Id(Key::new(foreign, current.0.slot(), current.0.generation())),
+            grip::Id(Key::new(next, current.0.slot(), original.0.generation())),
         ] {
             assert!(matches!(receiver.discover_access(stale), Err(Error::Scope)));
             assert_eq!(receiver.cancel(stale, TurnMode::Fast), Err(Error::Scope));
@@ -408,12 +408,12 @@ fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
     let left = a.grant(funding.supply);
     let right = b.grant(funding.supply);
     let prepare = |fixture: &Fixture, grant| {
-        let receiver = Box::leak(Box::new(UseReceiver::new()));
+        let receiver = Box::leak(Box::new(grip::Palm::new()));
         let use_id = receiver
             .prepare(
                 grant,
                 ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap(),
-                UseRequest::for_direct_bytes(fixture.consumer, Rights::READ),
+                grip::Spec::for_direct_bytes(fixture.consumer, Rights::READ),
                 TurnMode::Fast,
             )
             .unwrap();
@@ -484,7 +484,7 @@ fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
 fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
     std::thread::spawn(|| {
         crate::utils::sync::local::supply::<8>();
-        let mut store = GeneralUses::new(Box::leak(Box::new(UseStorage::<2>::new()))).unwrap();
+        let mut store = grip::Book::new(Box::leak(Box::new(grip::Pool::<2>::new()))).unwrap();
         let allowance = cell_allowance();
         let before = allowance.balance().unwrap();
         let fixture = Fixture::publish(ordinary_slot(), &allowance);
@@ -532,7 +532,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         assert!(store.is_empty());
 
         let direct = store.direct_position(cell).unwrap();
-        assert_ne!(direct, UseId(next.in_scope(cell)));
+        assert_ne!(direct, grip::Id(next.in_scope(cell)));
         let adopted = store.publish_direct(direct, range, rights, consumer());
         assert_eq!(store.cancel(adopted, &FIRST), Err(Error::Scope));
         assert_eq!(store.direct_position(cell), Err(Error::Occupied));
@@ -549,7 +549,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
 #[test]
 fn wrong_slot_kind_rejects_publication_without_consuming_identity() {
     let ordinary = Box::leak(Box::new(
-        CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(grip::Pool::<1>::new()))).unwrap(),
     ));
     let table = Box::leak(Box::new(CellStorage::for_table()));
     let mut workspace = TurnWorkspace::<2>::new();
@@ -650,10 +650,10 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     let next = Box::leak(Box::new(HoldingSlot::new()));
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let half = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2048)).unwrap();
-    let read = UseRequest::for_direct_bytes(fixture.consumer, Rights::READ);
-    let write = UseRequest::for_direct_bytes(fixture.consumer, Rights::WRITE);
+    let read = grip::Spec::for_direct_bytes(fixture.consumer, Rights::READ);
+    let write = grip::Spec::for_direct_bytes(fixture.consumer, Rights::WRITE);
     let foreign =
-        UseRequest::for_direct_bytes(Box::leak(Box::new(ByteRequest::new())), Rights::READ);
+        grip::Spec::for_direct_bytes(Box::leak(Box::new(ByteRequest::new())), Rights::READ);
     let capacity = funding.records.capacity().unwrap().free;
     assert!(capacity >= 3);
     let (parent, revoke) = fixture
@@ -702,7 +702,7 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     assert_eq!(funding.records.capacity().unwrap().free, capacity - 3);
 
     // Prepare through the complete pooled ancestry, not just derive it.
-    let preparation = Box::leak(Box::new(UseReceiver::new()));
+    let preparation = Box::leak(Box::new(grip::Palm::new()));
     assert_eq!(
         preparation.prepare(grandchild, full, read, TurnMode::Fast),
         Err(Error::Scope)
@@ -749,10 +749,10 @@ fn reused_preparation_rechecks_the_original_use_and_its_own_holding() {
     let funding = fund_pend_pool();
     let first = fixture.grant(funding.supply);
     let second = fixture.grant(funding.supply);
-    let receiver = Box::leak(Box::new(UseReceiver::new()));
+    let receiver = Box::leak(Box::new(grip::Palm::new()));
     let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-    let request = UseRequest::for_direct_bytes(fixture.consumer, Rights::READ);
-    let check = |candidate: &UseCandidate| {
+    let request = grip::Spec::for_direct_bytes(fixture.consumer, Rights::READ);
+    let check = |candidate: &grip::Hint| {
         let mut workspace = TurnWorkspace::<{ 2 + pend::HOLDING_TURNS }>::new();
         let mut pins = [const { None }; pend::HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
@@ -767,6 +767,17 @@ fn reused_preparation_rechecks_the_original_use_and_its_own_holding() {
         .unwrap();
     let stale = receiver.discover_access(old).unwrap();
     receiver.cancel(old, TurnMode::Fast).unwrap();
+
+    // Even with the very same holding, only the new generation can act.
+    let again = receiver
+        .prepare(first.1, range, request, TurnMode::Fast)
+        .unwrap();
+    assert_ne!(again, old);
+    assert_eq!(again.0.slot(), old.0.slot());
+    assert_eq!(check(&stale), Err(Error::Scope));
+    assert_eq!(receiver.cancel(old, TurnMode::Fast), Err(Error::Scope));
+    assert_eq!(receiver.observe(), Ok(Some(again)));
+    receiver.cancel(again, TurnMode::Fast).unwrap();
 
     // Reuse the same receiver, Cell position, range and audience. The old
     // source remains live but can no longer authorize this preparation.

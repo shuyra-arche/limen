@@ -4,7 +4,7 @@ use core::{cell::RefCell, num::NonZeroUsize, ptr};
 use {
     crate::{
         basis::{
-            cell::table::CellPage,
+            cell::{grip, table::CellPage},
             nest::{
                 DeckId, DeckPermit, Error, LinkId, Nest, NestStorage, Phase, PierId, PreparedSeat,
                 ProjectRequest, ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput,
@@ -912,8 +912,8 @@ impl DeckSlot {
     pub unsafe fn project(
         &self,
         request: ProjectRequest,
-        receiver: &'static crate::basis::cell::UseReceiver,
-        access: crate::basis::cell::UseId,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         self.with_editor(request.deck(), |editor| unsafe {
@@ -930,7 +930,7 @@ impl DeckSlot {
         deck: DeckId,
         attempt: RecoveryAttempt,
         input: RecoveryInput,
-        receiver: &'static crate::basis::cell::UseReceiver,
+        receiver: &'static grip::Palm,
         permit: crate::basis::pend::HoldingAccess<DeckPermit>,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
@@ -966,10 +966,7 @@ impl DeckSlot {
     pub fn begin_protect(
         &self,
         request: ProtectRequest,
-        replacement: Option<(
-            &'static crate::basis::cell::UseReceiver,
-            crate::basis::cell::UseId,
-        )>,
+        replacement: Option<(&'static grip::Palm, grip::Id)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
         self.with_editor(request.deck(), |editor| {

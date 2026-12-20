@@ -3,7 +3,7 @@ use limen_treaty::model::NestRange;
 use {
     crate::{
         basis::{
-            cell::UseCandidate,
+            cell::grip,
             flat::RecoveryWindow,
             nest::{
                 DeckId, DeckPermit, Error, MemoId, RecoveryAttempt, RecoveryDecision,
@@ -39,7 +39,7 @@ impl Publish {
         &self,
         held: &mut TurnAccess<'_>,
         target: NestRange,
-        access: &UseCandidate,
+        access: &grip::Hint,
     ) -> Result<(), Error> {
         let ctx = self.binding;
         let region = access.slice();

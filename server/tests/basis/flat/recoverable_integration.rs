@@ -13,7 +13,7 @@ use crate::{
         },
         cell::{
             CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
-            UseReceiver, UseRequest, UseStorage, direct::ByteRequest,
+            direct::ByteRequest, grip,
         },
         flat::{
             self, CareRequest, CareRequestState, CareResult, CareZero, ContentConfirmation,
@@ -173,7 +173,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let allocation = material.id();
         let physical = material.physical();
         let slot = Box::leak(Box::new(
-            CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+            CellStorage::for_general(Box::leak(Box::new(grip::Pool::<1>::new()))).unwrap(),
         ));
         let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
         let position: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
@@ -227,7 +227,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         close_spending.revoke().unwrap();
         spending.release().unwrap();
         let info = flat.inspect(page).unwrap().unwrap();
-        let access = Box::leak(Box::new(UseReceiver::new()));
+        let access = Box::leak(Box::new(grip::Palm::new()));
         let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
         assert_eq!(info.held, held);
         assert_eq!(info.physical, physical);
@@ -240,7 +240,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let direct = Box::leak(Box::new(ByteRequest::new()));
         let physical_funding = crate::utils::allocator::fund_pend_pool::<CellPermit>();
         let physical_slot = Box::leak(Box::new(HoldingSlot::new()));
-        let byte_request = UseRequest::for_direct_bytes(direct, Rights::READ);
+        let byte_request = grip::Spec::for_direct_bytes(direct, Rights::READ);
         assert!(matches!(
             published.issue_access(
                 RootSupply::new(physical_funding.supply, physical_slot),
@@ -665,7 +665,7 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     let object: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
     let slot = Box::leak(Box::new(
-        CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(grip::Pool::<1>::new()))).unwrap(),
     ));
     let request = Box::leak(Box::new(CareRequest::new()));
     let (material, spending, close) = one_cell_page(&allowance);
@@ -898,7 +898,7 @@ fn restore_and_preserve(path: Preserve) {
     let allocation = material.id();
     let physical = material.physical();
     let cell_slot = Box::leak(Box::new(
-        CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(grip::Pool::<1>::new()))).unwrap(),
     ));
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let object: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
@@ -931,7 +931,7 @@ fn restore_and_preserve(path: Preserve) {
     let grant = Box::leak(Box::new(HoldingSlot::new()));
     let consumer = Box::leak(Box::new(ByteRequest::new()));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-    let access_request = UseRequest::for_direct_bytes(consumer, Rights::READ);
+    let access_request = grip::Spec::for_direct_bytes(consumer, Rights::READ);
     assert!(matches!(
         published.issue_access(
             RootSupply::new(physical_funding.supply, grant),
@@ -989,7 +989,7 @@ fn restore_and_preserve(path: Preserve) {
     assert_eq!(publication.version, version);
     assert!(flat.acknowledge_content(&content, pending, Fast).is_err());
     flat.acknowledge_content(&content, terminal, Fast).unwrap();
-    let access = Box::leak(Box::new(UseReceiver::new()));
+    let access = Box::leak(Box::new(grip::Palm::new()));
     let (physical_holding, _) = published
         .issue_access(
             RootSupply::new(physical_funding.supply, grant),

@@ -4,7 +4,7 @@ use super::super::{Error, Flat, HeldAt};
 use super::{CareControl, CareOutcome, CareReceiver, CareSlice, receiver::Operation};
 use crate::{
     basis::{
-        cell::{CareId, CellLocator, CellPermit, Rights, UseId, UseRequest},
+        cell::{CareId, CellLocator, CellPermit, Rights, grip},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     utils::sync::treaty::{TurnAccess, TurnMode},
@@ -15,19 +15,19 @@ pub type CareZero = Operation<1>;
 
 impl CareZero {
     /// Select this exact zero receiver and maintenance round for WRITE.
-    pub fn access_request(&'static self, round: CareId) -> UseRequest {
-        UseRequest::for_maintenance(round, CareReceiver::Zero(self).id(), Rights::WRITE)
+    pub fn access_request(&'static self, round: CareId) -> grip::Spec {
+        grip::Spec::for_maintenance(round, CareReceiver::Zero(self).id(), Rights::WRITE)
     }
 
-    pub fn observe(&self) -> Result<Option<UseId>, Error> {
+    pub fn observe(&self) -> Result<Option<grip::Id>, Error> {
         Ok(self.active_ids()?.map(|[access]| access))
     }
 
-    pub fn receipt(&self, access: UseId) -> Result<Option<CareOutcome>, Error> {
+    pub fn receipt(&self, access: grip::Id) -> Result<Option<CareOutcome>, Error> {
         self.outcome([access])
     }
 
-    pub fn acknowledge(&self, access: UseId) -> Result<(), Error> {
+    pub fn acknowledge(&self, access: grip::Id) -> Result<(), Error> {
         self.forget([access])
     }
 
@@ -36,7 +36,7 @@ impl CareZero {
     /// # Safety
     /// Preserve the original coherent-RAM qualification and exclude
     /// conflicting access until completion is published.
-    pub unsafe fn clear(&'static self, access: UseId) -> Result<(), Error> {
+    pub unsafe fn clear(&'static self, access: grip::Id) -> Result<(), Error> {
         if let Some(claim) = self.claim([access])? {
             unsafe { claim.clear() };
         }
@@ -80,7 +80,7 @@ impl Flat {
         slice: CareSlice<impl Into<CareControl>>,
         receiver: &'static CareZero,
         mode: TurnMode,
-    ) -> Result<UseId, Error> {
+    ) -> Result<grip::Id, Error> {
         let after = slice.after;
         let (side, control) = slice.observe_control();
         self.with_maintenance_authority(
@@ -102,7 +102,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         id: CareId,
-        access: UseId,
+        access: grip::Id,
         control: impl Into<CareControl>,
         receiver: &'static CareZero,
         mode: TurnMode,
@@ -126,7 +126,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         id: CareId,
-        access: UseId,
+        access: grip::Id,
         receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -135,12 +135,12 @@ impl Flat {
 
     /// Finish the original completed operation even when its grant or
     /// Flat ordinary admission has closed. The next synchronization
-    /// must match this exact UseId.
+    /// must match this exact grip::Id.
     pub fn finish_zero(
         &self,
         expected: HeldAt,
         id: CareId,
-        access: UseId,
+        access: grip::Id,
         receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -151,7 +151,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         id: CareId,
-        access: UseId,
+        access: grip::Id,
         receiver: &'static CareZero,
         outcome: CareOutcome,
         mode: TurnMode,

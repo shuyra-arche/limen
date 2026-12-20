@@ -33,7 +33,7 @@ use {
             },
             cell::{
                 self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-                CellStorage, Rights, UseCursor, UseDiscovery, UseId, UseReceiver, UseStorage,
+                CellStorage, Rights, grip,
                 table::{CellPage, TableError},
             },
             flat::{
@@ -87,12 +87,12 @@ static STAGING_HOME: CageStorage = CageStorage::new();
 static STAGING_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static STAGING_RETURN: CellReturn = CellReturn::new();
 static STAGING_EFFECT: HoldingSlot<CellPermit> = HoldingSlot::new();
-static mut STAGING_ACCESSES: UseStorage<1> = UseStorage::new();
+static mut STAGING_ACCESSES: grip::Pool<1> = grip::Pool::new();
 static mut STAGING_CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
-static mut DATA_ACCESSES: UseStorage<2> = UseStorage::new();
+static mut DATA_ACCESSES: grip::Pool<2> = grip::Pool::new();
 static mut DATA_CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
-static FIRST_ACCESS: UseReceiver = UseReceiver::new();
-static SECOND_ACCESS: UseReceiver = UseReceiver::new();
+static FIRST_ACCESS: grip::Palm = grip::Palm::new();
+static SECOND_ACCESS: grip::Palm = grip::Palm::new();
 static mut LEFT_SLOTS: SlotStorage<2> = SlotStorage::new();
 static mut RIGHT_SLOTS: SlotStorage<1> = SlotStorage::new();
 static mut LEFT_FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
@@ -314,8 +314,8 @@ unsafe fn check_denied_audience(
     virtual_address: InternalAddress,
     authority: HoldingAccess<CellPermit>,
     bytes: ByteRange,
-    first: UseId,
-) -> UseId {
+    first: grip::Id,
+) -> grip::Id {
     // Both Decks are open. Only the primary has this installed tree.
     // A valid physical grant for the other Deck cannot reach it.
     assert_eq!(
@@ -330,7 +330,7 @@ unsafe fn check_denied_audience(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
+            cell::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -487,7 +487,7 @@ unsafe fn check_translations(
     read_only: impl Fn(u64, PhysicalAddress, u64),
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-) -> (&'static CellStorage, UseCursor, CellId) {
+) -> (&'static CellStorage, grip::Scan, CellId) {
     const PAGE: u64 = 4096;
     const LENGTH: u64 = 2 * PAGE;
     assert_eq!(physical.length(), ByteLength::new(LENGTH));
@@ -514,7 +514,7 @@ unsafe fn check_translations(
     assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
     metal::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
-    let request = cell::UseRequest::for_admitted(
+    let request = cell::grip::Spec::for_admitted(
         owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -524,7 +524,7 @@ unsafe fn check_translations(
             .issue_access(
                 RootSupply::new(supply, &TRANSLATION_PHYSICAL),
                 bytes,
-                cell::UseRequest::for_admitted(
+                cell::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_EXECUTE,
@@ -580,7 +580,7 @@ unsafe fn check_translations(
     );
     let other = other_deck.map(|deck| {
         let request =
-            cell::UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ_WRITE);
+            cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ_WRITE);
         object
             .issue_access(
                 RootSupply::new(supply, &TRANSLATION_OTHER),
@@ -595,7 +595,7 @@ unsafe fn check_translations(
         .prepare(
             other.unwrap_or(authority),
             bytes,
-            cell::UseRequest::for_admitted(
+            cell::grip::Spec::for_admitted(
                 other_deck.unwrap_or(owner.deck()),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -607,7 +607,7 @@ unsafe fn check_translations(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -882,7 +882,7 @@ unsafe fn check_translations(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
+            cell::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -1091,7 +1091,7 @@ unsafe fn check_translations(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
+            cell::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -1378,7 +1378,7 @@ unsafe fn retire_translation(
     authority: HoldingAccess<CellPermit>,
     late_authority: HoldingAccess<CellPermit>,
     supply: &'static PendPool<CellPermit>,
-) -> UseCursor {
+) -> grip::Scan {
     late_authority.release().unwrap();
     authority.release().unwrap();
     object.revoke(Fast).unwrap();
@@ -1402,9 +1402,9 @@ unsafe fn retire_translation(
     );
     assert!(retired.is_none());
     let mut cursor = TRANSLATION_RETURN.closed_accesses(cell).unwrap();
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::More));
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::More));
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
     owner.nest().begin_release_span(next_span).unwrap();
     owner.finish_release_span(next_span).unwrap();
@@ -1456,7 +1456,7 @@ unsafe fn check_cell_closure(
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
     slot: &'static CellStorage,
-    mut stale: UseCursor,
+    mut stale: grip::Scan,
     previous: CellId,
     staging: PhysicalRange,
     tables: [Table; 2],
@@ -1494,7 +1494,7 @@ unsafe fn check_cell_closure(
         .reserve_span(limen_server::basis::nest::logical_range(interval))
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    let request = cell::UseRequest::for_admitted(
+    let request = cell::grip::Spec::for_admitted(
         owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -1887,7 +1887,7 @@ unsafe fn check_cell_closure(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast
         ),
         Err(cell::Error::Shut)
@@ -1906,8 +1906,8 @@ unsafe fn check_cell_closure(
     let mut visited = [None; 2];
     for entry in &mut visited {
         let discovery = cursor.advance(Fast).unwrap();
-        let UseDiscovery::Found((found, access)) = discovery else {
-            panic!("original accepted Use");
+        let grip::Step::Found((found, access)) = discovery else {
+            panic!("original accepted Grip");
         };
         assert_eq!(found, projected_view.consumer());
         let other = if access == read {
@@ -1940,8 +1940,8 @@ unsafe fn check_cell_closure(
         *entry = Some(access);
     }
     assert_ne!(visited[0], visited[1]);
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
     assert_eq!(
         unsafe { cell_return.retire(cell, &mut retired, Fast) },
         Err(cell::Error::Access)
@@ -2020,7 +2020,7 @@ unsafe fn check_maintenance(
     authority: HoldingAccess<CellPermit>,
     bytes: ByteRange,
     mapped_view: ViewId,
-    write: UseId,
+    write: grip::Id,
     tables: [Table; 2],
     load: &impl Fn(u64) -> u64,
     staging_flat: &StagingFlat,
@@ -2031,7 +2031,7 @@ unsafe fn check_maintenance(
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-) -> (ViewId, UseId, UseId) {
+) -> (ViewId, grip::Id, grip::Id) {
     let projected_view = mapped_view;
     let original = owner.nest().observe_view(projected_view).unwrap();
     let address = original.range.start();
@@ -2196,7 +2196,7 @@ unsafe fn check_maintenance(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast
         ),
         Err(cell::Error::Shut)
@@ -2235,7 +2235,7 @@ unsafe fn check_maintenance(
     let mut handed = false;
     for work in [&mut cursor, &mut resumed] {
         match work.advance(Fast).unwrap() {
-            UseDiscovery::Found((found, access)) => {
+            grip::Step::Found((found, access)) => {
                 assert_eq!(found, projected_view.consumer());
                 assert_eq!(access, original.access());
                 owner
@@ -2245,12 +2245,12 @@ unsafe fn check_maintenance(
                     .unwrap();
                 handed = true;
             }
-            UseDiscovery::More => {}
-            UseDiscovery::End => panic!("both original uses must be examined"),
+            grip::Step::More => {}
+            grip::Step::End => panic!("both original uses must be examined"),
         }
     }
     assert!(handed);
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
     assert_eq!(SECOND_ACCESS.observe(), Ok(None));
     assert_eq!(
         owner.nest().observe_view(projected_view).unwrap().phase(),
@@ -2334,7 +2334,7 @@ unsafe fn check_maintenance(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -2342,7 +2342,7 @@ unsafe fn check_maintenance(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
+            cell::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -2428,7 +2428,7 @@ unsafe fn check_copy_and_zero(
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
-) -> UseId {
+) -> grip::Id {
     let StagingFlat {
         slot: flat_slot,
         flat: staging_flat,
@@ -2666,7 +2666,7 @@ unsafe fn check_effects(
     stage_control: HoldingAccess<FlatPermit>,
     stage_object: &Published<CellObject>,
     supply: &'static PendPool<CellPermit>,
-) -> [UseId; 2] {
+) -> [grip::Id; 2] {
     let copy = &MAINTENANCE_COPY;
     let source_range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap();
     let stage_bytes = ByteRange::new(ByteOffset::new(32), ByteOffset::new(40)).unwrap();
@@ -3231,10 +3231,10 @@ unsafe fn check_expansion(
     authority: HoldingAccess<CellPermit>,
     bytes: ByteRange,
     mapped_view: ViewId,
-    second: UseId,
+    second: grip::Id,
     tables: [Table; 2],
     address: u64,
-) -> UseId {
+) -> grip::Id {
     let projected_view = mapped_view;
     let before = owner.nest().observe_view(projected_view).unwrap();
     assert_eq!(before.rights, Rights::READ);
@@ -3266,7 +3266,7 @@ unsafe fn check_expansion(
         .prepare(
             authority,
             short,
-            cell::UseRequest::for_admitted(
+            cell::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -3291,7 +3291,7 @@ unsafe fn check_expansion(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
+            cell::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -3326,7 +3326,7 @@ unsafe fn check_expansion(
             FIRST_ACCESS.prepare(
                 authority,
                 bytes,
-                cell::UseRequest::for_admitted(
+                cell::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ
@@ -3365,7 +3365,7 @@ unsafe fn check_expansion(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -3374,7 +3374,7 @@ unsafe fn check_expansion(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast
         ),
         Err(cell::Error::Capacity)
@@ -3418,7 +3418,7 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 authority,
                 bytes,
-                cell::UseRequest::for_admitted(
+                cell::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -3471,7 +3471,7 @@ unsafe fn check_expansion_retirement(
             SECOND_ACCESS.prepare(
                 authority,
                 bytes,
-                cell::UseRequest::for_admitted(
+                cell::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ
@@ -3515,7 +3515,7 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 authority,
                 bytes,
-                cell::UseRequest::for_admitted(
+                cell::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ,
@@ -3527,7 +3527,7 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 authority,
                 bytes,
-                cell::UseRequest::for_admitted(
+                cell::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,

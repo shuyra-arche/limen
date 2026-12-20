@@ -17,9 +17,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-            cell::{
-                self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseStorage,
-            },
+            cell::{self, CellId, CellObject, CellPermit, CellReturn, Rights, grip},
             unit::End,
         },
         utils::allocator::treaty::AllocationId,
@@ -356,9 +354,9 @@ pub(super) fn check(
         Err(nest::Error::Capacity)
     ));
     let mut associations = [const { None }; SHARE_ASSOCIATIONS];
-    static ACCESS: UseReceiver = UseReceiver::new();
-    static SECOND: UseReceiver = UseReceiver::new();
-    static mut ACCESSES: UseStorage<2> = UseStorage::new();
+    static ACCESS: grip::Palm = grip::Palm::new();
+    static SECOND: grip::Palm = grip::Palm::new();
+    static mut ACCESSES: grip::Pool<2> = grip::Pool::new();
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static mut PEER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     static PROTECT: nest::ProtectCompletion = nest::ProtectCompletion::new();
@@ -375,7 +373,7 @@ pub(super) fn check(
     };
     let physical = extent(start, start + 2 * PAGE);
     let (home, object, cell, allocation) = publish_cell(tree, slot, physical);
-    let request = cell::UseRequest::for_admitted(
+    let request = cell::grip::Spec::for_admitted(
         owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,

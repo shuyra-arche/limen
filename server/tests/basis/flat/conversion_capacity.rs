@@ -5,7 +5,7 @@ use core::{fmt::Write, mem::MaybeUninit};
 use {
     limen_server::{
         basis::{
-            cell::{CellStorage, UseStorage},
+            cell::{CellStorage, grip},
             flat::{
                 self, CareCopy, CareRequest, CareZero, ContentStorage, ConversionReceipt,
                 ConversionSource, FlatConversion, FlatPermit, FlatRetirement, FlatRight,
@@ -45,7 +45,7 @@ const SLOTS: usize = PARTS + 2;
 static mut ALLOWANCE: Option<Allowance> = None;
 static SPENDING: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static mut ACCESS_STORES: [UseStorage<1>; SLOTS] = [const { UseStorage::new() }; SLOTS];
+static mut ACCESS_STORES: [grip::Pool<1>; SLOTS] = [const { grip::Pool::new() }; SLOTS];
 static mut CELLS: [MaybeUninit<CellStorage>; SLOTS] = [const { MaybeUninit::uninit() }; SLOTS];
 static mut HOLDINGS: SlotStorage<PARTS> = SlotStorage::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
@@ -337,8 +337,8 @@ pub(crate) fn check(boot: &Boot<'_>) {
     }
     layout!(
         CellStorage,
-        UseStorage<1>,
-        UseStorage<8>,
+        grip::Pool<1>,
+        grip::Pool<8>,
         FlatStorage,
         SlotStorage<1>,
         SlotStorage<32>,

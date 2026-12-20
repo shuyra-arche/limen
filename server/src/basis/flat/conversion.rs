@@ -16,7 +16,7 @@ use super::{
     Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, SlotObservation, TurnAccess,
     TurnMode, TurnPlan, TurnWorkspace,
 };
-use crate::basis::cell::{CareId, CellStorage, UseId, conversion};
+use crate::basis::cell::{CareId, CellStorage, conversion, grip};
 use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingIdentity};
 use crate::utils::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS};
 use crate::utils::identity::treaty::Key;
@@ -36,7 +36,7 @@ pub struct Input<Slot, Access, Control> {
     pub control: Control,
 }
 
-pub type ConversionSource = Input<HeldAt, UseId, HoldingAccess<FlatPermit>>;
+pub type ConversionSource = Input<HeldAt, grip::Id, HoldingAccess<FlatPermit>>;
 type RecordedInput = Input<(PageOffset, Key<()>), Key<()>, HoldingIdentity>;
 
 impl ConversionSource {

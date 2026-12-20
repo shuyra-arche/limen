@@ -15,10 +15,7 @@ use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
 use {
     limen_server::basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-        cell::{
-            self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest,
-            UseStorage, derive_access,
-        },
+        cell::{self, CellId, CellObject, CellPermit, CellReturn, Rights, derive_access, grip},
         nest::{MemoRetirement, ViewProgress},
     },
     metal::memory::mmu::table::{TableBranch, TableStore},
@@ -124,7 +121,7 @@ fn third_view(
     pend::HoldingAccess<CellPermit>,
 ) {
     static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-    static ACCESS: UseReceiver = UseReceiver::new();
+    static ACCESS: grip::Palm = grip::Palm::new();
     let (root, pte) = empty_path(tree, format, 3);
     let (mut native, admin, _) = unsafe {
         external::attach_owned_provided(
@@ -155,7 +152,7 @@ fn third_view(
     .ok()
     .unwrap();
     let deck = native.deck();
-    let request = UseRequest::for_pier(deck, source.id(), Rights::READ);
+    let request = grip::Spec::for_pier(deck, source.id(), Rights::READ);
     let (physical, _) = object
         .issue_access(
             RootSupply::new(supply, &THIRD_PHYSICAL),
@@ -196,9 +193,9 @@ pub(super) fn check(
     static PROJECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-    static PRIMARY: UseReceiver = UseReceiver::new();
-    static DEVICE: UseReceiver = UseReceiver::new();
-    static mut ACCESSES: UseStorage<4> = UseStorage::new();
+    static PRIMARY: grip::Palm = grip::Palm::new();
+    static DEVICE: grip::Palm = grip::Palm::new();
+    static mut ACCESSES: grip::Pool<4> = grip::Pool::new();
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static RECEIPT: MemoRetirement = MemoRetirement::new();
     static FIRST_REMOVAL: nest::ViewRetirement = nest::ViewRetirement::new();
@@ -280,7 +277,7 @@ pub(super) fn check(
     let va = InternalAddress::new(ADDRESS);
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let cpu_request =
-        UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
+        grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
     let (cpu_physical, _) = object
         .issue_access(
             RootSupply::new(supply, &CPU_PHYSICAL),
@@ -293,7 +290,7 @@ pub(super) fn check(
         .issue_access(
             RootSupply::new(supply, &DEVICE_PHYSICAL),
             full,
-            UseRequest::for_pier(deck, source.id(), Rights::READ_WRITE),
+            grip::Spec::for_pier(deck, source.id(), Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -302,7 +299,7 @@ pub(super) fn check(
             .prepare(device_physical, bytes, request, Fast)
             .unwrap()
     };
-    let device_access = |id| UseRequest::for_pier(deck, id, Rights::READ);
+    let device_access = |id| grip::Spec::for_pier(deck, id, Rights::READ);
     let wrong_cpu = prepare(bytes, device_access(source.id()));
     assert_eq!(
         unsafe { owner.map(None, va, &DEVICE, wrong_cpu, Fast) },
@@ -361,7 +358,7 @@ pub(super) fn check(
     for (range, request, expected) in [
         (
             bytes,
-            UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ),
+            grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
             wrong_audience,
         ),
         (bytes, device_access(prior), wrong_audience),
@@ -397,7 +394,7 @@ pub(super) fn check(
         assert_eq!(unsafe { pte.read_volatile() }, 0);
     }
     let project = |native: &mut external::Custody, permit, rights| {
-        let access = prepare(bytes, UseRequest::for_pier(deck, source.id(), rights));
+        let access = prepare(bytes, grip::Spec::for_pier(deck, source.id(), rights));
         native
             .project(
                 mapped_view.memo(),
@@ -746,14 +743,14 @@ pub(super) fn check(
         core::mem::MaybeUninit::uninit();
     // Exclusive, once-run guest owns and freezes this storage before issuance.
     let members = unsafe { (&mut *(&raw mut MEMBERS)).write([stale, reserved]) };
-    let closed = UseRequest::for_reservations(
+    let closed = grip::Spec::for_reservations(
         deck,
         source.qualification().id(),
         members,
         Rights::READ_WRITE,
     )
     .unwrap();
-    let selected = UseRequest::for_reservations(
+    let selected = grip::Spec::for_reservations(
         deck,
         source.qualification().id(),
         &members[1..],
@@ -761,12 +758,12 @@ pub(super) fn check(
     )
     .unwrap();
     let qualified =
-        UseRequest::for_qualified_piers(deck, source.qualification().id(), Rights::READ_WRITE);
-    let foreign = UseRequest::for_qualified_piers(deck, prior.qualification(), Rights::READ_WRITE);
+        grip::Spec::for_qualified_piers(deck, source.qualification().id(), Rights::READ_WRITE);
+    let foreign = grip::Spec::for_qualified_piers(deck, prior.qualification(), Rights::READ_WRITE);
     assert!(qualified.narrow(foreign).is_err());
     assert!(foreign.narrow(selected).is_err());
     assert_eq!(
-        UseRequest::for_reservations(deck, prior.qualification(), members, Rights::READ_WRITE),
+        grip::Spec::for_reservations(deck, prior.qualification(), members, Rights::READ_WRITE),
         Err(cell::Error::Scope)
     );
     let (alternate, _) = object
@@ -1012,8 +1009,8 @@ pub(super) fn check(
     static REOPEN_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
     static REOPEN_SPEND: InitialSpend = InitialSpend::for_cells();
     static REOPEN_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-    static REOPEN_ACCESS: UseReceiver = UseReceiver::new();
-    static mut REOPEN_ACCESSES: UseStorage<1> = UseStorage::new();
+    static REOPEN_ACCESS: grip::Palm = grip::Palm::new();
+    static mut REOPEN_ACCESSES: grip::Pool<1> = grip::Pool::new();
     static mut REOPEN_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     let reopened = unsafe {
         (&mut *(&raw mut REOPEN_SLOT))

@@ -2,7 +2,7 @@
 use super::{Custody, RequesterSlot};
 
 use crate::basis::{
-    cell::{Audience, Rights, UseId, UseReceiver},
+    cell::{Audience, Rights, grip},
     nest::{
         CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, NestId, PierId, ProjectRequest,
         Qualification, State, ViewId, ViewPhase, ViewProgress, view::ProjectPosition,
@@ -39,8 +39,8 @@ impl Custody {
         deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         qualification: &'static Qualification,
-        receiver: &'static UseReceiver,
-        access: UseId,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         self.project_audience(
@@ -62,8 +62,8 @@ impl Custody {
         deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
-        receiver: &'static UseReceiver,
-        access: UseId,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         source.while_admitting(|| {
@@ -88,8 +88,8 @@ impl Custody {
         permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         reservation: LinkId,
-        receiver: &'static UseReceiver,
-        access: UseId,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         if reservation.source() != source.id() || reservation.deck() != deck {
@@ -116,8 +116,8 @@ impl Custody {
         permit: HoldingAccess<DeckPermit>,
         qualification: &'static Qualification,
         audience: Audience,
-        receiver: &'static UseReceiver,
-        access: UseId,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let binding = self.locator();
@@ -301,8 +301,8 @@ impl Custody {
         source: &'static RequesterSlot,
         reservation: LinkId,
         address: ExternalAddress,
-        receiver: &'static UseReceiver,
-        access: UseId,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let binding = self.locator();

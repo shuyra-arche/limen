@@ -34,10 +34,10 @@ use limen_server::cross::park::NestCondition;
 use waits::{Arm, Step as WaitStep};
 
 type Permit = pend::HoldingAccess<DeckPermit>;
-static PRIMARY: UseReceiver = UseReceiver::new();
-static PEER: UseReceiver = UseReceiver::new();
-static RESTORED: UseReceiver = UseReceiver::new();
-static WIDEN: UseReceiver = UseReceiver::new();
+static PRIMARY: grip::Palm = grip::Palm::new();
+static PEER: grip::Palm = grip::Palm::new();
+static RESTORED: grip::Palm = grip::Palm::new();
+static WIDEN: grip::Palm = grip::Palm::new();
 static INSPECT: HoldingSlot<DeckPermit> = HoldingSlot::new();
 static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
 static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
@@ -182,7 +182,7 @@ pub(super) fn start(
                 &fill.select,
                 physical,
                 fill.bytes,
-                cell::UseRequest::for_admitted(deck, qualification, Rights::READ_WRITE),
+                cell::grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE),
                 receiver,
                 Fast,
             )
@@ -526,7 +526,7 @@ fn publish(
             &fill.select,
             page.grants.peer,
             fill.bytes,
-            cell::UseRequest::for_admitted(route.deck, route.qualification, Rights::READ),
+            cell::grip::Spec::for_admitted(route.deck, route.qualification, Rights::READ),
             &RESTORED,
             Fast,
         )

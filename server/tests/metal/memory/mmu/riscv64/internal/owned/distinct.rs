@@ -5,9 +5,7 @@ use super::*;
 use limen_server::basis::nest::{DeckClose, DeckPublication, ViewStorage};
 use limen_server::basis::{
     cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
-    cell::{
-        CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest, UseStorage,
-    },
+    cell::{CellId, CellObject, CellPermit, CellReturn, Rights, grip},
     nest::{ViewId, ViewProgress},
     pend::HoldingAccess,
 };
@@ -29,7 +27,7 @@ struct Data {
     physical: HoldingSlot<CellPermit>,
     allocation: AllocationConstruction,
     spend: InitialSpend,
-    input: UseReceiver,
+    input: grip::Palm,
 }
 
 struct PublishedData {
@@ -50,7 +48,7 @@ impl Data {
             physical: HoldingSlot::new(),
             allocation: AllocationConstruction::new(),
             spend: InitialSpend::for_cells(),
-            input: UseReceiver::new(),
+            input: grip::Palm::new(),
         }
     }
 
@@ -59,7 +57,7 @@ impl Data {
         &'static self,
         tree: &Tree<'_>,
         slot: &'static mut MaybeUninit<CellStorage>,
-        accesses: &'static mut UseStorage<N>,
+        accesses: &'static mut grip::Pool<N>,
         start: u64,
         supply: &'static PendPool<CellPermit>,
     ) -> PublishedData {
@@ -100,7 +98,7 @@ impl Data {
             .issue_access(
                 RootSupply::new(data.supply, &self.physical),
                 bytes,
-                UseRequest::for_admitted(
+                grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -152,7 +150,7 @@ impl Data {
             .prepare(
                 authority,
                 bytes,
-                UseRequest::for_admitted(
+                grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -710,7 +708,7 @@ pub(super) fn protect_during_close(
     use shared_peers::Step as PeerStep;
     static DATA: Data = Data::new();
     static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
-    static mut ACCESSES: UseStorage<1> = UseStorage::new();
+    static mut ACCESSES: grip::Pool<1> = grip::Pool::new();
     static RESULT: nest::ProtectCompletion = nest::ProtectCompletion::new();
 
     let balance = tree.allowance.balance().unwrap();
@@ -817,8 +815,8 @@ pub(super) fn check(
 ) {
     static mut MAJOR_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static mut PEER_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
-    static mut MAJOR_ACCESS: UseStorage<1> = UseStorage::new();
-    static mut PEER_ACCESS: UseStorage<3> = UseStorage::new();
+    static mut MAJOR_ACCESS: grip::Pool<1> = grip::Pool::new();
+    static mut PEER_ACCESS: grip::Pool<3> = grip::Pool::new();
     let before = primary.allowance.balance().unwrap();
     let mut peer = Tree {
         first_slot: 2 * CAPACITY,

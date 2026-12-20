@@ -12,8 +12,7 @@ use crate::{
         },
         cell::{
             CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
-            Error as CellError, PrivateCell, Rights, UseDiscovery, UseReceiver, UseRequest,
-            UseStorage, direct::ByteRequest,
+            Error as CellError, PrivateCell, Rights, direct::ByteRequest, grip,
         },
         flat::{
             self, CareRequest, CareRequestState, CareResult, ConversionReceipt, ConversionSource,
@@ -89,7 +88,7 @@ fn close_flat(
 }
 
 fn cell_slot() -> &'static CellStorage {
-    let accesses = Box::leak(Box::new(UseStorage::<1>::new()));
+    let accesses = Box::leak(Box::new(grip::Pool::<1>::new()));
     Box::leak(Box::new(CellStorage::for_general(accesses).unwrap()))
 }
 
@@ -298,7 +297,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         .ok()
         .unwrap();
     let consumer = Box::leak(Box::new(ByteRequest::new()));
-    let request = UseRequest::for_direct_bytes(consumer, Rights::READ);
+    let request = grip::Spec::for_direct_bytes(consumer, Rights::READ);
     let byte_range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
     let funding = crate::utils::allocator::fund_pend_pool::<CellPermit>();
     let grant = Box::leak(Box::new(HoldingSlot::new()));
@@ -312,7 +311,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         .unwrap();
     // An unaccepted preparation is not a live authorization or a physical
     // disposition. It must nevertheless be cancelled before conversion.
-    let pending: &'static UseReceiver = Box::leak(Box::new(UseReceiver::new()));
+    let pending: &'static grip::Palm = Box::leak(Box::new(grip::Palm::new()));
     let old_access = pending.prepare(old, byte_range, request, Fast).unwrap();
     old.release().unwrap();
     funding.root(&object, old.pend_id()).reclaim(Fast).unwrap();
@@ -377,8 +376,8 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
     }
     assert_eq!(pending.observe(), Ok(Some(old_access)));
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::More));
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
     assert_eq!(pending.observe(), Ok(None));
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
@@ -467,7 +466,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         assert_ne!(identities[0].1, identities[1].1);
         assert_eq!(allowance.balance(), Ok(occupied));
 
-        let input = Box::leak(Box::new(UseReceiver::new()));
+        let input = Box::leak(Box::new(grip::Palm::new()));
         assert!(
             flat.select_shared(
                 split_outputs[0].held,

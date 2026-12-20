@@ -1,6 +1,6 @@
 //! One Table node owns the only whole-page access in this Cell generation.
-use super::{CellPage, MaterialError, PreparedPage, TableError, TableMaterial, TableRecord};
-use crate::basis::cell::{Cell, CellTurn, Error, UsePhase};
+use super::{CellPage, MaterialError, Phase, PreparedPage, TableError, TableMaterial, TableRecord};
+use crate::basis::cell::{Cell, CellTurn, Error};
 use crate::utils::allocator::treaty::Retired;
 use core::mem::MaybeUninit;
 use metal::memory::mmu::table::TableId;
@@ -9,7 +9,7 @@ impl PreparedPage {
     fn original<'held>(
         &self,
         held: &'held mut CellTurn<'_>,
-    ) -> Result<&'held mut Option<UsePhase>, Error> {
+    ) -> Result<&'held mut Option<Phase>, Error> {
         let record = self
             .cell
             .state(held)?
@@ -28,9 +28,9 @@ impl PreparedPage {
     pub(super) fn prepare_access(&self, held: &mut CellTurn<'_>) -> Result<(), Error> {
         let access = self.original(held)?;
         match access {
-            None => *access = Some(UsePhase::Issued),
-            Some(UsePhase::Issued) => (),
-            Some(UsePhase::Adopted) => return Err(Error::Access),
+            None => *access = Some(Phase::Issued),
+            Some(Phase::Issued) => (),
+            Some(Phase::Adopted) => return Err(Error::Access),
         }
         Ok(())
     }
@@ -41,10 +41,10 @@ impl PreparedPage {
             .original(held)
             .map_err(MaterialError::Cell)
             .map_err(TableError::Material)?;
-        if *access != Some(UsePhase::Issued) {
+        if *access != Some(Phase::Issued) {
             return Err(TableError::State);
         }
-        *access = Some(UsePhase::Adopted);
+        *access = Some(Phase::Adopted);
         Ok(())
     }
 }
@@ -60,7 +60,7 @@ impl CellPage {
             .table_mut()?
             .as_mut()
             .ok_or(Error::Scope)?;
-        let TableMaterial::Exclusive(mapping, Some(UsePhase::Adopted)) = &mut record.storage else {
+        let TableMaterial::Exclusive(mapping, Some(Phase::Adopted)) = &mut record.storage else {
             return Err(Error::Access);
         };
         Ok(mapping.bytes())
@@ -88,7 +88,7 @@ impl CellPage {
         let record = slot.as_ref().expect("live table Cell");
         if !matches!(
             record.storage,
-            TableMaterial::Exclusive(_, Some(UsePhase::Adopted))
+            TableMaterial::Exclusive(_, Some(Phase::Adopted))
         ) {
             return Err(Error::Access);
         }
@@ -119,7 +119,7 @@ impl CellPage {
         *slot = Some(TableRecord {
             storage: TableMaterial::Exclusive(
                 unsafe { mapping.into_exclusive() },
-                Some(UsePhase::Adopted),
+                Some(Phase::Adopted),
             ),
             ..record
         });
@@ -144,7 +144,7 @@ impl Cell {
         let TableMaterial::Exclusive(_, phase) = &record.storage else {
             return Err(Error::Access);
         };
-        if (*phase == Some(UsePhase::Adopted)) != adopted {
+        if (*phase == Some(Phase::Adopted)) != adopted {
             return Err(Error::Scope);
         }
         let TableRecord { allocation, .. } = slot.take().expect("validated Cell");

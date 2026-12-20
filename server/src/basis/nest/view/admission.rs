@@ -2,7 +2,7 @@
 use super::{View, ViewEdit, ViewId, ViewPhase};
 use crate::{
     basis::{
-        cell::{self, AdoptedUse},
+        cell::{self, grip},
         flat::RecoveryWindow,
         nest::{DeckId, Error, LinkId, NestLocator, Phase, PierId, Qualification, State},
         pend::{CHAIN_TURNS, HOLDING_PINS, Registration},
@@ -266,7 +266,7 @@ impl ViewAdmission {
             return Err(Error::Busy);
         }
         let matches_scope =
-            |access: &AdoptedUse| access.matches_scope(id.deck(), qualification.id());
+            |access: &grip::Access| access.matches_scope(id.deck(), qualification.id());
         if !matches_scope(&edit.view.access)
             || edit
                 .view

@@ -9,10 +9,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-            cell::{
-                CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, UseReceiver,
-                UseRequest, UseStorage,
-            },
+            cell::{CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, grip},
             flat::{
                 self, CareRequest, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement,
                 FlatRight, FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage,
@@ -47,8 +44,8 @@ static CELL_HOME: CageStorage = CageStorage::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CELL_RETURN: CellReturn = CellReturn::new();
 static PHYSICAL_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
-static ACCESS: UseReceiver = UseReceiver::new();
-static mut ACCESS_STORES: [UseStorage<1>; 4] = [const { UseStorage::new() }; 4];
+static ACCESS: grip::Palm = grip::Palm::new();
+static mut ACCESS_STORES: [grip::Pool<1>; 4] = [const { grip::Pool::new() }; 4];
 static mut CELLS: [MaybeUninit<CellStorage>; 4] = [const { MaybeUninit::uninit() }; 4];
 static mut SLOTS: SlotStorage<2> = SlotStorage::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
@@ -112,7 +109,7 @@ unsafe fn native_private(
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let request =
-        UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
+        grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
     let (old, _) = object
         .issue_access(
             RootSupply::new(supply, &PHYSICAL_GRANT),
@@ -345,7 +342,7 @@ pub(super) unsafe fn check(
     assert_eq!(flat.inspect(start), Ok(Some(left)));
     assert_eq!(flat.inspect(cut), Ok(Some(right)));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-    let request = UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
+    let request = grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
     assert!(
         flat.select_shared(left.held, select, old, bytes, request, &ACCESS, Fast)
             .is_err()

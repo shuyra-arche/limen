@@ -13,7 +13,7 @@ impl Cell {
     ) -> Result<Retired, Error> {
         let slot = self.state(held)?.general_mut().map_err(|_| Error::Access)?;
         let record = slot.record()?;
-        if !slot.uses.is_empty() || matches!(record.storage, GeneralMaterial::WithCareReceiver) {
+        if !slot.grips.is_empty() || matches!(record.storage, GeneralMaterial::WithCareReceiver) {
             return Err(Error::Access);
         }
         let GeneralRecord {
@@ -27,7 +27,7 @@ mod general {
     use super::Retired;
     use crate::basis::cell::{
         Admission, Cell, CellId, CellLocator, CellStorage, Error, TurnAccess, TurnLock, TurnMode,
-        TurnPlan, TurnWorkspace, UseCursor,
+        TurnPlan, TurnWorkspace, grip,
     };
     use crate::utils::identity::treaty::Outcome;
 
@@ -251,8 +251,8 @@ mod general {
             })?
         }
 
-        pub fn closed_accesses(&self, id: CellId) -> Result<UseCursor, Error> {
-            UseCursor::new(id, self.slot(id)?)
+        pub fn closed_accesses(&self, id: CellId) -> Result<grip::Scan, Error> {
+            grip::Scan::new(id, self.slot(id)?)
         }
 
         /// Transfer the actual retired allocation to the original durable

@@ -9,8 +9,7 @@ use crate::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot, Published},
         cell::{
             CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
-            Error as CellError, Rights, UseDiscovery, UseReceiver, UseRequest, UseStorage,
-            direct::ByteRequest,
+            Error as CellError, Rights, direct::ByteRequest, grip,
         },
         flat::{
             self, CareOutcome, CareRequest, CareRequestState, CareResult, CareSlice, CareZero,
@@ -95,7 +94,7 @@ fn placement<const DELETE: bool>() {
     let material = unsafe { MappedStorage::prepare(material, mapping) }
         .ok()
         .unwrap();
-    let accesses = Box::leak(Box::new(UseStorage::<1>::new()));
+    let accesses = Box::leak(Box::new(grip::Pool::<1>::new()));
     let slot = Box::leak(Box::new(CellStorage::for_general(accesses).unwrap()));
     let private = slot.create_private(spending, material, Fast).ok().unwrap();
     let id = private.id();
@@ -218,7 +217,7 @@ fn placement<const DELETE: bool>() {
     let funding = crate::utils::allocator::fund_pend_pool::<CellPermit>();
     let physical_grant = Box::leak(Box::new(HoldingSlot::new()));
     let byte = ByteOffset::new(0).range(ByteLength::new(1)).unwrap();
-    let access_request = UseRequest::for_direct_bytes(consumer, Rights::READ);
+    let access_request = grip::Spec::for_direct_bytes(consumer, Rights::READ);
     let (physical_holding, _) = object
         .issue_access(
             RootSupply::new(funding.supply, physical_grant),
@@ -227,7 +226,7 @@ fn placement<const DELETE: bool>() {
             Fast,
         )
         .unwrap();
-    let preparation = Box::leak(Box::new(UseReceiver::new()));
+    let preparation = Box::leak(Box::new(grip::Palm::new()));
     let access = left
         .select_shared(
             held,
@@ -284,7 +283,7 @@ fn placement<const DELETE: bool>() {
     movement.acknowledge(completed).unwrap();
 
     assert_eq!(preparation.observe(), Ok(Some(access)));
-    let stale = Box::leak(Box::new(UseReceiver::new()));
+    let stale = Box::leak(Box::new(grip::Palm::new()));
     assert!(
         left.select_shared(
             held,
@@ -397,9 +396,9 @@ fn placement<const DELETE: bool>() {
     );
     assert!(retired.is_none());
     let mut cursor = original_return.closed_accesses(id).unwrap();
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::More));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
     assert_eq!(preparation.observe(), Ok(None));
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
     unsafe { original_return.retire(id, &mut retired, Fast) }.unwrap();
     let receipt = begin_return(retired.unwrap());
     let refunded = receipt.finish(Fast).unwrap();
@@ -456,7 +455,7 @@ fn check_maintenance(
         .issue_access(
             RootSupply::new(funding.supply, ordinary_slot),
             bytes,
-            UseRequest::for_direct_bytes(consumer, Rights::WRITE),
+            grip::Spec::for_direct_bytes(consumer, Rights::WRITE),
             Fast,
         )
         .unwrap();
@@ -471,8 +470,8 @@ fn check_maintenance(
     // Reacquiring a maintenance cursor observes the same Cell-owned pass.
     let mut first = flat.maintenance_accesses(held, round, Fast).unwrap();
     let mut second = flat.maintenance_accesses(held, round, Fast).unwrap();
-    assert_eq!(first.advance(Fast), Ok(UseDiscovery::More));
-    assert_eq!(second.advance(Fast), Ok(UseDiscovery::End));
+    assert_eq!(first.advance(Fast), Ok(grip::Step::More));
+    assert_eq!(second.advance(Fast), Ok(grip::Step::End));
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
@@ -500,7 +499,7 @@ fn check_maintenance(
         flat.prepare_zero(slice(ordinary, None), zero, Fast),
         Err(flat::Error::Cell(CellError::Scope))
     );
-    let input = Box::leak(Box::new(UseReceiver::new()));
+    let input = Box::leak(Box::new(grip::Palm::new()));
     assert_eq!(
         input.prepare(grant, bytes, request, Fast),
         Err(CellError::Access)

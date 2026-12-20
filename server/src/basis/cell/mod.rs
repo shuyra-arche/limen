@@ -86,14 +86,14 @@ impl CellStorage {
     }
 
     pub fn for_general<const CAPACITY: usize>(
-        storage: &'static mut UseStorage<CAPACITY>,
+        storage: &'static mut grip::Pool<CAPACITY>,
     ) -> Result<Self, Error> {
         Ok(Self(TurnLock::new(State {
             generation: None,
             audience: (),
             state: SlotBody::General(GeneralStorage {
                 record: None,
-                uses: GeneralUses::new(storage)?,
+                grips: grip::Book::new(storage)?,
             }),
         })))
     }
@@ -233,16 +233,11 @@ pub use authority::{CellPermit, Rights, derive_access};
 use general::GeneralPublication;
 pub(in crate::basis) use general::care::CareExit;
 pub use general::care::{CareId, CareMode, CareObservation, CarePhase};
-use general::usage::GeneralUses;
-pub(crate) use general::usage::{AdoptedUse, UseCandidate};
-pub use general::usage::{UseCursor, UseDiscovery, UseReceiver, UseStorage};
 pub use general::{CellObject, CellPublicationId, CellReturn, PreparedCell, PrivateCell, direct};
 pub(in crate::basis) use general::{InitializedCell, IssueSeal, care, conversion};
 
-mod usage;
-pub(crate) use usage::Audience;
-use usage::UsePhase;
-pub use usage::{UseConsumer, UseId, UseRequest};
+pub mod grip;
+pub(crate) use grip::{Audience, Grip};
 
 #[cfg(test)]
 #[path = "../../../tests/basis/cell/mod.rs"]

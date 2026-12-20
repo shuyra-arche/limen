@@ -1,10 +1,9 @@
-use self::usage::GeneralUses;
-use super::{Error, Plot, RetainedRange};
+use super::{Error, Plot, RetainedRange, grip};
 use crate::utils::identity::treaty::LocalPosition;
 
 pub(super) struct GeneralStorage {
     pub(super) record: Option<GeneralRecord>,
-    pub(super) uses: GeneralUses,
+    pub(super) grips: grip::Book,
 }
 
 pub(super) struct GeneralRecord {
@@ -49,4 +48,4 @@ pub use disposition::CellReturn;
 mod publication;
 pub(in crate::basis) use publication::IssueSeal;
 pub use publication::{CellObject, CellPublicationId, PreparedCell, PrivateCell};
-pub(super) mod usage;
+mod snapshot;

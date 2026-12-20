@@ -71,7 +71,7 @@ pub(crate) struct Image {
     object: ObjectSlot<CellObject>,
     returning: CellReturn,
     grant: HoldingSlot<CellPermit>,
-    access: UseReceiver,
+    access: grip::Palm,
 }
 
 impl Image {
@@ -83,7 +83,7 @@ impl Image {
             object: ObjectSlot::new(),
             returning: CellReturn::new(),
             grant: HoldingSlot::new(),
-            access: UseReceiver::new(),
+            access: grip::Palm::new(),
         }
     }
 
@@ -139,7 +139,7 @@ pub(crate) unsafe fn check(
         unsafe { fixture.publish(allowance, physical, mapped, slot, image) };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let request =
-        |rights| cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), rights);
+        |rights| cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), rights);
     assert_eq!(
         object
             .issue_access(

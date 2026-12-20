@@ -42,7 +42,7 @@ pub(super) unsafe fn check(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -110,7 +110,7 @@ pub(super) unsafe fn check(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();

@@ -2,7 +2,7 @@
 use super::{Custody, Editor, MAP_PINS, MAP_TURNS, Publish, view_leaf};
 use crate::{
     basis::{
-        cell::{self, UseCandidate, UseId, UseReceiver, table::TableError},
+        cell::{self, grip, table::TableError},
         flat::{RecoveryWindow, ResidentPage},
         nest::{Error, SpanId, ViewId},
     },
@@ -27,8 +27,8 @@ impl Custody<'_, '_> {
         &mut self,
         placement: impl Into<Option<SpanId>>,
         address: InternalAddress,
-        receiver: &'static UseReceiver,
-        access: UseId,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
@@ -52,8 +52,8 @@ impl Custody<'_, '_> {
         &mut self,
         span: SpanId,
         address: InternalAddress,
-        receiver: &'static UseReceiver,
-        access: UseId,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
         page: &ResidentPage<'_>,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
@@ -83,7 +83,7 @@ impl Editor<'_, '_, '_> {
         &mut self,
         source: Source<'_>,
         address: InternalAddress,
-        input: &UseCandidate,
+        input: &grip::Hint,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let (placement, privilege, permit) = match source {

@@ -14,9 +14,7 @@ use {
     crate::{
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-            cell::{
-                CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, UseStorage,
-            },
+            cell::{CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, grip},
             flat::{
                 CareRequest, CareSlice, CareZero, FlatPermit, FlatRetirement, FlatRight,
                 FlatStorage, RetirementProgress, SlotOperation, SlotRequest, SlotStorage,
@@ -154,7 +152,7 @@ pub(in crate::basis::flat) fn boundaries()
     let storage = unsafe { MappedStorage::prepare(material, mapped) }
         .ok()
         .unwrap();
-    let accesses = Box::leak(Box::new(UseStorage::<1>::new()));
+    let accesses = Box::leak(Box::new(grip::Pool::<1>::new()));
     let slot = Box::leak(Box::new(CellStorage::for_general(accesses).unwrap()));
     let private = slot.create_private(spending, storage, Fast).ok().unwrap();
     let cell = private.id();

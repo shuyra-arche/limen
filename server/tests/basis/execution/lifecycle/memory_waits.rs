@@ -13,7 +13,7 @@ use {
             },
             cell::{
                 CareMode, CareObservation, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-                CellStorage, Error as CellError, UseId, UseStorage,
+                CellStorage, Error as CellError, grip,
             },
             flat::{
                 self, CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult,
@@ -62,7 +62,7 @@ static MAINTENANCE: CareRequest = CareRequest::new();
 static ZERO: CareZero = CareZero::new();
 static GRANTS: [HoldingSlot<FlatPermit>; 4] = [const { HoldingSlot::new() }; 4];
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
-static mut ACCESSES: UseStorage<1> = UseStorage::new();
+static mut ACCESSES: grip::Pool<1> = grip::Pool::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static mut SLOTS: SlotStorage<1> = SlotStorage::new();
 
@@ -168,7 +168,7 @@ fn synchronize(
     flat: &Flat,
     held: flat::HeldAt,
     round: limen_server::basis::cell::CareId,
-    after: Option<UseId>,
+    after: Option<grip::Id>,
 ) {
     for _ in 0..5 {
         let phase = unsafe { flat.advance_maintenance(held, round, Fast) }.unwrap();

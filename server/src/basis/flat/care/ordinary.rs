@@ -4,7 +4,7 @@ use super::{
     FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, Successor, control,
 };
 use crate::basis::{
-    cell::{CellReturn, UseId},
+    cell::{CellReturn, grip},
     flat::slot::reference::SlotPlan,
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingIdentity, Observe},
 };
@@ -190,7 +190,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         id: CareId,
-        after: Option<UseId>,
+        after: Option<grip::Id>,
         ticket: CareRequestId,
         current: HoldingAccess<FlatPermit>,
         mode: TurnMode,
@@ -231,7 +231,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         id: CareId,
-        after: Option<UseId>,
+        after: Option<grip::Id>,
         ticket: CareRequestId,
         current: HoldingAccess<FlatPermit>,
         release: HoldingAccess<FlatPermit>,

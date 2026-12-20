@@ -1099,7 +1099,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
             cell::{
                 CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError,
-                Rights, UseDiscovery, UseReceiver, UseRequest, UseStorage, direct::ByteRequest,
+                Rights, direct::ByteRequest, grip,
             },
             flat::{
                 self, CareOutcome, CareReceiver, CareRequestState, CareResult, CareSlice, CareZero,
@@ -1168,7 +1168,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let material = unsafe { MappedStorage::prepare(material, map) }
         .ok()
         .unwrap();
-    let accesses = Box::leak(Box::new(UseStorage::<2>::new()));
+    let accesses = Box::leak(Box::new(grip::Pool::<2>::new()));
     let cell = Box::leak(Box::new(CellStorage::for_general(accesses).unwrap()));
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let object_slot: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
@@ -1205,8 +1205,8 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let consumer = Box::leak(Box::new(ByteRequest::new()));
     let physical_funding = super::fund_pend_pool::<CellPermit>();
     let grant_slot = Box::leak(Box::new(HoldingSlot::new()));
-    let read_request = UseRequest::for_direct_bytes(consumer, Rights::READ);
-    let write_request = UseRequest::for_direct_bytes(consumer, Rights::READ_WRITE);
+    let read_request = grip::Spec::for_direct_bytes(consumer, Rights::READ);
+    let write_request = grip::Spec::for_direct_bytes(consumer, Rights::READ_WRITE);
     let (physical_grant, revoke_physical) = object
         .issue_access(
             RootSupply::new(physical_funding.supply, grant_slot),
@@ -1215,9 +1215,9 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             Fast,
         )
         .unwrap();
-    let first = Box::leak(Box::new(UseReceiver::new()));
-    let second = Box::leak(Box::new(UseReceiver::new()));
-    let third = Box::leak(Box::new(UseReceiver::new()));
+    let first = Box::leak(Box::new(grip::Palm::new()));
+    let second = Box::leak(Box::new(grip::Palm::new()));
+    let third = Box::leak(Box::new(grip::Palm::new()));
     let half = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE / 2)).unwrap();
     let outside = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE + 1)).unwrap();
     assert_eq!(
@@ -1228,7 +1228,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         first.prepare(
             physical_grant,
             half,
-            UseRequest::for_direct_bytes(consumer, Rights::EXECUTE),
+            grip::Spec::for_direct_bytes(consumer, Rights::EXECUTE),
             Fast
         ),
         Err(CellError::Scope)
@@ -1608,7 +1608,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Ok(CarePhase::Draining { next: 0 })
             );
             let mut cursor = right.maintenance_accesses(next, round, Fast).unwrap();
-            assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::More));
+            assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
             assert_eq!(first.observe(), Ok(None));
             assert_eq!(second.observe(), Ok(Some(b)));
             // Reacquiring the worker cursor does not restart its actual
@@ -1618,9 +1618,9 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 right.maintenance_phase(next, round, Fast),
                 Ok(CarePhase::Draining { next: 1 })
             );
-            assert_eq!(resumed.advance(Fast), Ok(UseDiscovery::More));
+            assert_eq!(resumed.advance(Fast), Ok(grip::Step::More));
             assert_eq!(second.observe(), Ok(None));
-            assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
+            assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
             assert_eq!(
                 unsafe { right.advance_maintenance(next, round, Fast) },
                 Ok(CarePhase::Synchronizing { after: None })
@@ -1683,7 +1683,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Err(flat::Error::Conflict)
             );
             assert_eq!(ticket.observe(), Ok(CareRequestState::Active(round)));
-            // A correct UseId is not authority to settle another Holding.
+            // A correct grip::Id is not authority to settle another Holding.
             assert_eq!(
                 left.cancel_zero(held, round, canceled, work, Fast),
                 Err(flat::Error::Scope)
@@ -1834,9 +1834,9 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Err(flat::Error::Scope)
             );
             let mut final_cursor = right.maintenance_accesses(next, final_round, Fast).unwrap();
-            assert_eq!(final_cursor.advance(Fast), Ok(UseDiscovery::More));
-            assert_eq!(final_cursor.advance(Fast), Ok(UseDiscovery::More));
-            assert_eq!(final_cursor.advance(Fast), Ok(UseDiscovery::End));
+            assert_eq!(final_cursor.advance(Fast), Ok(grip::Step::More));
+            assert_eq!(final_cursor.advance(Fast), Ok(grip::Step::More));
+            assert_eq!(final_cursor.advance(Fast), Ok(grip::Step::End));
             assert_eq!(
                 unsafe { right.advance_maintenance(next, final_round, Fast) },
                 Ok(CarePhase::Synchronizing { after: None })
@@ -2173,25 +2173,25 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         assert!(retired.is_none());
         // A bounded pass cancels through the original live preparation
         // receivers even after their source holding was revoked and released.
-        assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::More));
+        assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
         assert_eq!(first.observe(), Ok(None));
         assert_eq!(second.observe(), Ok(Some(b)));
         assert_eq!(
             retire(&mut retired),
             Err(flat::Error::Cell(CellError::Access))
         );
-        assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::More));
+        assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
         assert_eq!(second.observe(), Ok(None));
     } else {
         // The exact maintained exit has already drained both original
         // preparations. Permanent closure has a new empty discovery pass.
         assert_eq!(first.observe(), Ok(None));
         assert_eq!(second.observe(), Ok(None));
-        assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::More));
-        assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::More));
+        assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
+        assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
     }
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
     retire(&mut retired).unwrap();
     assert_eq!(returning.observe(), Ok(None));
     assert_eq!(returning.reservation(), Ok(None));
@@ -3474,7 +3474,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
             CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
-            UseStorage, derive_access,
+            derive_access, grip,
         },
         flat,
         flat::CareSlice,
@@ -3540,7 +3540,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
             .ok()
             .unwrap();
         let slot = Box::leak(Box::new(
-            CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+            CellStorage::for_general(Box::leak(Box::new(grip::Pool::<1>::new()))).unwrap(),
         ));
         let private = slot.create_private(spending, material, Fast).ok().unwrap();
         let cell = private.id();
@@ -4192,11 +4192,11 @@ fn spending_window_is_rechecked_before_the_original_charge() {
 
 #[test]
 fn temporary_cell_borrow_ends_before_release_and_exact_reissue() {
-    use crate::basis::cell::{CellReturn, CellStorage, UseStorage};
+    use crate::basis::cell::{CellReturn, CellStorage, grip};
     let allowance = cell_allowance();
     let before = allowance.balance().unwrap();
     let slot = Box::leak(Box::new(
-        CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(grip::Pool::<1>::new()))).unwrap(),
     ));
     let exit = Box::leak(Box::new(CellReturn::new()));
     let mut previous = None;

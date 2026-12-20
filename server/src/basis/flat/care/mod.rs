@@ -5,8 +5,8 @@ use metal::model::ByteRange;
 use crate::{
     basis::{
         cell::{
-            CareExit, CareId, CareMode, Cell, CellLocator, CellPermit, UseId,
-            care::usage::AccessSpec,
+            CareExit, CareId, CareMode, Cell, CellLocator, CellPermit, care::usage::AccessSpec,
+            grip,
         },
         pend::{HOLDING_TURNS, HoldingAccess, HoldingIdentity},
     },
@@ -95,7 +95,7 @@ impl<'held> PreparedExit<'held> {
 pub struct CareSlice<C = HoldingAccess<FlatPermit>> {
     pub held: HeldAt,
     pub round: CareId,
-    pub after: Option<UseId>,
+    pub after: Option<grip::Id>,
     pub control: C,
     pub authority: HoldingAccess<CellPermit>,
     pub range: ByteRange,

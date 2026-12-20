@@ -3,7 +3,7 @@
 use limen_treaty::model::NestRange;
 
 use crate::{
-    basis::cell::UseId,
+    basis::cell::grip,
     utils::{
         identity::treaty::{Key, Outcome, Use},
         sync::treaty::{TurnAccess, TurnLock, TurnPlan},
@@ -26,7 +26,7 @@ pub struct ViewRetired {
     pub view: ViewId,
     pub observed_revision: u64,
     pub(super) revision: u64,
-    pub(super) access: UseId,
+    pub(super) access: grip::Id,
     // A withdrawn target is either a narrowing in place or a widening
     // with an additional use of the same original Cell. No target and a
     // narrowing both lack a second access, but only one has a successor.
@@ -39,7 +39,7 @@ impl ViewRetired {
         self.revision
     }
 
-    pub fn access(self) -> UseId {
+    pub fn access(self) -> grip::Id {
         self.access
     }
 
@@ -48,7 +48,7 @@ impl ViewRetired {
             .map(|_| self.revision.checked_add(1).expect("admitted successor"))
     }
 
-    pub fn target_access(self) -> Option<UseId> {
+    pub fn target_access(self) -> Option<grip::Id> {
         self.withdrawn
             .flatten()
             .map(|key| self.access.cell().access(key))

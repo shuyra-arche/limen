@@ -90,7 +90,7 @@ fn all_scope_pairs_preserve_both_selections_and_the_original_coverage_rule() {
             let rights = Rights::READ;
             cases.push((
                 base,
-                UseRequest::for_qualified_piers(deck, qualification, rights)
+                Spec::for_qualified_piers(deck, qualification, rights)
                     .audience
                     .unwrap(),
             ));
@@ -99,12 +99,12 @@ fn all_scope_pairs_preserve_both_selections_and_the_original_coverage_rule() {
                     subjects: Subjects::Admitted,
                     ..base
                 },
-                UseRequest::for_admitted(deck, qualification, rights)
+                Spec::for_admitted(deck, qualification, rights)
                     .audience
                     .unwrap(),
             ));
             for members in units {
-                let audience = UseRequest::for_units(deck, qualification, members, rights)
+                let audience = Spec::for_units(deck, qualification, members, rights)
                     .unwrap()
                     .audience
                     .unwrap();
@@ -124,7 +124,7 @@ fn all_scope_pairs_preserve_both_selections_and_the_original_coverage_rule() {
                 ));
             }
             assert_eq!(
-                UseRequest::for_units(deck, qualification, list([first; 9]), rights),
+                Spec::for_units(deck, qualification, list([first; 9]), rights),
                 Err(Error::Capacity)
             );
             let [a, b] = [2, 3].map(|slot| PierId {
@@ -132,7 +132,7 @@ fn all_scope_pairs_preserve_both_selections_and_the_original_coverage_rule() {
                 slot: NonZeroUsize::new(slot).unwrap(),
             });
             for source in [a, b] {
-                let audience = UseRequest::for_pier(deck, source, rights).audience.unwrap();
+                let audience = Spec::for_pier(deck, source, rights).audience.unwrap();
                 assert_eq!(audience.pier(deck), Some(source));
                 assert!(!audience.allows_unit(deck, qualification, first));
                 cases.push((
@@ -168,7 +168,7 @@ fn all_scope_pairs_preserve_both_selections_and_the_original_coverage_rule() {
                 list([a1, b1, a1]),
                 list([b2; 8]),
             ] {
-                let audience = UseRequest::for_reservations(deck, qualification, paths, rights)
+                let audience = Spec::for_reservations(deck, qualification, paths, rights)
                     .unwrap()
                     .audience
                     .unwrap();
@@ -199,7 +199,7 @@ fn all_scope_pairs_preserve_both_selections_and_the_original_coverage_rule() {
                 list([a1, peer]),
             ] {
                 assert_eq!(
-                    UseRequest::for_reservations(deck, qualification, invalid, rights),
+                    Spec::for_reservations(deck, qualification, invalid, rights),
                     Err(Error::Scope)
                 );
             }

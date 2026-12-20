@@ -10,7 +10,7 @@ use crate::basis::flat::data::{
 use crate::basis::flat::{CareRequestId, Error, Flat, HeldAt, TurnAccess, TurnMode, TurnWorkspace};
 use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
-    cell::{CellLocator, CellPermit, UseId, UseReceiver, UseRequest},
+    cell::{CellLocator, CellPermit, grip},
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 
@@ -57,10 +57,10 @@ impl Flat {
         select: &RecoveryHolding,
         physical: HoldingAccess<CellPermit>,
         range: ByteRange,
-        request: UseRequest,
-        receiver: &'static UseReceiver,
+        request: grip::Spec,
+        receiver: &'static grip::Palm,
         mode: TurnMode,
-    ) -> Result<UseId, Error> {
+    ) -> Result<grip::Id, Error> {
         let cell = self.reference(at)?;
         let mut workspace = TurnWorkspace::<{ 3 + RECEIPT_TURNS + HOLDING_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS + HOLDING_PINS];

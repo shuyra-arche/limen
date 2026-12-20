@@ -180,7 +180,7 @@ impl super::super::State {
         qualification: &'static crate::basis::nest::Qualification,
         audience: crate::basis::cell::Audience,
     ) -> Result<crate::basis::cell::Audience, Error> {
-        use crate::basis::cell::{Audience, UseRequest};
+        use crate::basis::cell::{Audience, grip};
         self.deck(id)?;
         let qualification = qualification.id();
         let Some(allowed) = audience.selected_units(id, qualification) else {
@@ -189,7 +189,7 @@ impl super::super::State {
         let count = self.deck(id)?.published;
         if count != 0 {
             let members = self.decks.seats.members().ok_or(Error::Scope)?;
-            if members.capacity() > UseRequest::MAX_RESERVATIONS {
+            if members.capacity() > grip::Spec::MAX_RESERVATIONS {
                 return Err(Error::Capacity);
             }
             let mut admitted = 0;

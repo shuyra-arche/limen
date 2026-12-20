@@ -11,8 +11,8 @@ use {
             cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
             cell::{
                 CellId, CellObject, CellPermit, CellReturn, CellStorage, Error, Rights,
-                UseDiscovery, UseReceiver, UseRequest, UseStorage,
                 direct::{ByteRequest, ControlOwner, Operation, Outcome as CpuOutcome, Permit},
+                grip,
             },
             flat::{
                 Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
@@ -357,7 +357,7 @@ fn cpu_word(
     write: Option<u32>,
     permit: limen_server::basis::pend::HoldingAccess<Permit>,
 ) -> u32 {
-    static INPUT: UseReceiver = UseReceiver::new();
+    static INPUT: grip::Palm = grip::Palm::new();
     let mut bytes = write.unwrap_or_default().to_le_bytes();
     for (i, byte) in bytes.iter_mut().enumerate() {
         let operation = if write.is_some() {
@@ -377,7 +377,7 @@ fn cpu_word(
             .prepare(
                 physical,
                 at,
-                UseRequest::for_direct_bytes(&CPU, rights),
+                grip::Spec::for_direct_bytes(&CPU, rights),
                 Fast,
             )
             .unwrap();
@@ -398,9 +398,9 @@ pub(super) fn check(boot: &Boot<'_>) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
-    static mut ACCESSES: UseStorage<2> = UseStorage::new();
-    static INPUT: UseReceiver = UseReceiver::new();
-    static OTHER: UseReceiver = UseReceiver::new();
+    static mut ACCESSES: grip::Pool<2> = grip::Pool::new();
+    static INPUT: grip::Palm = grip::Palm::new();
+    static OTHER: grip::Palm = grip::Palm::new();
     static CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
     let ticks = u64::from(
         metal_riscv64::chrono::description::RiscvTimebase::describe(
@@ -492,7 +492,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         .issue_access(
             RootSupply::new(supply, &CPU_PHYSICAL),
             extent,
-            UseRequest::for_direct_bytes(&CPU, Rights::READ_WRITE),
+            grip::Spec::for_direct_bytes(&CPU, Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -548,7 +548,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         .prepare(
             cpu_physical,
             ByteOffset::new(8).range(ByteLength::new(4)).unwrap(),
-            UseRequest::for_direct_bytes(&CPU, Rights::READ),
+            grip::Spec::for_direct_bytes(&CPU, Rights::READ),
             Fast,
         )
         .unwrap();
@@ -653,8 +653,8 @@ pub(super) fn check(boot: &Boot<'_>) {
     );
     let mut cursor = CELL_RETURN.closed_accesses(cell).unwrap();
     let accepted = (0..2).find_map(|_| match cursor.advance(Fast).unwrap() {
-        UseDiscovery::More => None,
-        UseDiscovery::Found(original) => Some(original),
+        grip::Step::More => None,
+        grip::Step::Found(original) => Some(original),
         _ => panic!("original DMA registration"),
     });
     let (consumer, access) = accepted.unwrap();
@@ -686,8 +686,8 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert_eq!(owner.bus_master_enabled(), Ok(false));
     assert_eq!(COMMANDS.load(Ordering::Relaxed), 3);
     assert!((0..=2).any(|_| match cursor.advance(Fast).unwrap() {
-        UseDiscovery::End => true,
-        UseDiscovery::More => false,
+        grip::Step::End => true,
+        grip::Step::More => false,
         _ => panic!("retired DMA still appears active"),
     }));
     cell_authority::root(supply, &object, dma_physical.pend_id())

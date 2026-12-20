@@ -83,7 +83,7 @@ pub(super) fn check(
         page,
         |request, inspect| {
             use super::super::super::internal_view as remote;
-            static RACING: UseReceiver = UseReceiver::new();
+            static RACING: grip::Palm = grip::Palm::new();
             let (deck, permit) = peer;
             let original = request.unwrap_or_else(|| {
                 nest.request_recovery(RecoveryAddress { deck, ..terms }, permit, Fast)
@@ -99,7 +99,7 @@ pub(super) fn check(
                         &select,
                         grants.peer,
                         bytes,
-                        cell::UseRequest::for_admitted(
+                        cell::grip::Spec::for_admitted(
                             deck,
                             owner.qualification().id(),
                             Rights::READ_WRITE,
@@ -220,7 +220,7 @@ fn check_user_retry(
 ) {
     use super::super::super::{fault_delivery, internal_view as remote, smp};
     static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
-    static INPUT: UseReceiver = UseReceiver::new();
+    static INPUT: grip::Palm = grip::Palm::new();
     let domain = range(0x4000_6000, 0x4000_6000 + 2 * PAGE);
     let (reserve, _) = owner
         .reserve_issuer()
@@ -249,7 +249,7 @@ fn check_user_retry(
                         &select,
                         grant,
                         bytes,
-                        cell::UseRequest::for_admitted(
+                        cell::grip::Spec::for_admitted(
                             peer.0,
                             owner.qualification().id(),
                             Rights::READ_WRITE,
@@ -349,8 +349,8 @@ fn check_user_publication(
 ) {
     use super::super::super::user::check_recovered_read;
     static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
-    static INPUT: UseReceiver = UseReceiver::new();
-    static SECOND: UseReceiver = UseReceiver::new();
+    static INPUT: grip::Palm = grip::Palm::new();
+    static SECOND: grip::Palm = grip::Palm::new();
     // Vacant User pages on the original owned User leaf path. This exact
     // original Deck is the only audience authorized for these contents.
     let base = 0x4000_6000;
@@ -402,7 +402,7 @@ fn check_user_publication(
                 &select,
                 grants.primary,
                 bytes,
-                cell::UseRequest::for_admitted(
+                cell::grip::Spec::for_admitted(
                     terms.deck,
                     owner.qualification().id(),
                     Rights::READ,
@@ -478,8 +478,8 @@ fn check_publication(
     span: SpanId,
     deck_supply: &'static PendPool<DeckPermit>,
 ) {
-    static INPUT: UseReceiver = UseReceiver::new();
-    static SECOND: UseReceiver = UseReceiver::new();
+    static INPUT: grip::Palm = grip::Palm::new();
+    static SECOND: grip::Palm = grip::Palm::new();
     let first = nest.request_recovery(terms, pager, Fast).unwrap();
     let second = nest.request_recovery(terms, pager, Fast).unwrap();
     let to_cancel = nest.request_recovery(terms, pager, Fast).unwrap();
@@ -504,7 +504,7 @@ fn check_publication(
             &select,
             grants.primary,
             bytes,
-            cell::UseRequest::for_admitted(terms.deck, qualification, Rights::READ_WRITE),
+            cell::grip::Spec::for_admitted(terms.deck, qualification, Rights::READ_WRITE),
             slot,
             Fast,
         )
@@ -545,7 +545,7 @@ fn check_publication(
     #[cfg(target_arch = "riscv64")]
     {
         use super::super::super::internal_view as remote;
-        static PEER_INPUT: UseReceiver = UseReceiver::new();
+        static PEER_INPUT: grip::Palm = grip::Palm::new();
         let (deck, peer_permit) = peer;
         let peer_attempt = nest
             .request_recovery(RecoveryAddress { deck, ..terms }, peer_permit, Fast)
@@ -558,7 +558,7 @@ fn check_publication(
                     &select,
                     grants.peer,
                     bytes,
-                    cell::UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ),
+                    cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
                     &PEER_INPUT,
                     Fast,
                 )
@@ -610,7 +610,7 @@ fn check_publication(
                 &select,
                 grants.peer,
                 bytes,
-                cell::UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ),
+                cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
                 &PEER_INPUT,
                 Fast,
             )
@@ -719,7 +719,7 @@ fn check_publication(
     #[cfg(target_arch = "riscv64")]
     {
         use super::super::super::internal_view as remote;
-        static FIRST_ON_PEER: UseReceiver = UseReceiver::new();
+        static FIRST_ON_PEER: grip::Palm = grip::Palm::new();
         let (deck, permit) = peer;
         let original = nest
             .request_recovery(RecoveryAddress { deck, ..terms }, permit, Fast)
@@ -732,7 +732,7 @@ fn check_publication(
                     &select,
                     grants.peer,
                     bytes,
-                    cell::UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ),
+                    cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
                     &FIRST_ON_PEER,
                     Fast,
                 )

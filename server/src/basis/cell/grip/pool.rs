@@ -1,5 +1,5 @@
 //! Prepaid positions and exact generation lookup for general Cell uses.
-use super::{GeneralUses, UseRecord};
+use super::{Book, Mark};
 use crate::{
     basis::cell::{Error, Slot},
     utils::identity::treaty::TableStorage,
@@ -7,11 +7,11 @@ use crate::{
 
 /// Explicitly supplied general Cell access metadata, not data-page storage.
 /// It stays with the stable Cell position across instance reuse.
-pub type UseStorage<const N: usize> = TableStorage<UseRecord, N>;
+pub type Pool<const N: usize> = TableStorage<Mark, N>;
 
-impl GeneralUses {
+impl Book {
     pub(in crate::basis::cell) fn new<const CAPACITY: usize>(
-        storage: &'static mut UseStorage<CAPACITY>,
+        storage: &'static mut Pool<CAPACITY>,
     ) -> Result<Self, Error> {
         if CAPACITY == 0 {
             return Err(Error::Capacity);

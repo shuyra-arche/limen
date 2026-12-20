@@ -12,7 +12,7 @@ use super::{
     PierId, Qualification, SpanId, State,
 };
 use crate::basis::{
-    cell::{self, AdoptedUse, Rights, UseCandidate, UseConsumer, UseCursor, UseId},
+    cell::{self, Rights, grip},
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration},
 };
 use crate::utils::identity::treaty::Slot;
@@ -172,7 +172,7 @@ impl ViewId {
         NestId::use_target::<Self>(self.position.in_scope(self.memo.nest()))
     }
 
-    pub fn consumer(self) -> UseConsumer {
+    pub fn consumer(self) -> grip::Consumer {
         self.target()
     }
 }
@@ -182,7 +182,7 @@ pub struct ViewObservation {
     pub placement: Option<SpanId>,
     pub range: NestRange,
     pub rights: Rights,
-    access: UseId,
+    access: grip::Id,
     revision: u64,
     // A narrowing has no other access and can only target READ. A
     // widening names one additional use in the same original Cell.
@@ -194,7 +194,7 @@ impl ViewObservation {
         self.stage.phase()
     }
 
-    pub fn access(&self) -> UseId {
+    pub fn access(&self) -> grip::Id {
         self.access
     }
 
@@ -208,7 +208,7 @@ impl ViewObservation {
             .map(|(next, other)| (next, other.map_or(Rights::READ, |(rights, _)| rights)))
     }
 
-    pub fn target_access(&self) -> Option<UseId> {
+    pub fn target_access(&self) -> Option<grip::Id> {
         let (_, key) = (*self.stage.target()?)?;
         Some(self.access.cell().access(key))
     }
@@ -217,7 +217,7 @@ impl ViewObservation {
 pub struct View {
     revision: u64,
     rights: Rights,
-    access: AdoptedUse,
+    access: grip::Access,
     stage: ViewStage<Protection>,
     retirement: Option<&'static ViewRetirement>,
     authorization: Option<RegisteredUse>,
@@ -241,7 +241,7 @@ impl View {
         self.stage.activate();
     }
 
-    fn replacement(&self) -> Option<&AdoptedUse> {
+    fn replacement(&self) -> Option<&grip::Access> {
         self.stage.target()?.replacement()
     }
 
@@ -464,7 +464,7 @@ impl NestStorage {
 
 impl View {
     pub(crate) fn adopt<'turn>(
-        input: &UseCandidate,
+        input: &grip::Hint,
         id: ViewId,
         audience: cell::Audience,
         qualification: &'static Qualification,
@@ -751,9 +751,9 @@ impl crate::basis::nest::NestLocator<'static> {
     /// This is a trusted discovery handoff, not ordinary DELETE authority.
     pub fn accept_closed_access(
         self,
-        cursor: &mut UseCursor,
-        consumer: UseConsumer,
-        access: UseId,
+        cursor: &mut grip::Scan,
+        consumer: grip::Consumer,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let nest = self.id();
@@ -773,13 +773,13 @@ impl crate::basis::nest::NestLocator<'static> {
                 .check_consumer(&mut cell, consumer, access)
                 .map_err(Error::Cell)?
             {
-                // A live original UseRecord with no matching Memo
-                // is an invariant failure, not a Gone completion receipt.
+                // A live Cell registration requires its original Memo.
+                // Its absence cannot certify completion.
                 let view = state
                     .view_target(binding.id(), consumer)
                     .ok_or(Error::Scope)?;
                 let mut original = state.refresh_view(view).map_err(|_| Error::State)?;
-                let owns = |original: &AdoptedUse| {
+                let owns = |original: &grip::Access| {
                     original.id() == access && ptr::eq(original.slot(), slot)
                 };
                 if !owns(&original.view.access) && !original.view.replacement().is_some_and(owns) {

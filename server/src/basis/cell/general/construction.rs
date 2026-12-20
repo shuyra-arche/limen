@@ -64,7 +64,7 @@ impl CellStorage {
         let SlotBody::General(slot) = &position.state else {
             return Err(Error::Scope);
         };
-        if !slot.uses.is_empty() {
+        if !slot.grips.is_empty() {
             return Err(Error::Scope);
         }
         Ok(GeneralPublication {
@@ -103,7 +103,7 @@ impl<'held> GeneralPublication<'held> {
             physical,
         };
         let general = state.general_mut().expect("preflighted general slot");
-        assert!(general.record.is_none() && general.uses.is_empty());
+        assert!(general.record.is_none() && general.grips.is_empty());
         general.record = Some(GeneralRecord {
             plot: allocation,
             storage,

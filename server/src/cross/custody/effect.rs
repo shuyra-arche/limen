@@ -1,7 +1,7 @@
 //! Original native positions and the single edit retained across polls.
 use crate::{
     basis::{
-        cell::UseId,
+        cell::grip,
         nest::{Error, ViewId, view::EffectPosition},
     },
     utils::identity::treaty::{Outcome, Slot},
@@ -9,7 +9,7 @@ use crate::{
 
 // A prepared request is private. Once accepted, the same position
 // holds the exact View and its native material until settlement.
-type EffectSlot<T> = Outcome<(UseId, T), (ViewId, T)>;
+type EffectSlot<T> = Outcome<(grip::Id, T), (ViewId, T)>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Edit {
@@ -138,7 +138,7 @@ impl<T> Effects<'static, T, Option<Slot>> {
 
     /// The owner checks capacity before native preparation and keeps its
     /// exclusive borrow. A failed preparation never occupies this position.
-    pub(crate) fn stage(&mut self, slot: Slot, request: UseId, native: T) {
+    pub(crate) fn stage(&mut self, slot: Slot, request: grip::Id, native: T) {
         let position = &mut self.slots[slot.index()];
         assert!(self.prepared.is_none());
         assert!(matches!(position, EffectSlot::Vacant));
@@ -146,7 +146,7 @@ impl<T> Effects<'static, T, Option<Slot>> {
         self.prepared = Some(slot);
     }
 
-    pub(crate) fn staged(&self, request: UseId) -> Result<&T, Error> {
+    pub(crate) fn staged(&self, request: grip::Id) -> Result<&T, Error> {
         let slot = self.prepared.ok_or(Error::Scope)?;
         match self.slots[slot.index()].pending() {
             Some((original, native)) if *original == request => Ok(native),
@@ -171,7 +171,7 @@ impl<T> Effects<'static, T, Option<Slot>> {
         Ok(())
     }
 
-    pub(crate) fn accept(&mut self, request: UseId, view: ViewId) -> Slot {
+    pub(crate) fn accept(&mut self, request: grip::Id, view: ViewId) -> Slot {
         let slot = self.prepared.expect("private native preparation");
         let position = &mut self.slots[slot.index()];
         assert!(

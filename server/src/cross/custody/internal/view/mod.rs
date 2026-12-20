@@ -10,7 +10,7 @@ use {
     crate::{
         basis::{
             cell::{
-                self, Rights, UseCandidate, UseId, UseReceiver,
+                self, Rights, grip,
                 table::{CellPage, TableError},
             },
             flat::RecoveryWindow,
@@ -34,7 +34,7 @@ use {
     },
 };
 
-// One Nest, Qualification, Cell and UseReceiver. Both the access
+// One Nest, Qualification, Cell and grip::Palm. Both the access
 // holding and any original Span registration can have a full chain.
 const MAP_TURNS: usize = 4 + HOLDING_TURNS + CHAIN_TURNS;
 const MAP_PINS: usize = 2 * HOLDING_PINS;
@@ -66,7 +66,7 @@ fn rights(access: LeafAccess) -> Rights {
     }
 }
 
-fn view_leaf(input: &UseCandidate) -> Result<LeafAccess, cell::Error> {
+fn view_leaf(input: &grip::Hint) -> Result<LeafAccess, cell::Error> {
     let physical = input.physical();
     if !physical.length().get().is_multiple_of(PAGE_BYTES) {
         return Err(cell::Error::Access);
@@ -275,8 +275,8 @@ impl Custody<'_, '_> {
     pub unsafe fn project(
         &mut self,
         request: ProjectRequest,
-        receiver: &'static UseReceiver,
-        access: UseId,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         unsafe { self.view_editor().project(request, receiver, access, mode) }
@@ -287,8 +287,8 @@ impl Editor<'_, '_, '_> {
     pub(crate) unsafe fn project(
         &mut self,
         request: ProjectRequest,
-        receiver: &'static UseReceiver,
-        access: UseId,
+        receiver: &'static grip::Palm,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         self.check_project(request)?;
@@ -316,7 +316,7 @@ impl Editor<'_, '_, '_> {
     unsafe fn project_checked(
         &mut self,
         request: ProjectRequest,
-        input: &UseCandidate,
+        input: &grip::Hint,
         publish: Option<&Publish>,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
@@ -444,7 +444,7 @@ impl Custody<'_, '_> {
         id: ViewId,
         revision: u64,
         rights: Rights,
-        replacement: Option<(&'static UseReceiver, UseId)>,
+        replacement: Option<(&'static grip::Palm, grip::Id)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
         self.view_editor()
@@ -465,7 +465,7 @@ impl Custody<'_, '_> {
         id: ViewId,
         revision: u64,
         rights: Rights,
-        replacement: Option<(&'static UseReceiver, UseId)>,
+        replacement: Option<(&'static grip::Palm, grip::Id)>,
         receiver: &'static ProtectCompletion,
         mode: TurnMode,
     ) -> Result<ProtectId, Error> {
@@ -488,7 +488,7 @@ impl Editor<'_, '_, '_> {
     pub(crate) fn protect_selected(
         &mut self,
         request: ProtectRequest,
-        replacement: Option<(&'static UseReceiver, UseId)>,
+        replacement: Option<(&'static grip::Palm, grip::Id)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
         self.begin_protect::<{ 4 + RecoveryWindow::TURNS + 3 * CHAIN_TURNS + 2 * HOLDING_TURNS }>(
@@ -507,7 +507,7 @@ impl Editor<'_, '_, '_> {
         id: ViewId,
         revision: u64,
         rights: Rights,
-        replacement: Option<(&'static UseReceiver, UseId)>,
+        replacement: Option<(&'static grip::Palm, grip::Id)>,
         operation: Option<HoldingAccess<DeckPermit>>,
         completion: Option<&'static ProtectCompletion>,
         mode: TurnMode,
@@ -569,7 +569,7 @@ impl Editor<'_, '_, '_> {
         &self,
         id: ViewId,
         publish: &Publish,
-        input: &UseCandidate,
+        input: &grip::Hint,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let qualification = self.qualification;
@@ -623,7 +623,7 @@ impl Custody<'_, '_> {
         &mut self,
         attempt: RecoveryAttempt,
         input: RecoveryInput,
-        receiver: &'static UseReceiver,
+        receiver: &'static grip::Palm,
         permit: HoldingAccess<DeckPermit>,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
@@ -638,7 +638,7 @@ impl Editor<'_, '_, '_> {
         &mut self,
         attempt: RecoveryAttempt,
         input: RecoveryInput,
-        receiver: &'static UseReceiver,
+        receiver: &'static grip::Palm,
         permit: HoldingAccess<DeckPermit>,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {

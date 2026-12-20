@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{CareId, CellLocator, Rights, UseId, UseRequest},
+        cell::{CareId, CellLocator, Rights, grip},
         pend::{HOLDING_PINS, HOLDING_TURNS},
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
@@ -24,23 +24,23 @@ pub type CareCopy = Operation<2>;
 
 impl CareCopy {
     /// Select this exact receiver and maintenance round as the byte audience.
-    pub fn access_request(&'static self, round: CareId, rights: Rights) -> UseRequest {
-        UseRequest::for_maintenance(round, CareReceiver::Copy(self).id(), rights)
+    pub fn access_request(&'static self, round: CareId, rights: Rights) -> grip::Spec {
+        grip::Spec::for_maintenance(round, CareReceiver::Copy(self).id(), rights)
     }
 
-    pub fn observe(&self) -> Result<Option<[UseId; 2]>, Error> {
+    pub fn observe(&self) -> Result<Option<[grip::Id; 2]>, Error> {
         self.active_ids()
     }
 
-    pub fn original_pair(&self, side: UseId) -> Result<[UseId; 2], Error> {
+    pub fn original_pair(&self, side: grip::Id) -> Result<[grip::Id; 2], Error> {
         self.original_operation(side)
     }
 
-    pub fn receipt(&self, accesses: [UseId; 2]) -> Result<Option<CareOutcome>, Error> {
+    pub fn receipt(&self, accesses: [grip::Id; 2]) -> Result<Option<CareOutcome>, Error> {
         self.outcome(accesses)
     }
 
-    pub fn acknowledge(&self, accesses: [UseId; 2]) -> Result<(), Error> {
+    pub fn acknowledge(&self, accesses: [grip::Id; 2]) -> Result<(), Error> {
         self.forget(accesses)
     }
 
@@ -49,7 +49,7 @@ impl CareCopy {
     /// # Safety
     /// Preserve the admitted coherent-RAM mappings and exclude all
     /// conflicting access to either non-aliasing extent.
-    pub unsafe fn copy(&'static self, accesses: [UseId; 2]) -> Result<(), Error> {
+    pub unsafe fn copy(&'static self, accesses: [grip::Id; 2]) -> Result<(), Error> {
         if let Some(claim) = self.claim(accesses)? {
             unsafe { claim.copy() };
         }
@@ -111,7 +111,7 @@ impl Flat {
         write: CareSlice<impl Into<CareControl>>,
         receiver: &'static CareCopy,
         mode: TurnMode,
-    ) -> Result<[UseId; 2], Error> {
+    ) -> Result<[grip::Id; 2], Error> {
         let after = [read.after, write.after];
         let (read, read_control) = read.observe_control();
         let (write, write_control) = write.observe_control();
@@ -131,7 +131,7 @@ impl Flat {
     pub fn accept_copy(
         &self,
         destination: &Self,
-        accesses: [UseId; 2],
+        accesses: [grip::Id; 2],
         controls: [impl Into<CareControl>; 2],
         receiver: &'static CareCopy,
         mode: TurnMode,
@@ -151,7 +151,7 @@ impl Flat {
     pub fn cancel_copy(
         &self,
         destination: &Self,
-        accesses: [UseId; 2],
+        accesses: [grip::Id; 2],
         receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -170,7 +170,7 @@ impl Flat {
     pub fn finish_copy(
         &self,
         destination: &Self,
-        accesses: [UseId; 2],
+        accesses: [grip::Id; 2],
         receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -186,7 +186,7 @@ impl Flat {
     fn settle_copy(
         &self,
         destination: &Self,
-        accesses: [UseId; 2],
+        accesses: [grip::Id; 2],
         receiver: &'static CareCopy,
         outcome: CareOutcome,
         mode: TurnMode,

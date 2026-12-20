@@ -253,7 +253,7 @@ impl RecoveryWindow {
     }
 
     /// A retained View pins its original Cell and bytes. A Recoverable
-    /// Slot cannot transfer, change publication or leave until that Use
+    /// Slot cannot transfer, change publication or leave until that access
     /// drains. Look up the exact page under the original Flat Turn. This
     /// observation alone admits no new work.
     pub(crate) fn observe_resident(

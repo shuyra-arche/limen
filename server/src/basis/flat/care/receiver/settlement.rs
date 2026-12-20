@@ -4,7 +4,7 @@ use super::{
     Settlement, Use,
 };
 use crate::basis::{
-    cell::{CellLocator, UseId, care::usage},
+    cell::{CellLocator, care::usage, grip},
     flat::Error,
 };
 use crate::utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace};
@@ -19,7 +19,7 @@ where
     /// an effect, and replay still names the exact original operation.
     pub(in crate::basis::flat::care) fn settle<const TURNS: usize>(
         &'static self,
-        uses: [UseId; N],
+        uses: [grip::Id; N],
         outcome: CareOutcome,
         mode: TurnMode,
         matches: impl Fn([History; N]) -> bool,
@@ -186,7 +186,7 @@ where
 
     pub(in crate::basis::flat::care) fn recover<const TURNS: usize>(
         &'static self,
-        access: UseId,
+        access: grip::Id,
         mode: TurnMode,
     ) -> Result<CareOutcome, Error> {
         let original = self.position.acquire(|position| {

@@ -1,10 +1,10 @@
 //! Observe the actual retained mappings during execution of one accepted copy.
 
-use super::{CareCopy, UseId};
+use super::{CareCopy, grip};
 
 pub(crate) fn while_copy_executing(
     copy: &'static CareCopy,
-    ids: [UseId; 2],
+    ids: [grip::Id; 2],
     inspect: impl FnOnce(),
 ) {
     let claim = copy.claim(ids).unwrap().unwrap();
@@ -20,7 +20,7 @@ impl super::Flat {
         &self,
         slot: crate::basis::flat::HeldAt,
         round: super::CareId,
-        id: UseId,
+        id: grip::Id,
         original: &'static CareCopy,
         other: &'static CareCopy,
     ) {

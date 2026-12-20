@@ -841,9 +841,9 @@ fn check_private_image(
     peer_root: PhysicalAddress,
     supply: &'static PendPool<CellPermit>,
 ) {
-    use limen_server::basis::cell::UseStorage;
+    use limen_server::basis::cell::grip;
     static IMAGE: mapping::image::Image = mapping::image::Image::new();
-    static mut ACCESSES: UseStorage<2> = UseStorage::new();
+    static mut ACCESSES: grip::Pool<2> = grip::Pool::new();
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())

@@ -2,7 +2,7 @@
 //! lifetime, independent of the Memo, native leaf and source reservation.
 use crate::{
     basis::{
-        cell::{Rights, UseId},
+        cell::{Rights, grip},
         flat::{HeldAt, Publication, RecoveryWindow, data::LocalPublication},
         nest::{
             DeckId, DeckPermit, Error, MemoId, NestId, NestStorage, SpanId, ViewId,
@@ -81,7 +81,7 @@ pub struct RecoveryAddress {
 pub struct RecoveryInput {
     pub held: HeldAt,
     pub publication: Publication,
-    pub access: UseId,
+    pub access: grip::Id,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,7 +97,7 @@ pub enum RecoveryDecision {
 
 // The original Slot supplies the publication scope. The independent
 // access still names its Cell after both the View and the Slot leave.
-type PublicationResult = Result<(HeldAt, LocalPublication, UseId, ViewPositions, u64), ()>;
+type PublicationResult = Result<(HeldAt, LocalPublication, grip::Id, ViewPositions, u64), ()>;
 
 /// The request position supplies its slot and generation. Its Deck fixes
 /// the original Nest even when that generation has retired. Only the

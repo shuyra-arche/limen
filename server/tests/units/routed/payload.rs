@@ -6,7 +6,7 @@ use super::Fast;
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        cell::{CellPermit, CellStorage, UseStorage},
+        cell::{CellPermit, CellStorage, grip},
         copy::{CloseProgress, MessageId, PayloadSlot, Permit, Queue, QueueId, QueueObservation},
         flat::{FlatPermit, FlatRetirement, FlatStorage, SlotStorage},
         pend::{
@@ -89,7 +89,7 @@ impl Grants {
         static mut RESERVED: Reservations = [const { None }; MAX];
         static RETIREMENT: FlatRetirement = FlatRetirement::new();
         static mut SLOTS: SlotStorage<1> = SlotStorage::new();
-        static mut ACCESS: UseStorage<1> = UseStorage::new();
+        static mut ACCESS: grip::Pool<1> = grip::Pool::new();
         static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
         static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
         static mut SLOT: MaybeUninit<PayloadSlot> = MaybeUninit::uninit();

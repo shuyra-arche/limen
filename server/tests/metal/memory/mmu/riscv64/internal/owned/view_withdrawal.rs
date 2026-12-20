@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::{
     cage::{CageOwner, ObjectProgress, Published},
-    cell::{self, CellId, CellObject, Rights, UseReceiver, UseStorage},
+    cell::{self, CellId, CellObject, Rights, grip},
     nest::{DeckPermit, ViewProgress},
     pend::HoldingAccess,
 };
@@ -24,9 +24,9 @@ pub(super) fn check(
     static ADMIN: HoldingSlot<DeckPermit> = HoldingSlot::new();
     static FIRST: HoldingSlot<CellPermit> = HoldingSlot::new();
     static SECOND: HoldingSlot<CellPermit> = HoldingSlot::new();
-    static PRIMARY: UseReceiver = UseReceiver::new();
-    static PEER: UseReceiver = UseReceiver::new();
-    static mut ACCESSES: UseStorage<2> = UseStorage::new();
+    static PRIMARY: grip::Palm = grip::Palm::new();
+    static PEER: grip::Palm = grip::Palm::new();
+    static mut ACCESSES: grip::Pool<2> = grip::Pool::new();
     static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     let before = tree.allowance.balance().unwrap();
     let mut peer_tree = Tree {
@@ -61,8 +61,8 @@ pub(super) fn check(
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let qualification = owner.qualification().id();
     let primary_request =
-        cell::UseRequest::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
-    let peer_request = cell::UseRequest::for_admitted(id, qualification, Rights::READ);
+        cell::grip::Spec::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
+    let peer_request = cell::grip::Spec::for_admitted(id, qualification, Rights::READ);
     let (primary, _) = object
         .issue_access(
             RootSupply::new(supply, &FIRST),
