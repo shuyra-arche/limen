@@ -55,7 +55,12 @@ integration tests link the ordinary library, which has no installed local
 processor protection: `LeafLock` and `TurnLock` must reject acquisition with
 `Context`. Compiling Basis and Cross APIs for Host does not grant that authority.
 
-The Flat and Nest owner tests exercise stale preflights, replacement and
+The [coordinate fixture](basis/coordinates.rs) compiles Cell, Flat and Nest
+independently on each target. Each invocation omits the other coordinates,
+the Server library, grants, native custody and Turn. A second compilation
+checks the exact diagnostics for constructing identities or layouts outside
+the issuer. The owner tests in
+`basis/material`, `basis/hold` and `basis/mapping` exercise stale preflights, replacement and
 generation exhaustion, reader retention, original refunds and both orders of
 Seat rollback and departure. The interval tests compare all 441 pairs from
 seven endpoints. The list tests compare all 65,536 length-eight sequences
@@ -69,8 +74,10 @@ contracts. The fixture includes `tests/basis/relations.rs`. It constructs the
 typed supplies and checks that ticket swaps, private issuance and storage
 access, mismatched supplies, rewriting the Nest of a fault notice, table initialization, grant
 access through a DELETE recipient and ordinary republication of a returned
-Recoverable Flat are refused. Each grouped check requires the exact error
-code and count.
+Recoverable Flat are refused. The fixture also rejects a missing maintenance
+controller, observer or physical grants used as acting logical grants, direct
+Deck commits and writes to a recovery binding. Each grouped check requires
+the exact error code and count.
 
 The Sign grant capacity and stale-generation contract uses the same scenario
 body in the Host owner tests and the native `sign-tick-grants` guest. The Host

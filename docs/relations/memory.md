@@ -36,3 +36,104 @@ original decision, including after address reuse.
 The operation that needs a joint decision owns the commit. Owners can share
 one storage position and Turn without sharing a lifecycle. Relocating a joint
 operation does not authorize an earlier publication or a narrower lock set.
+
+## From a physical byte to a mapped address
+
+The three coordinate modules can each [compile by itself](../../server/tests/basis/coordinates.rs).
+Each file sits inside the issuer that can construct its private keys or
+layout. Basis re-exports `cell`, `flat` and `nest`. The operation supplies
+the relationship between the coordinates.
+
+| Coordinate | Local question | Owner of the relationship |
+| --- | --- | --- |
+| [Cell](../../server/src/basis/material/cell.rs) | Which physical bytes belong to this slice of this generation? | [Material](../../server/src/basis/material/) retains the allocation, disposition, gate and registered accesses. |
+| [Flat](../../server/src/basis/hold/flat.rs) | Which pages does this byte selection touch, and does the original position still exist? | [Hold](../../server/src/basis/hold/) binds a disposition to that position, checks coverage and manages transfer and content history. |
+| [Nest](../../server/src/basis/mapping/nest.rs) | Is an address range inside the window, and where is an aligned gap? | [Mapping](../../server/src/basis/mapping/) chooses the conflicting intervals, reserves Spans, places Memos and admits Views into Decks. |
+
+A [Lane](../../server/src/utils/index/lane.rs) checks overlap within one set
+of records. A move out and back changes the holding key even at an identical
+page. A guard can occupy the first page of a Span while only its suffix admits
+a Memo. A reader can continue using a physical slice after a logical move.
+Those three decisions need different evidence. Registering all three in one
+interval index would reject legal overlap and lose the original reader.
+
+### Map and Project
+
+1. The native owner discovers the original preparation in its Palm.
+   [The CPU path](../../server/src/custody/internal/view/map.rs) selects the
+   exact locks and pins for ordinary, resident or recovery admission. It
+   stages the private native leaf before attempting publication. A device
+   owner also brings the receiving Deck's permit.
+2. [DeckId::map](../../server/src/basis/mapping/map.rs) checks the original
+   Deck, reservation, Memo position, grants, qualification, byte extent and
+   native preparation under the same Turn. A resident selection checks the
+   exact publication. A recovery also checks the source and attempt. A
+   refusal leaves the Grip with its Palm. The native owner unwinds its own
+   preparation.
+3. [View::adopt](../../server/src/basis/mapping/view/mod.rs) accepts the
+   original access and registrations. The provider transfers the matching
+   native work. The Deck publishes a first Memo or, for Project, links one
+   more independent View. A recovery publishes its decision before releasing
+   protection. Removal retains potentially effective accesses until native
+   completion. One View can leave while another still uses the same Memo.
+
+### Maintenance and recovery
+
+[Care](../../server/src/basis/care/) takes a request through consent, freeze,
+drain, execution and return. The [placement](../../server/src/basis/hold/maintenance/)
+guards the original Slot. The [physical gate](../../server/src/basis/material/general/admission.rs)
+distinguishes open, held by an exact generation, and shut. The holder owns
+the reason for closure. A maintenance round can retain its receiver across
+revocation. An accepted Copy must complete before both sides can return. A delayed
+Zero cancellation cannot consume a newer preparation in the same receiver.
+
+[Pager](../../server/src/basis/mapping/pager/) shares the mapping Turn so
+that binding, admission and result publication can use private local keys.
+Its [two endpoints](../../server/src/basis/mapping/pager/binding.rs) use the
+prepaid space beside the original reservation and content issue. The
+forward entry distinguishes an ordinary reservation, a live binding and a
+withdrawn binding. The reverse entry identifies the exact Nest and Span
+generation. Withdrawal must return both original grant registrations.
+An ordinary Map remains forbidden on the withdrawn Span until that Span
+is removed and a new one issued. The [regression](../../server/tests/basis/mapping/pager/binding.rs)
+checks the same address on both sides of reissue.
+
+[Resolution](../../server/src/basis/mapping/pager/resolution.rs) consults the
+original decision before inspecting another Palm. Identical input recovers
+the published View. Different input conflicts. A cancelled attempt stays
+closed. If a View already exists at both endpoints, Pager checks its live
+revision and the provider confirms the installed root and active translation.
+Recording that observation leaves the second Palm intact. If only the Memo
+exists, Project must admit a separate View. Releasing a request slot cannot
+release the separate capacity charge for a recovered Memo that still has a View.
+
+### What remains in Cross
+
+Use [Cross](../../server/src/cross/) when separate owners must agree on
+one change to execution, a wait, a holding or a message. Ordinary Map
+needs no continuation. Only the Deck can publish its Memo, each View
+retains its own access, and the native owner completes its edit.
+
+A processor fault adds an independent decision. The [native owner](../../server/src/custody/internal/fault.rs)
+checks the captured departure. Pager checks the request and source. The
+[fault continuation](../../server/src/cross/continuation/fault/) still
+owes the stopped Unit a valid resumption or an ending.
+
+1. [Wake](../../server/src/cross/continuation/fault/parked.rs#L140) checks
+   the original attempt, access and wait before making the Unit ready.
+   Repeated notification must preserve the same wait.
+2. The View can leave the Deck **after wake**. [Resume](../../server/src/cross/continuation/fault/parked.rs#L203)
+   checks the original execution and [published access](../../server/src/basis/mapping/pager/view.rs#L40)
+   again. If that access has gone, it restores the wait and returns
+   `Ok(None)`. A ready queue entry alone cannot restore a saved frame.
+3. The [RV64 test](../../server/tests/metal/memory/mmu/riscv64/internal/owned/fault_delivery.rs#L997)
+   tries both orders. A retained View permits resumption. Withdrawal
+   between wake and resume leaves the original wait cancellable. Ending
+   the Unit cannot undo an already accepted publication.
+
+The [maintenance](../../server/src/care.rs) and [reservation](../../server/src/span.rs)
+Cage entries resolve the exact typed holding through [Cross holding](../../server/src/cross/holding/).
+They introduce no new request or completion history. [CPU, fixed and external custody](../../server/src/custody/)
+retain their distinct native obligations. Basis has no dependency on Cross
+or a native provider. The [layout check](../../tools/check-layout.sh) guards
+this import direction, including grouped imports.

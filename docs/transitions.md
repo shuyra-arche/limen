@@ -1,5 +1,14 @@
 # Server transition ownership
 
+## Memory entry
+
+The [Deck](../server/src/basis/mapping/map.rs) commits Map and Project
+after checking the original placement and grants with the native owner.
+[Pager](../server/src/basis/mapping/pager/) owns source binding, request
+replay and publication of the recovery decision. [The fault continuation](../server/src/cross/continuation/fault/)
+joins the Unit to that wait and settles its departure. The [memory
+walkthrough](relations/memory.md) follows access ownership through return.
+
 ## Call entry
 
 [Entry](../server/src/entry/hook/) binds a routed receiver to a trusted User
@@ -184,7 +193,7 @@ Nest checks the same rights transition at preparation and joint admission.
 The editor translates rights and checks the original effect. Completion
 checks physical evidence and consumes the admitted replacement or narrowing.
 
-[The editor](../server/src/cross/custody/internal/view/advance.rs) checks an active
+[The editor](../server/src/custody/internal/view/advance.rs) checks an active
 mapping in place. Install, protect and remove borrow the native material in
 its original position. An interrupted step keeps that position and its edit.
 A busy acquisition can retry. Other installation or protection errors commit

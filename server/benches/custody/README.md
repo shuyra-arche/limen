@@ -1,25 +1,20 @@
 # Memory ownership costs
 
-The ordinary target `boot` entry emits the concrete layouts in `layout.rs`
-when `LIMEN_MEMORY_MEASUREMENT` is set. This reuses the native target runner
-and its original completion evidence; it does not encode byte counts as
-benchmark timing samples. Build and run it independently for each declared
-target and profile, and record the source revision and image hash with the
-runner's evidence.
-
-The selected `boot` invocation also executes the zero-native owner samples
-in `tests/basis/nest/zero_native.rs`: C=0 and C=1, with M=P=S=A=0 and no
-source, qualification, custody or effect positions. It publishes and retires
-the actual logical owners, releases their initial grants, and acknowledges
-their independent close duties. Each `zero-native` row sums those distinct
-persistent positions only. The ordinary executor and stack remain separate
-prepaid positions. With the selector absent, neither measurement body runs.
+The ordinary [boot guest](../../../verify/image/tests/boot.rs) prints the
+concrete layouts in `layout.rs`. The separate [zero-native guest](../../../verify/image/tests/zero-native.rs)
+runs the [owner checks](../../tests/basis/mapping/zero_native.rs) for
+C=0 and C=1, with M=P=S=A=0 and no source, qualification, custody or effect
+positions. It publishes and retires the logical owners, releases their initial
+grants and acknowledges their independent close duties. Each `zero-native`
+row sums those distinct persistent positions only. The executor and stack
+remain separate prepaid positions. Run both guests for each target and
+profile. Record the revision and image hash with the runner's evidence.
 
 ```sh
-LIMEN_MEMORY_MEASUREMENT=1 cargo -Z panic-abort-tests \
+cargo -Z panic-abort-tests \
   --config "target.riscv64gc-unknown-none-elf.runner=['$verify','native','--evidence-root','$evidence']" \
   test --locked --manifest-path verify/Cargo.toml \
-  -p kernel-guest --target riscv64gc-unknown-none-elf --test boot
+  -p kernel-guest --target riscv64gc-unknown-none-elf --test boot --test zero-native
 ```
 
 Use `x86_64-unknown-uefi` and `aarch64-unknown-uefi` for the other native
@@ -38,7 +33,7 @@ Retain that compiler output as measurement evidence, not as a public API or a
 second storage representation.
 
 The RV `owned-root`, x86 `nest-lifecycle` and UEFI `boot-handoff` entries use
-the same environment selector to paint the unused part of their actual major
+`LIMEN_MEMORY_MEASUREMENT=1` to paint the unused part of their actual major
 stack before running the complete original scenario. Their final `stack`
 rows report the deepest changed byte only after all original assertions
 complete. This is the observed touch

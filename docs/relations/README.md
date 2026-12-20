@@ -72,9 +72,10 @@ seen by a waiting observer can predate both and remains in the receipt.
 
 The comparison starts at [migration after #703](https://github.com/shuyra-arche/limen/tree/6ac762a37f20b9bce66c1873b52665f3a1566271).
 The counts and costs below describe the [reviewed revision](https://github.com/shuyra-arche/limen/tree/0b4438b092db0643aa754fa46833f183c6f92177).
-The [Cell access migration](migration.md#move-physical-access-names-into-cellgrip)
-explains the subsequent Rust paths. Its [checks and costs](verification.md#cell-access-checks)
-are recorded separately. Relative source links follow the current tree.
+The [Rust migration](migration.md#coordinate-and-owner-paths) covers the
+subsequent changes to Grip, the coordinate modules and operation owners.
+[Current verification](verification.md#coordinate-and-owner-checks) and
+[earlier Grip results](verification.md#cell-access-checks) are separate. Relative source links follow the current tree.
 
 The reviewed Server source tree is `cf367a29f25c2044881e87adec7ba731c1c79be4`.
 The test tree is `7e6f02a23f641c043686d37d1cbf1a0cb75b367e`. Compare these

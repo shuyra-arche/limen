@@ -7,9 +7,60 @@ and the layout of caller-supplied storage. The Treaty operations and encodings
 are unchanged. Treat opaque IDs, debug output, offsets and supply sizes as
 implementation details. Do not persist them as a wire format.
 
-## Move physical access names into `cell::grip`
+## Coordinate and owner paths
 
-Import `limen_server::basis::cell::grip`. The old names in `cell` have
+The change from [55b304da](https://github.com/shuyra-arche/limen/tree/55b304dacb30b5d9d3c284f6c0e4062010cf382d)
+moves trusted Rust entry points. Use the following paths relative to
+`limen_server`. Rebuild callers against this revision. The [ownership
+walkthrough](memory.md) explains which value survives each handoff.
+
+| Earlier path | Current path |
+| --- | --- |
+| `basis::cell` | `basis::cell::{CellId, Slice}` for coordinates. Use `basis::material` for `CellStorage`, grants, disposition, `grip`, `direct` and `table`. |
+| `basis::flat` | `basis::hold` for `Flat`, `FlatId`, `HeldAt`, Slot requests, conversion, content and retirement. `basis::flat::HeldAt<S>` is the general position. |
+| Maintenance names in Cell and Flat | `basis::care` for requests, control, receipts, rounds, `CareSlice`, `CareZero` and `CareCopy`. |
+| `basis::nest` | Keep `logical_address` and `logical_range` here. Use `basis::mapping` for owners, Span, Memo, Deck, View and native qualification. |
+| Recovery types and `nest::delivery` | `basis::pager` and `basis::pager::delivery`. The latter exports `Error` for the former `DeliveryError`. |
+| `cross::custody` and `cross::usage` | `custody` and `custody::dma`. Keep the original native owner until completion. |
+| `cross::fault` | `cross::continuation::fault` for Unit suspension and termination. Fault requests and their delivery belong to `basis::pager`. |
+| `cross::maintenance` and `cross::span` | `care::Error` and `span::{Error, ReserveDelivery}`. The typed holding still comes from `cross::holding`. |
+
+The internal range index is now `utils::index::lane::Lane`. Keep `Range`
+for bounds and `Memo` for a mapping. `map` and `project` are operations.
+
+### Calling maintenance
+
+Use the request, ticket and round returned by the original owner. An
+ordinary offer and acceptance use these arguments in order.
+
+```rust
+let ticket = request.prepare(flat, at, maintenance, current, successor.reference(), mode)?;
+ticket.accept(flat, at, successor, mode)?;
+let round = ticket.begin(flat, at, current, mode)?;
+let phase = round.phase(flat, at, mode)?;
+```
+
+The controller and successor must still pass the original checks. The
+observer of a grant cannot act on it. `ticket.cancel(current)` withdraws
+an unbegun offer. A begun round retains the original ticket for takeover,
+reopening or release. Keep `at` and the actual grants with the caller.
+
+| Task | Receiver and methods |
+| --- | --- |
+| Resident consent or DELETE | `request.prepare_resident`, `ticket.accept_resident`, `ticket.begin_resident`, `ticket.takeover_resident`, `request.begin_for_delete` and `delete.maintenance` |
+| Control or advance | `CareControl::resident`, `round.phase`, `round.advance`, `round.receiver`, `round.observe_quiescence` and `round.accesses` |
+| Take over or leave | `ticket.takeover`, `ticket.open` and `ticket.release` |
+| Work on bytes | Call `prepare`, `accept`, `cancel` and `finish` on the same Zero or Copy receiver. Pass the original Flat or ordered pair of Flats. Execute `clear` or `copy` only after acceptance, with the existing safety preconditions. |
+| Cage maintenance | `request.prepare_from_cage`, `ticket.begin_from_cage` and `issuer.share_maintenance_to_cage` |
+| Cage reservation | `ReserveIssuer` provides `share_to_cage`, `transfer_to_cage` and `derive_to_cage`. Call `reserve_from_cage` on the original internal Custody. |
+
+The native `map`, `map_resident` and `project` entries retain their safety
+requirements. The final Deck commit and the source-binding mutations stay
+private. Receiving a View ID grants no permission to repeat that commit.
+
+## Physical access via Grip
+
+Import `limen_server::basis::material::grip`. The old names in `cell` have
 no forwarding aliases. Rebuild code that names them, including storage
 declarations and match arms. The boot layout report uses the new names.
 
@@ -48,7 +99,7 @@ and Pend's own registration types in their existing roles.
 | `NestManagement` or `CageBind` as a separate permit value | Use `NestId` or `CageId` as the permit payload. Keep the actual issued holding, parent checks and original distribution path. A public identifier cannot substitute for them. |
 | `Placement` enum | Use `None` for a direct mapping and `Some(span)` for one contained in the original Span. |
 | Project a recovery window by keeping a borrow of Flat | Keep the owned `RecoveryWindow` and borrow it to select a page. Retain the original Flat identity when separately needed. A `ResidentPage` still borrows the window. |
-| `ContentEvidencePermit`, `permit.spec()` | Use `flat::data::Spec` directly and `spec.evidence_role()`. Continue issuing and resolving through the original receiver. Constructing the terms cannot issue evidence. |
+| `ContentEvidencePermit`, `permit.spec()` | Use `hold::data::Spec` directly and `spec.evidence_role()`. Continue issuing and resolving through the original receiver. Constructing the terms cannot issue evidence. |
 | `Residence` or a separately chosen content exit | Match the actual optional publication at the content owner. The decision's action determines the allowed exit. |
 
 ## Keep the result with its owner
@@ -69,7 +120,7 @@ and Pend's own registration types in their existing roles.
 - Use `WaitSource::Nest { condition, permit }`. Select
   `NestCondition::Accessible(view, revision)` or
   `NestCondition::Recovery(attempt)` and supply the actual Deck INSPECT grant.
-- Copy and Nest re-export the same `Retirement` answer. Internal and external
+- Copy and Mapping re-export the same `Retirement` answer. Internal and external
   custody re-export `InstallationProgress`. Retiring a logical owner does
   not certify that another owner's native material was returned.
 
@@ -96,7 +147,7 @@ region consumed the budget. Continue from the same cursor. Only `End`
 resets it. Rejection leaves the cursor unchanged.
 
 Several former enums are aliases of the same discovery mechanism. Match a
-qualified variant such as `cell::grip::Step::Found((consumer, id))` in place
+qualified variant such as `material::grip::Step::Found((consumer, id))` in place
 of `Accepted { consumer, access }`. Use `RetirementProgress::Found(id)` in
 Pend and `ReleaseProgress::Found(())` in pool release. A type alias supports
 qualified variant paths but cannot serve as the module in a variant import.

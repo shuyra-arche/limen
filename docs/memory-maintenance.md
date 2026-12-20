@@ -1,13 +1,15 @@
 # Flat and Cell maintenance
 
-A Flat owns sparse page coordinates. Its Slot holds the linear Cell disposition
-and binds any active maintenance request and operation receiver. A Cell owns
-the physical instance, its gate, drain and retained mappings. A Nest owns
-byte intervals and Deck membership. A Memo retains one logical mapping.
-Each View projects it into a Deck and owns its accepted access, revision,
-pending protection and continuous grant registrations. Native custody owns
-the actual translation effects. The original allocator owns physical conversion
-and refund.
+The [coordinate modules](relations/memory.md) describe physical bytes,
+logical pages and address windows. The Rust owners under `server/src/basis`
+supply the relationships. `material` retains the physical instance, gate and
+registered accesses. A Slot in `hold` owns a disposition at an exact Flat
+position. `care` coordinates the request, receiver and result. `mapping`
+retains reservations, Memos and Deck membership. Each View projects a Memo
+into a Deck and owns its accepted access, revision, pending protection and
+continuous grant registrations. `pager` binds the original recovery source
+and request. Native custody owns translation effects. The allocator owns
+physical conversion and refund.
 
 The logical contract is described in Document Limen's
 [Context and Projection model](https://github.com/shuyra-arche/document-limen/blob/99177591a3f9942386025bebd8082e97d1d7b522/server/basis/nest/context-projection.md).
@@ -15,11 +17,11 @@ The following describes the Rust implementation.
 
 ## Coordinates, identity and storage
 
-- `flat/slot/index.rs`, `nest/span.rs` and `nest/memo.rs` use the same
+- `hold/slot/index.rs`, `mapping/span.rs` and `mapping/memo.rs` use the same
   `Lane` for disjoint half-open intervals. It owns the generation table
   and tree. A Flat uses pages. The two Nest layers use bytes. Each layer
   checks overlap independently.
-- `flat/mod.rs` gets the Flat namespace from its Lane. One key contains
+- `hold/mod.rs` gets the Flat namespace from its Lane. One key contains
   the Flat, position and generation. `HeldAt::flat()` projects that namespace.
   The start remains part of the exact input after removal. Construction
   binds the lane to the permanent FlatStorage and its issued generation.
@@ -28,7 +30,7 @@ The following describes the Rust implementation.
 - Flat, request and decision identities share the opaque `Id`. A local
   decision keeps the content role when its enclosing Flat is implicit.
   An ordinary Slot key alone cannot stand for a content decision.
-- `nest/mod.rs` issues the Nest generation once. `EntryId` uses a location
+- `mapping/mod.rs` issues the Nest generation once. `EntryId` uses a location
   for the Nest itself and typed directory keys for Span, Memo, Deck and
   recovery requests. A first management holding contains that exact NestId.
   Resolve the live branch before acting on the identity. Private Span,
@@ -46,7 +48,7 @@ The following describes the Rust implementation.
 
 ## Slot operations and maintenance
 
-`flat/slot/request.rs` and `flat/care/request/` specialize the same prepaid
+`hold/slot/request.rs` and `hold/maintenance/request/` specialize the same prepaid
 request and ticket. The owner admits the exact input and chooses its result.
 The Flat state, requests and synchronous receipts all use the same protected
 position. Conversion and confirmation each need one independently occupied
@@ -57,9 +59,9 @@ can reproduce both input and receipt after the source disappears. A reader
 retains the original position across cancellation. Acknowledgement of a
 visible result waits for the last reader.
 
-`flat/authority.rs` checks the original Flat and permitted interval.
-`flat/slot/reference.rs` discovers the original Cell for planning.
-`flat/care/` rechecks the live Slot, both grants, independent consent and
+`hold/authority.rs` checks the original Flat and permitted interval.
+`hold/slot/reference.rs` discovers the original Cell for planning.
+`hold/maintenance/` rechecks the live Slot, both grants, independent consent and
 Cell capacity in one Turn. A transfer or replacement invalidates the offer
 even if it moves the same Cell. Begin publishes the Slot binding, active
 request and physical drain together. The Cell owns the current controller.
@@ -77,7 +79,8 @@ Released or Converted result, original boundary and takeover outcome.
 
 ## Zero, Copy and recovery
 
-Both operations use `flat/care/receiver/` with one or two ordered sides.
+`CareZero` and `CareCopy` use `care/receiver/` with one or two ordered sides.
+The original receiver admits `prepare`, `accept`, `cancel` and `finish`.
 Prepare checks each logical and physical grant, range and prior boundary.
 Each side covers at most 4096 bytes. Copy requires equal lengths and
 disjoint physical Cells. A linear issued use carries the access specification
@@ -104,7 +107,7 @@ until acknowledgement, including after the Cells retire.
 
 ## Replacement, content history and DELETE
 
-`flat/conversion.rs` checks exact ordered coverage and the net position
+`hold/conversion.rs` checks exact ordered coverage and the net position
 shortage before conversion. Each Slot issuance spends one generation of the
 Flat-wide nonrenewable budget. A position's local issue count cannot exceed
 that total. If every output still fits that budget, all removed input slots
@@ -114,7 +117,7 @@ starts. Cell identities retain the exact storage addresses for equality
 checks. They never allow dereferencing an integer. Merge keeps ordered input
 keys, requests, control identities and physical boundaries for exact replay.
 
-`flat/data/` owns the source, decisions and evidence. The original issuer
+`hold/data/` owns the source, decisions and evidence. The original issuer
 offers the full `Spec`. A role alone cannot substitute for the action,
 version and boundary. A declared specification grants no access without
 the original issuance, consent and live receipt. The prepared decision
@@ -133,7 +136,7 @@ its shared Pend pool, the Flat, preparation, retirement, directory, object
 and Root. A nested directory may add one authority, for at most 19 Turns.
 Replaying a successful publication uses only preparation and issuer history.
 
-`flat/retirement/` binds the independently prepaid DELETE owner. For a
+`hold/retirement/` binds the independently prepaid DELETE owner. For a
 Recoverable Flat, `FlatRetirement::with_recovery` claims a separate consent
 target once. Keep this owner through retries and reuse. The borrowed
 `delete_receiver()` permits consent and withdrawal.
@@ -170,6 +173,11 @@ Removing. Only the first withdrawal contributes to the subset. Unlink
 decrements both the subset and R after native settlement. Removing can
 retain the committed access and a pending replacement. Independent source
 exclusions can survive the last View and its Deck.
+
+[Pager](../server/src/basis/mapping/pager/) shares the address Turn. Its
+source binding keeps both ends discoverable after closure. The reverse key
+lives beside the content issue. A withdrawn Span cannot admit an ordinary
+mapping until the reservation itself is removed and reissued.
 
 The original Flat Slot is the live recovery publication. A bound Span and
 retained View prevent replacement of that content. Admission rechecks the
@@ -314,7 +322,7 @@ Contexts use their actual typed custody and admission qualifications. Each
 original View stays in its directory until its own removal settles. It
 stores an optional local slot. The retained Deck identifies the provider.
 
-An internal provider keeps each private translation with its exact `cell::grip::Id` in
+An internal provider keeps each private translation with its exact `material::grip::Id` in
 the prepaid position. Failed cancellation retains the remaining native
 claims there. Joint admission replaces the request with the original ViewId.
 An idle device can instead keep the exclusive borrow from capacity check
