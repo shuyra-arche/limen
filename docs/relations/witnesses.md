@@ -38,11 +38,11 @@ Check the assertions in the linked routine as well.
 | H25 | [`candidate_starts_closed_and_original_withdrawal_refunds_its_real_page`](../../server/tests/basis/hold/recoverable_integration.rs#L93) | `basis/hold/recoverable_integration` |
 | H26 | [`losing_all_content_history_authority_keeps_the_original_flat_shutting`](../../server/tests/basis/hold/recoverable_integration.rs#L98) | `basis/hold/recoverable_integration` |
 | H27 | [`acknowledge_before_candidate_withdrawal_and_reissue_the_same_flat_in_both_modes`](../../server/tests/basis/hold/recoverable_integration.rs#L103) | `basis/hold/recoverable_integration` |
-| H28 | [`shared_candidate_withdrawal_uses_original_return_even_after_root_retires`](../../server/tests/basis/hold/recoverable_integration.rs#L649) | `basis/hold/recoverable_integration` |
-| H29 | [`restore_consumes_exact_evidence_and_reports_the_original_publication`](../../server/tests/basis/hold/recoverable_integration.rs#L834) | `basis/hold/recoverable_integration` |
-| H30 | [`accepted_delete_preserves_the_original_resident_without_live_release`](../../server/tests/basis/hold/recoverable_integration.rs#L841) | `basis/hold/recoverable_integration` |
-| H31 | [`revoking_preserve_evidence_does_not_consume_the_delete_head`](../../server/tests/basis/hold/recoverable_integration.rs#L855) | `basis/hold/recoverable_integration` |
-| H32 | [`concurrent_delete_and_controlled_release_return_one_resident`](../../server/tests/basis/hold/recoverable_integration.rs#L862) | `basis/hold/recoverable_integration` |
+| H28 | [`shared_candidate_withdrawal_uses_original_return_even_after_root_retires`](../../server/tests/basis/hold/recoverable_integration.rs#L658) | `basis/hold/recoverable_integration` |
+| H29 | [`restore_consumes_exact_evidence_and_reports_the_original_publication`](../../server/tests/basis/hold/recoverable_integration.rs#L843) | `basis/hold/recoverable_integration` |
+| H30 | [`accepted_delete_preserves_the_original_resident_without_live_release`](../../server/tests/basis/hold/recoverable_integration.rs#L850) | `basis/hold/recoverable_integration` |
+| H31 | [`revoking_preserve_evidence_does_not_consume_the_delete_head`](../../server/tests/basis/hold/recoverable_integration.rs#L864) | `basis/hold/recoverable_integration` |
+| H32 | [`concurrent_delete_and_controlled_release_return_one_resident`](../../server/tests/basis/hold/recoverable_integration.rs#L871) | `basis/hold/recoverable_integration` |
 | H33 | [`select_covers_the_half_open_byte_window_without_rounding_past_its_end`](../../server/tests/basis/hold/snapshot.rs#L24) | `basis/hold/snapshot` |
 | H34 | [`snapshot_never_redirects_a_read_to_another_owner_or_a_reused_instance`](../../server/tests/basis/hold/snapshot.rs#L127) | `basis/hold/snapshot` |
 | H35 | [`management_shortage_preserves_publication_and_returned_origin_recovers_root`](../../server/tests/basis/mapping/construction.rs#L53) | `basis/mapping/construction` |

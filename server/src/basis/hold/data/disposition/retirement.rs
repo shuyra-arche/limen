@@ -3,8 +3,8 @@
 use crate::basis::hold::TurnScope;
 
 use crate::basis::hold::data::{
-    Boundary, DecisionId, Evidence, RecoveryHolding, RecoveryRole,
-    decision::{ContentCancellation, ContentCommit},
+    Boundary, ContentCancellation, ContentCommit, DecisionId, Evidence, RecoveryHolding,
+    RecoveryRole,
 };
 use crate::basis::hold::{
     CareControl, CareRequestId, Error, Flat, FlatDelete, HeldAt, Phase, State, TurnAccess, TurnMode,

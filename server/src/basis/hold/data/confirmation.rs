@@ -4,14 +4,27 @@ use core::num::NonZeroUsize;
 
 pub(in crate::basis) struct IssueSeal(());
 
-use crate::basis::cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
+use crate::basis::cage::consent::{self, IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 
 use super::super::{Error, Flat, State, TurnMode, TurnWorkspace, result::Receipt};
 use super::{
-    Action, ContentEvidenceBinding, ContentEvidenceConsent, ContentEvidenceIssuer,
-    ContentEvidenceOffer, ContentHistoryCursor, ContentHistoryDiscovery, Decision, DecisionId,
-    RecoveryHolding, RecoveryRole, Spec,
+    ContentEvidenceBinding, ContentHistoryCursor, ContentHistoryDiscovery, Decision, DecisionId,
+    FlatId, RecoveryHolding, RecoveryRole, Spec,
 };
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ContentEvidenceRole {
+    Saved,
+    Accepted,
+    Discarded,
+}
+
+pub type ContentEvidenceIssue = consent::Group<FlatId, Spec, 1>;
+pub type ContentEvidenceIssuer = consent::Issuer<FlatId, Spec, 1>;
+pub type ContentEvidenceOffer = consent::Offer<FlatId, Spec, 1>;
+pub type ContentEvidenceReceiver = consent::Target<FlatId, Spec>;
+pub type ContentEvidenceConsent = consent::Consent<FlatId, Spec>;
+pub type Evidence = consent::Receiver<FlatId, Spec, consent::Handle>;
 
 /// The original confirmation and evidence-delivery result. Its retention is
 /// independent of the decision history and the delivered evidence data.
@@ -89,7 +102,7 @@ impl Flat {
         if spec.boundary.held.flat() != self.id {
             return Err(Error::Scope);
         }
-        let role = content_authority(spec.action);
+        let role = spec.action.authority();
         self.check_recovery_role(authority, role, self.recovery_extent(), mode)?;
         Ok(issuer.offer(self.id, [spec], IssueSeal(()))?)
     }
@@ -111,7 +124,7 @@ impl Flat {
         if spec.boundary.held.flat() != self.id {
             return Err(Error::Scope);
         }
-        let role = content_authority(spec.action);
+        let role = spec.action.authority();
         let issue = offer.id();
         let evidence = accepted.id();
         let replay = || -> Result<Option<ContentConfirmationReceipt>, Error> {
@@ -249,11 +262,5 @@ impl Flat {
             }
             Ok(())
         })
-    }
-}
-
-fn content_authority(action: Action) -> RecoveryRole {
-    RecoveryRole::ContentAuthority {
-        discard: action == Action::Discard,
     }
 }

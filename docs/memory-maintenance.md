@@ -117,6 +117,36 @@ whether the byte operation ran. Replay checks the
 original slots, rounds and access keys even after the Cells retire. Only the
 matching acknowledgement frees the result position.
 
+## Content decisions
+
+[Action](../server/src/basis/hold/data/mod.rs#L128) determines the legal
+pair of Flat phase and publication, the required source role and the exit.
+[Confirmation](../server/src/basis/hold/data/confirmation.rs#L113) checks
+that rule before publishing the decision, evidence and independent receipt
+in the same Turn. The actual content source attests the version. A completed
+byte copy cannot establish that fact.
+
+| Action | Required content | Flat phase | Commit |
+| --- | --- | --- | --- |
+| Restore | Candidate without a publication | Living | Open and publish this decision and version |
+| Resume | Resident at the requested version | Living | Open and publish this new decision at the same version |
+| Preserve | Resident at the requested version | Living or Retiring | Release to the original return position |
+| Discard | Resident and explicit discard authority | Retiring | Release to the original return position |
+
+[Open](../server/src/basis/hold/data/disposition/mod.rs#L104) and
+[release](../server/src/basis/hold/data/disposition/retirement.rs#L170)
+verify the actual evidence and current physical boundary before committing.
+The two release routes check either live authority or the accepted DELETE
+head. Only opening changes the publication.
+
+Follow the [original record](../server/src/basis/hold/data/index.rs#L28)
+through closure. A pending Restore or Resume immediately reads as cancelled.
+The Slot can still owe its original link. Failed replacement leaves that link
+intact. Successful replacement consumes it before publishing the new link.
+Later acknowledgement can detach only the exact original preparation.
+The [regression](../server/tests/basis/hold/content.rs#L657) covers the same
+version under a different decision and a delayed acknowledgement.
+
 ## Replacement, content history and DELETE
 
 `hold/conversion.rs` checks exact ordered coverage and the net position

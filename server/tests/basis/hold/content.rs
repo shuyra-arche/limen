@@ -643,6 +643,17 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             index.inspect(resumed, Phase::Retiring).unwrap().state,
             DecisionState::Cancelled
         );
+        // A closing observation cannot discharge or rewrite the outstanding
+        // preparation. Even an exact replay of the earlier observation fails.
+        assert_eq!(
+            index.acknowledge(reissued, Phase::Retiring),
+            Err(ContentError::Scope)
+        );
+        assert_eq!(data.pending(index.scope()), Some(resumed));
+        assert!(matches!(
+            index.evidence(resumed, Phase::Retiring),
+            Err(ContentError::Action)
+        ));
         // A copied Slot link and equal version cannot authorize a different
         // original publication. The history still owns the actual binding.
         let unrelated = Data {
@@ -705,6 +716,13 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         let (discarded, discard_proof, _) =
             publish_prepared(&mut index, &mut data, Phase::Retiring, discard);
+        // Replacement settles the old link. Its later acknowledgement
+        // cannot clear this Slot's new decision or change the publication.
+        let old = index.inspect(resumed, Phase::Retiring).unwrap();
+        assert_eq!(old.state, DecisionState::Cancelled);
+        assert_eq!(index.acknowledge(old, Phase::Retiring), Ok(None));
+        assert_eq!(data.pending(index.scope()), Some(discarded));
+        assert_eq!(data.publication(index.scope()), Some(publication));
         let bound = index.evidence(discarded, Phase::Retiring).unwrap();
         assert_eq!(
             with_proof(&resume_proof, |held, proof| bound
@@ -722,10 +740,8 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             DecisionState::Discarded
         );
         assert_eq!(data.publication(index.scope()), Some(publication));
-        for id in [resumed, discarded] {
-            let result = index.inspect(id, Phase::Retiring).unwrap();
-            assert_eq!(index.acknowledge(result, Phase::Retiring), Ok(None));
-        }
+        let result = index.inspect(discarded, Phase::Retiring).unwrap();
+        assert_eq!(index.acknowledge(result, Phase::Retiring), Ok(None));
         assert!(index.is_empty());
 
         // Only an opening cancelled by the gate still needs its exact Slot.

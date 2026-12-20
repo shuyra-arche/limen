@@ -435,6 +435,15 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             .is_err()
         );
         assert!(flat.acknowledge_content(&history, prepared, Fast).is_err());
+        // Closure prevents reopening. Observing that answer and even trying
+        // to spend the old proof leave the Candidate and its return intact.
+        assert_eq!(
+            flat.inspect_content(&history, lookup.decision, Fast),
+            Ok(cancelled)
+        );
+        assert_eq!(ticket.observe(), Ok(CareRequestState::Active(round)));
+        assert_eq!(returning.observe(), Ok(None));
+        assert_eq!(returning.reservation(), Ok(Some(info.cell)));
         if ACK_FIRST {
             flat.acknowledge_content(&history, cancelled, Fast).unwrap();
             assert_eq!(
@@ -989,6 +998,21 @@ fn restore_and_preserve(path: Preserve) {
     assert_eq!(publication.version, version);
     assert!(flat.acknowledge_content(&content, pending, Fast).is_err());
     flat.acknowledge_content(&content, terminal, Fast).unwrap();
+    // The original publication outlives history. A spent proof cannot
+    // open this round twice or change the original maintenance outcome.
+    let opened = ticket.observe().unwrap();
+    assert!(
+        flat.open_content(
+            boundary,
+            ticket,
+            &current,
+            restored.decision,
+            &accepted,
+            Fast
+        )
+        .is_err()
+    );
+    assert_eq!(ticket.observe(), Ok(opened));
     let access = Box::leak(Box::new(grip::Palm::new()));
     let (physical_holding, _) = published
         .issue_access(
