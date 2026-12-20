@@ -12,18 +12,15 @@ use {
                 self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
             },
             care::{
-                CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice,
-                CareZero,
+                CareMode, CareObservation, CareOutcome, CarePhase, CareRequest, CareRequestId,
+                CareRequestState, CareResult, CareSlice, CareZero,
             },
             cell::CellId,
             hold::{
                 self, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
                 SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage,
             },
-            material::{
-                CareMode, CareObservation, CarePhase, CellObject, CellPermit, CellReturn,
-                CellStorage, Error as CellError, grip,
-            },
+            material::{CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, grip},
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
             room::Occupancy,
             sign::{WaitOutcome, WaitResult},
@@ -170,11 +167,11 @@ fn depart(runtime: &Resident, leaving: Occupancy) {
 fn synchronize(
     flat: &Flat,
     held: hold::HeldAt,
-    round: limen_server::basis::material::CareId,
+    round: limen_server::basis::care::CareId,
     after: Option<grip::Id>,
 ) {
     for _ in 0..5 {
-        let phase = unsafe { flat.advance_maintenance(held, round, Fast) }.unwrap();
+        let phase = unsafe { round.advance(flat, held, Fast) }.unwrap();
         if phase == (CarePhase::Quiescent { after }) {
             return;
         }
@@ -463,20 +460,19 @@ fn check_maintenance(
     successor: HoldingAccess<FlatPermit>,
     supply: &'static PendPool<CellPermit>,
 ) {
-    let ticket = flat
-        .prepare_maintenance(
+    let ticket = MAINTENANCE
+        .prepare(
+            flat,
             held,
             CareMode::ReadWrite,
             current,
             successor.reference(),
-            &MAINTENANCE,
             Fast,
         )
         .unwrap();
-    flat.accept_maintenance(held, ticket, successor, Fast)
-        .unwrap();
-    let round = flat.begin_maintenance(held, ticket, current, Fast).unwrap();
-    let initial = flat.observe_quiescence(held, round, None, Fast).unwrap();
+    ticket.accept(flat, held, successor, Fast).unwrap();
+    let round = ticket.begin(flat, held, current, Fast).unwrap();
+    let initial = round.observe_quiescence(flat, held, None, Fast).unwrap();
     let original = enter(
         runtime,
         Interest::Quiescence(initial, Some(ticket)),
@@ -488,7 +484,7 @@ fn check_maintenance(
     depart(runtime, original);
     assert_eq!(flat.inspect(held.start).unwrap().unwrap().held, held);
     assert_eq!(
-        flat.maintenance_phase(held, round, Fast),
+        round.phase(flat, held, Fast),
         Ok(CarePhase::Quiescent { after: None })
     );
 
@@ -523,8 +519,8 @@ fn check_maintenance(
             result(WaitOutcome::SourceShut),
         ),
     );
-    let after = flat
-        .observe_quiescence(held, round, Some(access), Fast)
+    let after = round
+        .observe_quiescence(flat, held, Some(access), Fast)
         .unwrap();
     let original = enter(
         runtime,
@@ -551,7 +547,8 @@ fn check_maintenance(
         result(WaitOutcome::Event),
     );
     quiet(runtime);
-    flat.open_maintained(held, round, Some(access), ticket, current, Fast)
+    ticket
+        .open(flat, held, round, Some(access), current, Fast)
         .unwrap();
     let CareRequestState::Done(receipt) = ticket.observe().unwrap() else {
         panic!("missing original maintenance receipt");

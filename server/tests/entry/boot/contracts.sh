@@ -62,6 +62,7 @@ done
 for group in management:E0308:5 unsealed:E0624:5 issuer-move:E0382:2 \
     evidence-authority:E0624:2 evidence-terms:E0308:3 \
     receipt-kinds:E0308:4 receipt-fields:E0616:2 receipt-access:E0624:4 \
+    care-cancel:E0061:1 care-roles:E0308:2 map-commit:E0624:4 \
     position-roles:E0308:5 position-keys:E0616:2 position-issuers:E0624:5 \
     nest-authority:E0308:3 entries:E0308:12 entry-keys:E0624:4 view-observation:E0616:3 \
     grip-fields:E0616:2 grip-hint:E0624:1 grip-identity:E0308:2 \

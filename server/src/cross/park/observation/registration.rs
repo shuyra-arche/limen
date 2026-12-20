@@ -48,7 +48,7 @@ pub(in crate::cross::park) enum Route<Pend, Grant> {
         grant: Grant,
     },
     Flat(FlatReceipt),
-    Cell(crate::basis::material::CareObservation),
+    Cell(crate::basis::care::CareObservation),
 }
 
 /// Reservation precedes admission of the separate Deck grant. The Pend

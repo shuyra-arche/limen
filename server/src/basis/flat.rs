@@ -40,8 +40,9 @@ impl Layout {
             .filter(|range| self.covers(*range))
     }
 
-    /// Round only the pages touched by the exact local byte window. The
-    /// original record must still cover the result at admission.
+    /// Translate the exact local byte window without assuming admission.
+    /// Its original record checks coverage under the Turn, after checking
+    /// generation and phase. This preserves the order of refusal reasons.
     pub(super) fn select(self, start: PageOffset, bytes: ByteRange) -> Option<PageRange> {
         let page = |offset| start.get().checked_add(offset).map(PageOffset::new);
         let first = page(bytes.start().get() / self.granule.get())?;

@@ -7,15 +7,15 @@ mod zero;
 
 use crate::basis::{
     hold::{FlatPermit, HeldAt},
-    material::{CareId, CellPermit, care::usage::AccessSpec, grip},
+    material::{CellPermit, care::usage::AccessSpec, grip},
     pend::HoldingAccess,
 };
 use metal::model::ByteRange;
 
 pub use crate::basis::hold::maintenance::{
     CareControl, CareReceipt, CareRequest, CareRequestId, CareRequestState, CareResult,
-    cancel_maintenance_offer,
 };
+pub use crate::basis::material::care::{CareId, CareMode, CareObservation, CarePhase};
 pub use copy::CareCopy;
 #[cfg(test)]
 pub(crate) use copy::while_copy_executing;

@@ -255,7 +255,7 @@ pub(in crate::basis) use authority::DeriveSeal;
 pub use authority::{CellPermit, Rights, derive_access};
 pub(in crate::basis) use general::CareExit;
 use general::GeneralPublication;
-pub use general::care::{CareId, CareMode, CareObservation, CarePhase};
+use general::care::CareId;
 pub use general::{CellObject, CellPublicationId, CellReturn, PreparedCell, PrivateCell, direct};
 pub(in crate::basis) use general::{InitializedCell, IssueSeal, care, conversion};
 

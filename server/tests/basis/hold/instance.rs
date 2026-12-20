@@ -89,7 +89,7 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         );
         assert_eq!(original.phase(), Ok(Phase::Living));
         assert!(matches!(
-            original.retirement_maintenance(delete, TurnMode::Fast),
+            delete.maintenance(&original, TurnMode::Fast),
             Err(Error::Scope)
         ));
         assert_eq!(
@@ -106,8 +106,8 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         assert_eq!(closing.id(), original.id());
         closing.begin_delete(closing_grant, TurnMode::Fast).unwrap();
         assert!(
-            original
-                .retirement_maintenance(delete, TurnMode::Fast)
+            delete
+                .maintenance(&original, TurnMode::Fast)
                 .unwrap()
                 .is_none()
         );
@@ -119,8 +119,8 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         assert_eq!(slot.state.acquire(|s| s.issued()), Ok(Err(Error::Shut)));
         assert!(first.resume().unwrap().is_none());
         assert!(
-            original
-                .retirement_maintenance(delete, TurnMode::Fast)
+            delete
+                .maintenance(&original, TurnMode::Fast)
                 .unwrap()
                 .is_none()
         );

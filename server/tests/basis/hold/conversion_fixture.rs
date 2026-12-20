@@ -2,9 +2,9 @@
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        care::{CareReceipt, CareRequest, CareRequestState, CareResult},
+        care::{CareMode, CarePhase, CareReceipt, CareRequest, CareRequestState, CareResult},
         hold::{ConversionSource, Flat, FlatPermit, HeldAt},
-        material::{CareMode, CarePhase, CellStorage, grip},
+        material::{CellStorage, grip},
         pend::HoldingAccess,
     },
     utils::sync::treaty::TurnMode::Fast,
@@ -18,21 +18,18 @@ pub(super) fn begin_maintenance(
     slot: &'static CareRequest,
 ) -> ConversionSource {
     let [control, successor] = controls;
-    let request = flat
-        .prepare_maintenance(
+    let request = slot
+        .prepare(
+            flat,
             held,
             CareMode::ReadOnly,
             control,
             successor.reference(),
-            slot,
             Fast,
         )
         .unwrap();
-    flat.accept_maintenance(held, request, successor, Fast)
-        .unwrap();
-    let round = flat
-        .begin_maintenance(held, request, control, Fast)
-        .unwrap();
+    request.accept(flat, held, successor, Fast).unwrap();
+    let round = request.begin(flat, held, control, Fast).unwrap();
     ConversionSource {
         held,
         round,
@@ -45,11 +42,11 @@ pub(super) fn begin_maintenance(
 /// The guest must own all users of the physical range and complete any prior drain.
 pub(super) unsafe fn quiesce(flat: &Flat, source: ConversionSource) {
     assert_eq!(
-        unsafe { flat.advance_maintenance(source.held, source.round, Fast) },
+        unsafe { source.round.advance(flat, source.held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(source.held, source.round, Fast) },
+        unsafe { source.round.advance(flat, source.held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
 }

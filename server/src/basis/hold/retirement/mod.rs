@@ -5,8 +5,9 @@ use super::{
     data::Boundary, slot::reference::SlotPlan,
 };
 use crate::basis::{
+    care::{CareId, CarePhase},
     cell::CellId,
-    material::{CareId, CarePhase, CellReturn},
+    material::CellReturn,
 };
 
 mod record;
@@ -86,68 +87,6 @@ impl State {
 }
 
 impl Flat {
-    /// Rediscover maintenance from the accepted DELETE record without a
-    /// caller's request, controller or saved copy of either SlotRecord.
-    pub fn retirement_maintenance(
-        &self,
-        delete: FlatDelete,
-        mode: TurnMode,
-    ) -> Result<Option<RetirementMaintenance>, Error> {
-        if delete.flat != self.id {
-            return Err(Error::Scope);
-        }
-        let (phase, expected) = self.id.storage().state.acquire(|state| {
-            state.check_instance(self.id)?;
-            Ok::<_, Error>((state.phase(), state.retirement_slot().map(|(at, _)| at)))
-        })??;
-        let Some(expected) = expected else {
-            return delete.owner.record.acquire(|record| {
-                if matches!(phase, Phase::Retiring | Phase::Retired) && record.belongs_to(self.id) {
-                    Ok(None)
-                } else {
-                    Err(Error::Scope)
-                }
-            })?;
-        };
-        self.with_slot_plan::<3, 0, _>(
-            expected,
-            mode,
-            |plan| {
-                delete.plan(plan);
-                Ok(())
-            },
-            |held, cell| {
-                let binding = delete.head(held, self, expected)?.care();
-                let Some((round, phase)) = cell.current_maintenance(held)? else {
-                    return if binding.is_none() {
-                        Ok(None)
-                    } else {
-                        Err(Error::Conflict)
-                    };
-                };
-                let binding = binding.ok_or(Error::Conflict)?;
-                let receiver = binding.receiver();
-                if let CarePhase::Accessing { access } = phase {
-                    cell.check_maintenance_receiver(
-                        held,
-                        round,
-                        access,
-                        receiver.ok_or(Error::Conflict)?.id(),
-                    )?;
-                } else if receiver.is_some() {
-                    return Err(Error::Conflict);
-                }
-                Ok(Some(RetirementMaintenance {
-                    held: expected,
-                    round,
-                    request: binding.request(),
-                    phase,
-                    receiver,
-                }))
-            },
-        )
-    }
-
     /// Accept the exact retirement owner or its appointed recoverable DELETE role.
     pub fn begin_delete(&self, delete: FlatDelete, mode: TurnMode) -> Result<(), Error> {
         if delete.flat != self.id {
@@ -320,5 +259,69 @@ impl Flat {
                 RetirementProgress::LocalReturn(id)
             })
         })?
+    }
+}
+
+impl FlatDelete {
+    /// Rediscover maintenance from the accepted DELETE record without a
+    /// caller's request, controller or saved copy of either SlotRecord.
+    pub fn maintenance(
+        self,
+        flat: &Flat,
+        mode: TurnMode,
+    ) -> Result<Option<RetirementMaintenance>, Error> {
+        if self.flat != flat.id {
+            return Err(Error::Scope);
+        }
+        let (phase, expected) = flat.id.storage().state.acquire(|state| {
+            state.check_instance(flat.id)?;
+            Ok::<_, Error>((state.phase(), state.retirement_slot().map(|(at, _)| at)))
+        })??;
+        let Some(expected) = expected else {
+            return self.owner.record.acquire(|record| {
+                if matches!(phase, Phase::Retiring | Phase::Retired) && record.belongs_to(flat.id) {
+                    Ok(None)
+                } else {
+                    Err(Error::Scope)
+                }
+            })?;
+        };
+        flat.with_slot_plan::<3, 0, _>(
+            expected,
+            mode,
+            |plan| {
+                self.plan(plan);
+                Ok(())
+            },
+            |held, cell| {
+                let binding = self.head(held, flat, expected)?.care();
+                let Some((round, phase)) = cell.current_maintenance(held)? else {
+                    return if binding.is_none() {
+                        Ok(None)
+                    } else {
+                        Err(Error::Conflict)
+                    };
+                };
+                let binding = binding.ok_or(Error::Conflict)?;
+                let receiver = binding.receiver();
+                if let CarePhase::Accessing { access } = phase {
+                    cell.check_maintenance_receiver(
+                        held,
+                        round,
+                        access,
+                        receiver.ok_or(Error::Conflict)?.id(),
+                    )?;
+                } else if receiver.is_some() {
+                    return Err(Error::Conflict);
+                }
+                Ok(Some(RetirementMaintenance {
+                    held: expected,
+                    round,
+                    request: binding.request(),
+                    phase,
+                    receiver,
+                }))
+            },
+        )
     }
 }

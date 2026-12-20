@@ -7,14 +7,17 @@ use super::{
 use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot, Published},
-        care::{CareOutcome, CareRequest, CareRequestState, CareResult, CareSlice, CareZero},
+        care::{
+            CareMode, CareOutcome, CarePhase, CareRequest, CareRequestState, CareResult, CareSlice,
+            CareZero,
+        },
         hold::{
             self, Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, RetirementProgress,
             SlotOperation, SlotResult,
         },
         material::{
-            CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
-            Error as CellError, Rights, direct::ByteRequest, grip,
+            CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
+            direct::ByteRequest, grip,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
@@ -468,17 +471,17 @@ fn check_maintenance(
         Box::leak(Box::new(CareRequest::new())),
     );
     // Reacquiring a maintenance cursor observes the same Cell-owned pass.
-    let mut first = flat.maintenance_accesses(held, round, Fast).unwrap();
-    let mut second = flat.maintenance_accesses(held, round, Fast).unwrap();
+    let mut first = round.accesses(flat, held, Fast).unwrap();
+    let mut second = round.accesses(flat, held, Fast).unwrap();
     assert_eq!(first.advance(Fast), Ok(grip::Step::More));
     assert_eq!(second.advance(Fast), Ok(grip::Step::End));
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(first.advance(Fast), Err(CellError::Access));
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
     let zero: &'static CareZero = Box::leak(Box::new(CareZero::new()));
@@ -530,9 +533,7 @@ fn check_maintenance(
             .is_err()
     );
     assert_eq!(zero.observe(), Ok(Some(access)));
-    let original = flat
-        .maintenance_receiver(held, round, access, Fast)
-        .unwrap();
+    let original = round.receiver(flat, held, access, Fast).unwrap();
     assert_eq!(original.recover(access, Fast), Ok(CareOutcome::Cancelled));
     assert_eq!(zero.cancel(flat, held, round, access, Fast), Ok(()));
     assert_eq!(
@@ -548,7 +549,7 @@ fn check_maintenance(
         .reclaim(Fast)
         .unwrap();
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Quiescent {
             after: Some(access)
         })
@@ -584,12 +585,13 @@ fn check_maintenance(
     zero.acknowledge(cleared).unwrap();
     funding.root(object, grant.pend_id()).reclaim(Fast).unwrap();
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Quiescent {
             after: Some(cleared)
         })
     );
-    flat.open_maintained(held, round, Some(cleared), ticket, current, Fast)
+    ticket
+        .open(flat, held, round, Some(cleared), current, Fast)
         .unwrap();
     let CareRequestState::Done(receipt) = ticket.observe().unwrap() else {
         panic!("original maintenance completion");

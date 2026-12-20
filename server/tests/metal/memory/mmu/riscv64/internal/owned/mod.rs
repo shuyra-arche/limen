@@ -12,9 +12,7 @@ use limen_server::custody::external;
 use metal::memory::mmu::internal::{QualifiedRoot, Usage, map_leaf, read_private};
 use metal::memory::mmu::table::TableId;
 
-use limen_server::span::{
-    Error as DeliveryError, derive_reserve_to_cage, reserve_nest_span, transfer_reserve_to_cage,
-};
+use limen_server::span::Error as DeliveryError;
 use metal::model::{
     Alignment, ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange,
 };
@@ -2146,34 +2144,36 @@ fn check_reserve_authority(
         .unwrap();
     assert_eq!(reissued.pend_id(), direct.pend_id());
     assert_eq!(shared.release(), Err(pend::Error::Exhausted));
-    let moved =
-        transfer_reserve_to_cage(&owner.reserve_issuer(), direct, &space, receive, Fast).unwrap();
+    let moved = owner
+        .reserve_issuer()
+        .transfer_to_cage(direct, &space, receive, Fast)
+        .unwrap();
     assert_eq!(direct.release(), Err(pend::Error::Exhausted));
     assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     let child_receive = space.reserve().unwrap();
     assert!(matches!(
-        derive_reserve_to_cage(
-            &owner.reserve_issuer(),
+        owner.reserve_issuer().derive_to_cage(
             reissued,
             supply,
             &space,
             child_receive,
             limen_server::basis::nest::logical_range(page(start + PAGE)),
-            Fast,
+            Fast
         ),
         Err(DeliveryError::Nest(mapping::Error::Scope)),
     ));
     assert_eq!(space.receipts().result(child_receive), Ok(None));
-    let (child, child_revocation) = derive_reserve_to_cage(
-        &owner.reserve_issuer(),
-        reissued,
-        supply,
-        &space,
-        child_receive,
-        limen_server::basis::nest::logical_range(window),
-        Fast,
-    )
-    .unwrap();
+    let (child, child_revocation) = owner
+        .reserve_issuer()
+        .derive_to_cage(
+            reissued,
+            supply,
+            &space,
+            child_receive,
+            limen_server::basis::nest::logical_range(window),
+            Fast,
+        )
+        .unwrap();
     let vacant = [space.reserve().unwrap(), space.reserve().unwrap()];
     assert_eq!(space.reserve(), Err(cage::Error::Capacity));
     for slot in vacant {
@@ -2185,21 +2185,17 @@ fn check_reserve_authority(
     let peer = PEER_SPACE.create().unwrap();
     let peer_source = CageSource::from_owner(&peer);
     let peer_receive = peer.reserve().unwrap();
-    let transferred = transfer_reserve_to_cage(
-        &owner.reserve_issuer(),
-        (source, moved),
-        &peer,
-        peer_receive,
-        Fast,
-    )
-    .unwrap();
-    let authorized = reserve_nest_span(
-        (peer_source, transferred),
-        &mut *owner,
-        limen_server::basis::nest::logical_range(window),
-        Fast,
-    )
-    .unwrap();
+    let transferred = owner
+        .reserve_issuer()
+        .transfer_to_cage((source, moved), &peer, peer_receive, Fast)
+        .unwrap();
+    let authorized = owner
+        .reserve_from_cage(
+            (peer_source, transferred),
+            limen_server::basis::nest::logical_range(window),
+            Fast,
+        )
+        .unwrap();
     owner.nest().begin_release_span(authorized).unwrap();
     owner.finish_release_span(authorized).unwrap();
     peer_source.release(transferred, Fast).unwrap();
@@ -2211,9 +2207,8 @@ fn check_reserve_authority(
     assert_eq!(peer.advance_close(Fast), Ok(CloseProgress::Retired));
     assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     assert_eq!(
-        reserve_nest_span(
+        owner.reserve_from_cage(
             (source, moved),
-            &mut *owner,
             limen_server::basis::nest::logical_range(window),
             Fast
         ),
@@ -2221,13 +2216,13 @@ fn check_reserve_authority(
             cage::Error::StaleHandle
         ))),
     );
-    let authorized = reserve_nest_span(
-        (source, child),
-        &mut *owner,
-        limen_server::basis::nest::logical_range(window),
-        Fast,
-    )
-    .unwrap();
+    let authorized = owner
+        .reserve_from_cage(
+            (source, child),
+            limen_server::basis::nest::logical_range(window),
+            Fast,
+        )
+        .unwrap();
     let child_id = child_revocation.revoke().unwrap().pend_id();
     drop(child_revocation);
     let mut cursor = RecordCursor::default();
@@ -2352,8 +2347,7 @@ fn check_cage_pooled_record(
 
     smp::with_pend_pool_held(pool, || {
         assert!(matches!(
-            derive_reserve_to_cage(
-                &owner.reserve_issuer(),
+            owner.reserve_issuer().derive_to_cage(
                 parent,
                 supply,
                 &cage,
@@ -2378,8 +2372,7 @@ fn check_cage_pooled_record(
     }
     assert_eq!(pool.capacity().unwrap().free, 0);
     assert!(matches!(
-        derive_reserve_to_cage(
-            &owner.reserve_issuer(),
+        owner.reserve_issuer().derive_to_cage(
             parent,
             supply,
             &cage,
@@ -2400,16 +2393,17 @@ fn check_cage_pooled_record(
     for reservation in reservations.into_iter().flatten() {
         reservation.cancel().ok().unwrap();
     }
-    let (handle, revoker) = derive_reserve_to_cage(
-        &owner.reserve_issuer(),
-        parent,
-        supply,
-        &cage,
-        receive,
-        limen_server::basis::nest::logical_range(window),
-        Fast,
-    )
-    .unwrap();
+    let (handle, revoker) = owner
+        .reserve_issuer()
+        .derive_to_cage(
+            parent,
+            supply,
+            &cage,
+            receive,
+            limen_server::basis::nest::logical_range(window),
+            Fast,
+        )
+        .unwrap();
     let child_id = revoker.pend_id();
     drop(revoker);
     assert_eq!(observer.result(receive), Ok(Some(handle)));

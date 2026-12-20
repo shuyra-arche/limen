@@ -173,11 +173,11 @@ impl State {
         Ok(&self.span(id)?.source)
     }
 
-    pub(super) fn span_source_mut(
-        &mut self,
-        id: SpanId,
-    ) -> Result<&mut super::pager::Source, Error> {
-        Ok(&mut self.span_mut(id)?.source)
+    pub(super) fn advance_span_source(&mut self, id: SpanId, next: super::pager::Source) {
+        self.span_mut(id)
+            .expect("original Span")
+            .source
+            .advance(next);
     }
 
     pub(crate) fn check_map(&self, id: SpanId, range: NestRange) -> Result<(), Error> {

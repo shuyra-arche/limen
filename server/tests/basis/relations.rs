@@ -275,8 +275,37 @@ pub fn interchange(slot: hold::SlotRequestId, care: care::CareRequestId) {
 
 #[cfg(contract = "basis-action")]
 pub fn wrong_action(slot: hold::SlotRequestId, care: care::CareRequestId) {
-    let _ = care.cancel();
+    let _ = care.receipt();
     let _ = slot.takeover_recorded();
+}
+
+#[cfg(contract = "basis-care-cancel")]
+pub fn cancel_without_controller(ticket: care::CareRequestId) {
+    let _ = ticket.cancel();
+}
+
+#[cfg(contract = "basis-care-roles")]
+pub fn maintain_without_acting_grant(
+    ticket: care::CareRequestId,
+    flat: &hold::Flat,
+    at: hold::HeldAt,
+    observer: limen_server::basis::pend::HoldingAccess<
+        hold::FlatPermit,
+        limen_server::basis::pend::Observe,
+    >,
+    physical: limen_server::basis::pend::HoldingAccess<material::CellPermit>,
+    mode: limen_server::utils::sync::treaty::TurnMode,
+) {
+    let _ = ticket.accept(flat, at, observer, mode);
+    let _ = ticket.begin(flat, at, physical, mode);
+}
+
+#[cfg(contract = "basis-map-commit")]
+pub fn bypass_native_preparation_or_source_registration() {
+    let _ = mapping::DeckId::map::<()>;
+    let _ = mapping::DeckId::project::<()>;
+    let _ = hold::RecoveryWindow::attach;
+    let _ = hold::RecoveryWindow::detach;
 }
 
 #[cfg(contract = "basis-request")]

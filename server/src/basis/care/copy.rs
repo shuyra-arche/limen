@@ -7,7 +7,8 @@ use super::{
 use crate::basis::hold::{Error, Flat};
 use crate::{
     basis::{
-        material::{CareId, CellLocator, Rights, grip},
+        care::CareId,
+        material::{CellLocator, Rights, grip},
         pend::{HOLDING_PINS, HOLDING_TURNS},
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},

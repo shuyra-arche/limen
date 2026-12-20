@@ -225,18 +225,23 @@ pub(crate) fn check(boot: &Boot<'_>) {
     hold_request.acknowledge(receipt).unwrap();
     let mut source = begin_maintenance(&flat, held, [current, successor], &MAINTENANCE[0]);
     unsafe { quiesce(&flat, source) };
-    flat.takeover_maintenance(held, source.round, source.request, successor, Fast)
+    source
+        .request
+        .takeover(&flat, held, source.round, successor, Fast)
         .unwrap();
     let active = source.request.observe().unwrap();
-    let admission = flat
-        .observe_quiescence(held, source.round, None, Fast)
+    let admission = source
+        .round
+        .observe_quiescence(&flat, held, None, Fast)
         .unwrap();
     assert_eq!(
-        flat.open_maintained(held, source.round, None, source.request, current, Fast),
+        source
+            .request
+            .open(&flat, held, source.round, None, current, Fast),
         Err(hold::Error::Scope)
     );
     assert_eq!(source.request.observe(), Ok(active));
-    assert!(flat.observe_quiescence(held, source.round, None, Fast) == Ok(admission));
+    assert!(source.round.observe_quiescence(&flat, held, None, Fast) == Ok(admission));
     source.control = successor;
     let cuts: [_; PARTS - 1] = core::array::from_fn(|i| PageOffset::new(i as u64 + 1));
     let outputs = core::array::from_fn(|i| slots[i + 1]);

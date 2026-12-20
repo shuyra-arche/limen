@@ -1,10 +1,9 @@
 //! Flat maintenance admission and its concrete protected transitions.
 
-use crate::basis::care::CareReceiver;
-
 use crate::{
     basis::{
-        material::{CareExit, CareId, CareMode, CellLocator, Disposition, grip},
+        care::{CareId, CareMode, CareReceiver},
+        material::{CareExit, CellLocator, Disposition, grip},
         pend::{HOLDING_TURNS, HoldingIdentity},
     },
     utils::sync::treaty::{TurnAccess, TurnMode},
@@ -79,13 +78,12 @@ impl<'held> PreparedExit<'held> {
     }
 }
 
-/// Withdraw an unbegun consent by its original controller. Offer identity
-/// survives revocation of the grant or retirement of the original Slot.
-pub fn cancel_maintenance_offer(
-    ticket: CareRequestId,
-    current: impl Into<CareControl>,
-) -> Result<(), Error> {
-    ticket.cancel_offer(current.into().identity())
+impl CareRequestId {
+    /// Withdraw an unbegun consent by its original controller. Offer identity
+    /// survives revocation of the grant or retirement of the original Slot.
+    pub fn cancel(self, current: impl Into<CareControl>) -> Result<(), Error> {
+        self.cancel_offer(current.into().identity())
+    }
 }
 
 /// Flat, Cell, request, and two independently installed grants.
@@ -159,7 +157,7 @@ impl Flat {
         proposed: CareControl,
     ) -> Result<(), Error> {
         let Some(round) = round else {
-            return ticket.accept(held, at, proposed.successor());
+            return ticket.consent(held, at, proposed.successor());
         };
         self.bound_care(held, at, cell, ticket)?
             .takeover(held, cell, round, proposed)
@@ -326,25 +324,25 @@ impl HeldAt {
     }
 }
 
-impl Flat {
+impl CareId {
     /// Recover the original in-flight receiver through the Slot and check
     /// its registration with the Cell. An independent worker can settle it
     /// after either controller or the initiating caller disappears.
-    pub fn maintenance_receiver(
-        &self,
+    pub fn receiver(
+        self,
+        flat: &Flat,
         expected: HeldAt,
-        id: CareId,
         access: grip::Id,
         mode: TurnMode,
     ) -> Result<CareReceiver, Error> {
-        self.with_slot(expected, mode, |held, cell| {
-            let receiver = self
+        flat.with_slot(expected, mode, |held, cell| {
+            let receiver = flat
                 .locked(held)?
                 .original(expected)?
                 .care()
                 .and_then(|binding| binding.receiver)
                 .ok_or(Error::Scope)?;
-            cell.check_maintenance_receiver(held, id, access, receiver.id())?;
+            cell.check_maintenance_receiver(held, self, access, receiver.id())?;
             Ok(receiver)
         })
     }

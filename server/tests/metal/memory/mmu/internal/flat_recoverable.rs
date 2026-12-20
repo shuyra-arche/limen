@@ -12,8 +12,8 @@ use {
                 consent::{ReceiveId, Receiver},
             },
             care::{
-                CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId,
-                CareRequestState, CareResult, CareSlice,
+                CareControl, CareCopy, CareId, CareMode, CareOutcome, CarePhase, CareReceipt,
+                CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice,
             },
             cell::CellId,
             hold::{
@@ -24,10 +24,7 @@ use {
                 data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec},
             },
             mapping::{NestReserve, SpanId, ViewId, ViewProgress},
-            material::{
-                self, CareId, CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
-                Rights, grip,
-            },
+            material::{self, CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
             pager::delivery,
             pend::{
                 self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
@@ -240,7 +237,7 @@ unsafe fn drain(
     round: CareId,
     view: NativeView,
 ) {
-    let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
+    let mut cursor = round.accesses(flat, held, Fast).unwrap();
     let next = |cursor: &mut material::grip::Scan| {
         for _ in 0..=3 {
             let result = cursor.advance(Fast);
@@ -276,11 +273,11 @@ unsafe fn drain(
         unsafe { finish_unmap(owner, view) };
     }
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
 }
@@ -309,7 +306,7 @@ fn cancel_failed_copy(
     .zip(ids)
     {
         assert_eq!(
-            unsafe { flat.advance_maintenance(held, round, Fast) },
+            unsafe { round.advance(&flat, held, Fast) },
             Ok(CarePhase::Quiescent { after: Some(id) })
         );
     }
@@ -330,7 +327,7 @@ unsafe fn copy(source: &Flat, read: Maintained, target: &Flat, write: Maintained
     COPY.acknowledge(ids).unwrap();
     for ((flat, part), id) in [(source, read), (target, write)].into_iter().zip(ids) {
         assert_eq!(
-            unsafe { flat.advance_maintenance(part.held, part.round, Fast) },
+            unsafe { part.round.advance(&flat, part.held, Fast) },
             Ok(CarePhase::Quiescent { after: Some(id) })
         );
     }
@@ -587,21 +584,21 @@ unsafe fn prepare_stage(
             .unwrap()
             .0
     });
-    let stage_request = stage
-        .prepare_maintenance(
+    let stage_request = STAGE_MAINTENANCE
+        .prepare(
+            &stage,
             stage_held,
             CareMode::ReadWrite,
             stage_current,
             stage_successor.reference(),
-            &STAGE_MAINTENANCE,
             Fast,
         )
         .unwrap();
-    stage
-        .accept_maintenance(stage_held, stage_request, stage_successor, Fast)
+    stage_request
+        .accept(&stage, stage_held, stage_successor, Fast)
         .unwrap();
-    let stage_round = stage
-        .begin_maintenance(stage_held, stage_request, stage_current, Fast)
+    let stage_round = stage_request
+        .begin(&stage, stage_held, stage_current, Fast)
         .unwrap();
     unsafe { drain(owner, &stage, stage_held, stage_round, stage_view) };
     stage_physical.release().unwrap();
@@ -827,7 +824,7 @@ pub(crate) unsafe fn check(
         candidate_hold,
         history,
     ] = roles;
-    let control = flat.recovery_maintenance_control(current, Fast).unwrap();
+    let control = limen_server::basis::care::CareControl::resident(&flat, current, Fast).unwrap();
     assert!(
         flat.recovery_window(source_range, select, source, Fast)
             .is_err()
@@ -1351,19 +1348,14 @@ pub(crate) unsafe fn check(
             // ordinary mapping and maintenance path with that independent Cell grant.
             unsafe { map(owner, resident_address, next) }
         };
-        let residency = flat
-            .prepare_resident_maintenance(
-                held,
-                &current,
-                settlement_maintain.reference(),
-                &RESIDENT_MAINTENANCE,
-                Fast,
-            )
+        let residency = RESIDENT_MAINTENANCE
+            .prepare_resident(&flat, held, &current, settlement_maintain.reference(), Fast)
             .unwrap();
-        flat.accept_resident_maintenance(held, residency, &settlement_maintain, Fast)
+        residency
+            .accept_resident(&flat, held, &settlement_maintain, Fast)
             .unwrap();
-        let resident_round = flat
-            .begin_resident_maintenance(held, residency, &current, Fast)
+        let resident_round = residency
+            .begin_resident(&flat, held, &current, Fast)
             .unwrap();
         #[cfg(target_arch = "riscv64")]
         if let Some(active) = eviction.as_ref() {
@@ -1482,12 +1474,12 @@ pub(crate) unsafe fn check(
         maintenance: stage_round,
         after: backing.after,
     };
-    stage
-        .open_maintained(
+    stage_request
+        .open(
+            &stage,
             stage_held,
             stage_round,
             stage_boundary.after,
-            stage_request,
             stage_current,
             Fast,
         )

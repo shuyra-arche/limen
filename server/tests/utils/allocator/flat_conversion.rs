@@ -10,14 +10,14 @@ use crate::{
             CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot,
             Published,
         },
-        care::{CareRequest, CareRequestState, CareResult},
+        care::{CareMode, CarePhase, CareRequest, CareRequestState, CareResult},
         hold::{
             self, ConversionReceipt, ConversionSource, Flat, FlatConversion, FlatDelete,
             FlatIssuer, FlatObject, FlatPermit, FlatRight, HeldAt, SlotOperation,
         },
         material::{
-            CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
-            Error as CellError, PrivateCell, Rights, direct::ByteRequest, grip,
+            CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, PrivateCell,
+            Rights, direct::ByteRequest, grip,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
@@ -107,11 +107,11 @@ fn quiesce(
         Box::leak(Box::new(CareRequest::new())),
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
     ConversionSource {
@@ -375,16 +375,16 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         assert_eq!(allowance.balance(), Ok(occupied));
     }
     assert_eq!(pending.observe(), Ok(Some(old_access)));
-    let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
+    let mut cursor = round.accesses(&flat, held, Fast).unwrap();
     assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
     assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
     assert_eq!(pending.observe(), Ok(None));
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(&flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(&flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
 
@@ -418,17 +418,19 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         assert_eq!(flat.inspect(start), Ok(Some(original_info)));
         assert_eq!(allocation_at(source, id, physical), Some(initial_key));
         assert_eq!(allowance.balance(), Ok(occupied));
-        flat.release_maintained(
-            held,
-            boundary.round,
-            None,
-            boundary.request,
-            left_control,
-            release,
-            returning,
-            Fast,
-        )
-        .unwrap();
+        boundary
+            .request
+            .release(
+                &flat,
+                held,
+                boundary.round,
+                None,
+                left_control,
+                release,
+                returning,
+                Fast,
+            )
+            .unwrap();
         let CareRequestState::Done(receipt) = maintenance_request.observe().unwrap() else {
             panic!("the rejected split still owed its original Care");
         };
@@ -513,17 +515,19 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
             {
                 assert_eq!(flat.inspect(part.held.start), Ok(Some(part)));
                 assert_eq!(allocation_at(source, id, part.physical), Some(key));
-                flat.release_maintained(
-                    boundary.held,
-                    boundary.round,
-                    None,
-                    boundary.request,
-                    boundary.control,
-                    release,
-                    returning,
-                    Fast,
-                )
-                .unwrap();
+                boundary
+                    .request
+                    .release(
+                        &flat,
+                        boundary.held,
+                        boundary.round,
+                        None,
+                        boundary.control,
+                        release,
+                        returning,
+                        Fast,
+                    )
+                    .unwrap();
                 refund(returning, part, key);
             }
         } else {
@@ -968,31 +972,35 @@ fn conversion_cannot_cancel_an_original_shared_return() {
 
         let wrong = Box::leak(Box::new(CellReturn::new()));
         assert!(
-            flat.release_maintained(
-                held,
-                boundary.round,
-                boundary.after,
-                boundary.request,
-                control,
-                release,
-                wrong,
-                Fast,
-            )
-            .is_err()
+            boundary
+                .request
+                .release(
+                    &flat,
+                    held,
+                    boundary.round,
+                    boundary.after,
+                    control,
+                    release,
+                    wrong,
+                    Fast
+                )
+                .is_err()
         );
         assert_eq!(wrong.observe(), Ok(None));
         assert_eq!(flat.inspect(start), Ok(Some(original)));
-        flat.release_maintained(
-            held,
-            boundary.round,
-            boundary.after,
-            boundary.request,
-            control,
-            release,
-            custody.placed_return().unwrap(),
-            Fast,
-        )
-        .unwrap();
+        boundary
+            .request
+            .release(
+                &flat,
+                held,
+                boundary.round,
+                boundary.after,
+                control,
+                release,
+                custody.placed_return().unwrap(),
+                Fast,
+            )
+            .unwrap();
         refund(returning, original, original_key);
         assert_eq!(allowance.balance(), Ok(before));
         flat.begin_delete(delete, Fast).unwrap();

@@ -16,11 +16,10 @@ pub use tick::TickSource;
 
 use crate::{
     basis::{
-        care::CareRequestId,
+        care::{CareObservation, CareRequestId},
         copy::{Permit, QueueId, Rights},
         hold::SlotRequestId,
         mapping::{DeckPermit, view::ViewAdmission},
-        material::CareObservation,
         pend::{self, ShutPermit},
         sign::{SignPermit, WaitOutcome},
         unit::{Lifecycle, UnitId, UnitPermit},

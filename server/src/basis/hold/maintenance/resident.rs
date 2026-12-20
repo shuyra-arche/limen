@@ -5,7 +5,8 @@ use limen_treaty::model::PageRange;
 use crate::{
     basis::{
         cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
-        material::{CareId, CareMode, CellLocator},
+        care::{CareId, CareMode},
+        material::CellLocator,
         pend::HoldingIdentity,
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
@@ -69,80 +70,6 @@ impl Flat {
         )
     }
 
-    /// Offer a read-only round for the exact resident contents. Observing
-    /// the settlement root does not supply its separate consent.
-    pub fn prepare_resident_maintenance(
-        &self,
-        expected: HeldAt,
-        current: &RecoveryHolding,
-        successor: RecoveryReference,
-        request: &'static CareRequest,
-        mode: TurnMode,
-    ) -> Result<CareRequestId, Error> {
-        self.with_resident_controllers(
-            expected,
-            current,
-            successor,
-            mode,
-            |plan| request.plan(plan),
-            |held, _, current| {
-                request.offer(
-                    held,
-                    expected,
-                    CareMode::ReadOnly,
-                    current,
-                    Successor::Recovery(successor),
-                )
-            },
-        )
-    }
-
-    pub fn accept_resident_maintenance(
-        &self,
-        expected: HeldAt,
-        ticket: CareRequestId,
-        successor: &RecoveryHolding,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        self.resident_succession(expected, ticket, successor, None, mode)
-    }
-
-    pub fn begin_resident_maintenance(
-        &self,
-        expected: HeldAt,
-        ticket: CareRequestId,
-        current: &RecoveryHolding,
-        mode: TurnMode,
-    ) -> Result<CareId, Error> {
-        let original = ticket.control_successor()?;
-        let Successor::Recovery(successor) = original else {
-            return Err(Error::Scope);
-        };
-        self.with_resident_controllers(
-            expected,
-            current,
-            successor,
-            mode,
-            |plan| ticket.plan(plan),
-            |held, cell, current| {
-                self.begin_consented(held, expected, cell, ticket, current, original)
-            },
-        )
-    }
-
-    /// An original consented round remains recoverable when the old
-    /// controller exits or DELETE closes ordinary admission.
-    pub fn takeover_resident_maintenance(
-        &self,
-        expected: HeldAt,
-        round: CareId,
-        ticket: CareRequestId,
-        successor: &RecoveryHolding,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        self.resident_succession(expected, ticket, successor, Some(round), mode)
-    }
-
     fn resident_succession(
         &self,
         expected: HeldAt,
@@ -175,44 +102,122 @@ impl Flat {
             },
         )
     }
+}
+
+impl CareRequest {
+    /// Offer a read-only round for the exact resident contents. Observing
+    /// the settlement root does not supply its separate consent.
+    pub fn prepare_resident(
+        &'static self,
+        flat: &Flat,
+        expected: HeldAt,
+        current: &RecoveryHolding,
+        successor: RecoveryReference,
+        mode: TurnMode,
+    ) -> Result<CareRequestId, Error> {
+        flat.with_resident_controllers(
+            expected,
+            current,
+            successor,
+            mode,
+            |plan| self.plan(plan),
+            |held, _, current| {
+                self.offer(
+                    held,
+                    expected,
+                    CareMode::ReadOnly,
+                    current,
+                    Successor::Recovery(successor),
+                )
+            },
+        )
+    }
 
     /// Start the original close's preservation round on its current
     /// Resident. This commits a read-only freeze, with the already accepted
     /// DELETE as its independent exit. It grants no reopen or discard.
-    pub fn begin_resident_maintenance_for_delete(
-        &self,
+    pub fn begin_for_delete(
+        &'static self,
+        flat: &Flat,
         expected: HeldAt,
         delete: FlatDelete,
         settlement: &RecoveryHolding,
-        request: &'static CareRequest,
         mode: TurnMode,
     ) -> Result<(CareRequestId, CareId), Error> {
-        self.with_slot_plan::<{ 4 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
+        flat.with_slot_plan::<{ 4 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             expected,
             mode,
             |plan| {
                 delete.plan(plan);
                 settlement.plan(plan)?;
-                request.plan(plan);
+                self.plan(plan);
                 Ok(())
             },
             |held, cell| {
-                delete.head(held, self, expected)?;
-                let range = self.resident_maintenance_range(held, expected)?;
-                let issue = self.check_recovery_role_locked(
+                delete.head(held, flat, expected)?;
+                let range = flat.resident_maintenance_range(held, expected)?;
+                let issue = flat.check_recovery_role_locked(
                     held,
                     settlement,
                     RecoveryRole::SettlementMaintain,
                     range,
                 )?;
-                self.check_unmaintained(held, expected)?;
-                let ticket = request.preflight(held)?;
-                let current = settlement.holding_identity(held, issue, self.id)?;
+                flat.check_unmaintained(held, expected)?;
+                let ticket = self.preflight(held)?;
+                let current = settlement.holding_identity(held, issue, flat.id)?;
                 let round = cell.begin_maintenance(held, CareMode::ReadOnly, current)?;
-                self.bind_request(held, expected, ticket);
+                flat.bind_request(held, expected, ticket);
                 ticket.start_independent(held, round);
                 Ok((ticket, round))
             },
         )
+    }
+}
+
+impl CareRequestId {
+    pub fn accept_resident(
+        self,
+        flat: &Flat,
+        expected: HeldAt,
+        successor: &RecoveryHolding,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        flat.resident_succession(expected, self, successor, None, mode)
+    }
+
+    pub fn begin_resident(
+        self,
+        flat: &Flat,
+        expected: HeldAt,
+        current: &RecoveryHolding,
+        mode: TurnMode,
+    ) -> Result<CareId, Error> {
+        let original = self.control_successor()?;
+        let Successor::Recovery(successor) = original else {
+            return Err(Error::Scope);
+        };
+        flat.with_resident_controllers(
+            expected,
+            current,
+            successor,
+            mode,
+            |plan| self.plan(plan),
+            |held, cell, current| {
+                flat.begin_consented(held, expected, cell, self, current, original)
+            },
+        )
+    }
+
+    /// An original consented round remains recoverable when the old
+    /// controller exits or DELETE closes ordinary admission.
+    pub fn takeover_resident(
+        self,
+        flat: &Flat,
+        expected: HeldAt,
+        round: CareId,
+        successor: &RecoveryHolding,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        flat.resident_succession(expected, self, successor, Some(round), mode)
     }
 }

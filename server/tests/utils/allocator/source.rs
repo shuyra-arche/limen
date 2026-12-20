@@ -35,13 +35,12 @@ use {
 };
 
 use crate::basis::{
-    care::{CareRequest, CareRequestId},
+    care::{CareId, CareMode, CareRequest, CareRequestId},
     cell::CellId,
     hold::{
         self, Flat, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt,
         SlotOperation, SlotRequest, SlotResult, SlotStorage,
     },
-    material::{CareId, CareMode},
     pend::{
         BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
         MAX_DEPTH, RootSupply,
@@ -270,12 +269,11 @@ fn begin_flat_maintenance(
     successor: HoldingAccess<FlatPermit>,
     request: &'static CareRequest,
 ) -> (CareRequestId, CareId) {
-    let ticket = flat
-        .prepare_maintenance(at, mode, current, successor.reference(), request, Fast)
+    let ticket = request
+        .prepare(flat, at, mode, current, successor.reference(), Fast)
         .unwrap();
-    flat.accept_maintenance(at, ticket, successor, Fast)
-        .unwrap();
-    let round = flat.begin_maintenance(at, ticket, current, Fast).unwrap();
+    ticket.accept(flat, at, successor, Fast).unwrap();
+    let round = ticket.begin(flat, at, current, Fast).unwrap();
     (ticket, round)
 }
 
@@ -1098,11 +1096,14 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     use crate::{
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-            care::{CareOutcome, CareReceiver, CareRequestState, CareResult, CareSlice, CareZero},
+            care::{
+                CareOutcome, CarePhase, CareReceiver, CareRequestState, CareResult, CareSlice,
+                CareZero,
+            },
             hold::{self, Phase as FlatPhase},
             material::{
-                CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError,
-                Rights, direct::ByteRequest, grip,
+                CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
+                direct::ByteRequest, grip,
             },
         },
         utils::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
@@ -1338,18 +1339,17 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let (successor, _) =
                 left_funding.grant(&left, &left_issuer, left_window, FlatRight::Maintain);
             let request = Box::leak(Box::new(CareRequest::new()));
-            let ticket = left
-                .prepare_maintenance(
+            let ticket = request
+                .prepare(
+                    &left,
                     held,
                     CareMode::ReadOnly,
                     current,
                     successor.reference(),
-                    request,
                     Fast,
                 )
                 .unwrap();
-            left.accept_maintenance(held, ticket, successor, Fast)
-                .unwrap();
+            ticket.accept(&left, held, successor, Fast).unwrap();
             (ticket, current, successor)
         });
         assert_eq!(left.inspect(at).unwrap().unwrap().physical, physical);
@@ -1414,17 +1414,17 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         assert_eq!(second.observe(), Ok(Some(b)));
         if let Some((ticket, current, successor)) = pending_offer {
             assert_eq!(
-                left.begin_maintenance(held, ticket, current, Fast),
+                ticket.begin(&left, held, current, Fast),
                 Err(hold::Error::Gone)
             );
             let (new_current, _) =
                 right_funding.grant(&right, &issuer, right_window, FlatRight::Maintain);
             assert_eq!(
-                right.begin_maintenance(next, ticket, new_current, Fast),
+                ticket.begin(&right, next, new_current, Fast),
                 Err(hold::Error::Scope)
             );
             assert_eq!(ticket.observe(), Ok(CareRequestState::Consented));
-            crate::basis::care::cancel_maintenance_offer(ticket, current).unwrap();
+            ticket.cancel(current).unwrap();
             left_funding.release(current);
             left_funding.release(successor);
             right_funding.release(new_current);
@@ -1459,113 +1459,105 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 right_funding.grant(&right, &issuer, outside_window, FlatRight::Maintain);
             let request = Box::leak(Box::new(CareRequest::new()));
             assert_eq!(
-                right.prepare_maintenance(
+                request.prepare(
+                    &right,
                     next,
                     CareMode::ReadWrite,
                     outside_control,
                     successor.reference(),
-                    request,
-                    Fast,
+                    Fast
                 ),
                 Err(hold::Error::Scope)
             );
             assert_eq!(
-                right.prepare_maintenance(
+                request.prepare(
+                    &right,
                     next,
                     CareMode::ReadWrite,
                     release,
                     successor.reference(),
-                    request,
-                    Fast,
+                    Fast
                 ),
                 Err(hold::Error::Scope)
             );
             let (retired, retire_successor) = right_funding.derive(&right, &issuer, shared_parent);
-            let challenged = right
-                .prepare_maintenance(
+            let challenged = request
+                .prepare(
+                    &right,
                     next,
                     CareMode::ReadWrite,
                     initial,
                     retired.reference(),
-                    request,
                     Fast,
                 )
                 .unwrap();
-            right
-                .accept_maintenance(next, challenged, retired, Fast)
-                .unwrap();
+            challenged.accept(&right, next, retired, Fast).unwrap();
             // Moving the exact same Pend cannot move the successor's consent.
             let retired = right_funding.move_grant(retired);
             assert_eq!(
-                right.begin_maintenance(next, challenged, initial, Fast),
+                challenged.begin(&right, next, initial, Fast),
                 Err(hold::Error::Pend(PendError::Exhausted))
             );
             assert_eq!(challenged.observe(), Ok(CareRequestState::Consented));
-            crate::basis::care::cancel_maintenance_offer(challenged, initial).unwrap();
-            let challenged = right
-                .prepare_maintenance(
+            challenged.cancel(initial).unwrap();
+            let challenged = request
+                .prepare(
+                    &right,
                     next,
                     CareMode::ReadWrite,
                     initial,
                     retired.reference(),
-                    request,
                     Fast,
                 )
                 .unwrap();
-            right
-                .accept_maintenance(next, challenged, retired, Fast)
-                .unwrap();
+            challenged.accept(&right, next, retired, Fast).unwrap();
             retire_successor.revoke().unwrap();
             assert_eq!(
-                right.begin_maintenance(next, challenged, initial, Fast),
+                challenged.begin(&right, next, initial, Fast),
                 Err(hold::Error::Pend(PendError::Revoked))
             );
             assert_eq!(challenged.observe(), Ok(CareRequestState::Consented));
             assert_eq!(first.observe(), Ok(Some(c)));
             assert_eq!(second.observe(), Ok(Some(b)));
-            crate::basis::care::cancel_maintenance_offer(challenged, initial).unwrap();
+            challenged.cancel(initial).unwrap();
             right_funding.release(retired);
 
-            let ticket = right
-                .prepare_maintenance(
+            let ticket = request
+                .prepare(
+                    &right,
                     next,
                     CareMode::ReadWrite,
                     initial,
                     successor.reference(),
-                    request,
                     Fast,
                 )
                 .unwrap();
             assert_eq!(ticket.observe(), Ok(CareRequestState::Offered));
             assert_eq!(
-                right.begin_maintenance(next, ticket, initial, Fast),
+                ticket.begin(&right, next, initial, Fast),
                 Err(hold::Error::Conflict)
             );
             assert_eq!(
-                right.accept_maintenance(next, ticket, reserve, Fast),
+                ticket.accept(&right, next, reserve, Fast),
                 Err(hold::Error::Scope)
             );
-            right
-                .accept_maintenance(next, ticket, successor, Fast)
-                .unwrap();
-            let round = right
-                .begin_maintenance(next, ticket, initial, Fast)
-                .unwrap();
+            ticket.accept(&right, next, successor, Fast).unwrap();
+            let round = ticket.begin(&right, next, initial, Fast).unwrap();
             assert_eq!(
-                right.maintenance_phase(next, round, Fast),
+                round.phase(&right, next, Fast),
                 Ok(CarePhase::Draining { next: 0 })
             );
             assert_eq!(
-                right.begin_maintenance(next, ticket, initial, Fast),
+                ticket.begin(&right, next, initial, Fast),
                 Err(hold::Error::Conflict)
             );
             revoke_initial.revoke().unwrap();
-            right
-                .takeover_maintenance(next, round, ticket, successor, Fast)
+            ticket
+                .takeover(&right, next, round, successor, Fast)
                 .unwrap();
             assert_eq!(ticket.takeover_recorded(), Ok(true));
             assert_eq!(
-                right.takeover_maintenance(next, round, ticket, successor, Fast),
+                ticket.takeover(&right, next, round, successor, Fast),
                 Err(hold::Error::Scope)
             );
             assert_eq!(
@@ -1593,43 +1585,43 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             );
             blocked_release.cancel().unwrap();
             assert_eq!(
-                right.open_maintained(next, round, None, ticket, successor, Fast),
+                ticket.open(&right, next, round, None, successor, Fast),
                 Err(hold::Error::Cell(CellError::Access))
             );
             assert_eq!(
-                right.release_maintained(
-                    next, round, None, ticket, successor, release, returning, Fast
+                ticket.release(
+                    &right, next, round, None, successor, release, returning, Fast
                 ),
                 Err(hold::Error::Cell(CellError::Access))
             );
             assert_eq!(
-                unsafe { right.advance_maintenance(next, round, Fast) },
+                unsafe { round.advance(&right, next, Fast) },
                 Ok(CarePhase::Draining { next: 0 })
             );
-            let mut cursor = right.maintenance_accesses(next, round, Fast).unwrap();
+            let mut cursor = round.accesses(&right, next, Fast).unwrap();
             assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
             assert_eq!(first.observe(), Ok(None));
             assert_eq!(second.observe(), Ok(Some(b)));
             // Reacquiring the worker cursor does not restart its actual
             // persistent progress or skip a still-live original access.
-            let mut resumed = right.maintenance_accesses(next, round, Fast).unwrap();
+            let mut resumed = round.accesses(&right, next, Fast).unwrap();
             assert_eq!(
-                right.maintenance_phase(next, round, Fast),
+                round.phase(&right, next, Fast),
                 Ok(CarePhase::Draining { next: 1 })
             );
             assert_eq!(resumed.advance(Fast), Ok(grip::Step::More));
             assert_eq!(second.observe(), Ok(None));
             assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
             assert_eq!(
-                unsafe { right.advance_maintenance(next, round, Fast) },
+                unsafe { round.advance(&right, next, Fast) },
                 Ok(CarePhase::Synchronizing { after: None })
             );
             assert_eq!(
-                right.open_maintained(next, round, None, ticket, successor, Fast),
+                ticket.open(&right, next, round, None, successor, Fast),
                 Err(hold::Error::Cell(CellError::Access))
             );
             assert_eq!(
-                unsafe { right.advance_maintenance(next, round, Fast) },
+                unsafe { round.advance(&right, next, Fast) },
                 Ok(CarePhase::Quiescent { after: None })
             );
             assert_eq!(returning.observe(), Ok(None));
@@ -1674,11 +1666,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             // Both grants cover this Holding. Only the current controller
             // reaches the check for an attached receiver.
             assert_eq!(
-                right.open_maintained(next, round, None, ticket, reserve, Fast),
+                ticket.open(&right, next, round, None, reserve, Fast),
                 Err(hold::Error::Scope)
             );
             assert_eq!(
-                right.open_maintained(next, round, None, ticket, successor, Fast),
+                ticket.open(&right, next, round, None, successor, Fast),
                 Err(hold::Error::Conflict)
             );
             assert_eq!(ticket.observe(), Ok(CareRequestState::Active(round)));
@@ -1689,7 +1681,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             );
             assert_eq!(work.observe(), Ok(Some(canceled)));
             assert_eq!(
-                right.maintenance_phase(next, round, Fast),
+                round.phase(&right, next, Fast),
                 Ok(CarePhase::Accessing { access: canceled })
             );
             assert_eq!(
@@ -1715,17 +1707,17 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             );
             work.cancel(&right, next, round, canceled, Fast).unwrap();
             assert_eq!(
-                right.maintenance_phase(next, round, Fast),
+                round.phase(&right, next, Fast),
                 Ok(CarePhase::Synchronizing {
                     after: Some(canceled)
                 })
             );
             assert_eq!(
-                right.open_maintained(next, round, Some(canceled), ticket, successor, Fast),
+                ticket.open(&right, next, round, Some(canceled), successor, Fast),
                 Err(hold::Error::Cell(CellError::Access))
             );
             assert_eq!(
-                unsafe { right.advance_maintenance(next, round, Fast) },
+                unsafe { round.advance(&right, next, Fast) },
                 Ok(CarePhase::Quiescent {
                     after: Some(canceled)
                 })
@@ -1744,9 +1736,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 .unwrap();
             assert_ne!(cleared, canceled);
             assert_eq!(
-                right
-                    .maintenance_receiver(next, round, canceled, Fast)
-                    .err(),
+                round.receiver(&right, next, canceled, Fast).err(),
                 Some(hold::Error::Cell(CellError::Scope))
             );
             assert_eq!(
@@ -1764,7 +1754,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Err(hold::Error::Conflict)
             );
             assert_eq!(
-                unsafe { right.advance_maintenance(next, round, Fast) },
+                unsafe { round.advance(&right, next, Fast) },
                 Ok(CarePhase::Accessing { access: cleared })
             );
             unsafe { work.clear(cleared) }.unwrap();
@@ -1772,17 +1762,17 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             work.finish(&right, next, round, cleared, Fast).unwrap();
             assert_eq!(work.observe(), Ok(None));
             assert_eq!(
-                unsafe { right.advance_maintenance(next, round, Fast) },
+                unsafe { round.advance(&right, next, Fast) },
                 Ok(CarePhase::Quiescent {
                     after: Some(cleared)
                 })
             );
             assert_eq!(
-                right.open_maintained(next, round, Some(canceled), ticket, successor, Fast),
+                ticket.open(&right, next, round, Some(canceled), successor, Fast),
                 Err(hold::Error::Cell(CellError::Access))
             );
-            right
-                .open_maintained(next, round, Some(cleared), ticket, successor, Fast)
+            ticket
+                .open(&right, next, round, Some(cleared), successor, Fast)
                 .unwrap();
             let CareRequestState::Done(opened) = ticket.observe().unwrap() else {
                 panic!("durable open result");
@@ -1824,19 +1814,19 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_ne!(round, final_round);
             assert_eq!(cursor.advance(Fast), Err(CellError::Scope));
             assert_eq!(
-                right.open_maintained(next, round, None, ticket, successor, Fast),
+                ticket.open(&right, next, round, None, successor, Fast),
                 Err(hold::Error::Scope)
             );
-            let mut final_cursor = right.maintenance_accesses(next, final_round, Fast).unwrap();
+            let mut final_cursor = final_round.accesses(&right, next, Fast).unwrap();
             assert_eq!(final_cursor.advance(Fast), Ok(grip::Step::More));
             assert_eq!(final_cursor.advance(Fast), Ok(grip::Step::More));
             assert_eq!(final_cursor.advance(Fast), Ok(grip::Step::End));
             assert_eq!(
-                unsafe { right.advance_maintenance(next, final_round, Fast) },
+                unsafe { final_round.advance(&right, next, Fast) },
                 Ok(CarePhase::Synchronizing { after: None })
             );
             assert_eq!(
-                unsafe { right.advance_maintenance(next, final_round, Fast) },
+                unsafe { final_round.advance(&right, next, Fast) },
                 Ok(CarePhase::Quiescent { after: None })
             );
             let (read_only_grant, _) = object
@@ -1857,8 +1847,8 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 .root(&object, read_only_grant.pend_id())
                 .reclaim(Fast)
                 .unwrap();
-            right
-                .open_maintained(next, final_round, None, final_ticket, successor, Fast)
+            final_ticket
+                .open(&right, next, final_round, None, successor, Fast)
                 .unwrap();
             // The original direct grant must still be live at acceptance,
             // not just at preparation. Revocation cannot erase the
@@ -1876,11 +1866,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 request,
             );
             assert_eq!(
-                unsafe { right.advance_maintenance(next, revoked_round, Fast) },
+                unsafe { revoked_round.advance(&right, next, Fast) },
                 Ok(CarePhase::Synchronizing { after: None })
             );
             assert_eq!(
-                unsafe { right.advance_maintenance(next, revoked_round, Fast) },
+                unsafe { revoked_round.advance(&right, next, Fast) },
                 Ok(CarePhase::Quiescent { after: None })
             );
             let (revoked_grant, revoke_zero) = object
@@ -1897,9 +1887,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_ne!(revoked, cleared);
             for (old_round, access) in [(round, revoked), (revoked_round, cleared)] {
                 assert_eq!(
-                    right
-                        .maintenance_receiver(next, old_round, access, Fast)
-                        .err(),
+                    old_round.receiver(&right, next, access, Fast).err(),
                     Some(hold::Error::Cell(CellError::Scope))
                 );
             }
@@ -1916,7 +1904,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Err(hold::Error::Pend(PendError::Revoked))
             );
             assert_eq!(
-                right.takeover_maintenance(next, revoked_round, revoked_ticket, reserve, Fast),
+                revoked_ticket.takeover(&right, next, revoked_round, reserve, Fast),
                 Err(hold::Error::Cell(CellError::Access))
             );
             assert_eq!(revoked_ticket.takeover_recorded(), Ok(false));
@@ -1925,14 +1913,14 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 right.advance_retirement(delete, Fast),
                 Err(hold::Error::Cell(CellError::Access))
             );
-            let recovery = right.retirement_maintenance(delete, Fast).unwrap().unwrap();
+            let recovery = delete.maintenance(&right, Fast).unwrap().unwrap();
             assert_eq!(recovery.held, next);
             assert_eq!(recovery.round, revoked_round);
             assert_eq!(recovery.phase, CarePhase::Accessing { access: revoked });
             let recovered = recovery.receiver.unwrap();
             assert_eq!(recovered.recover(revoked, Fast), Ok(CareOutcome::Cancelled));
             assert_eq!(
-                right.maintenance_phase(next, revoked_round, Fast),
+                revoked_round.phase(&right, next, Fast),
                 Ok(CarePhase::Synchronizing {
                     after: Some(revoked)
                 })
@@ -1944,16 +1932,16 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             resident
                 .cancel(&right, next, revoked_round, revoked, Fast)
                 .unwrap();
-            right
-                .takeover_maintenance(next, revoked_round, revoked_ticket, reserve, Fast)
+            revoked_ticket
+                .takeover(&right, next, revoked_round, reserve, Fast)
                 .unwrap();
             assert_eq!(revoked_ticket.takeover_recorded(), Ok(true));
             assert_eq!(
-                right.takeover_maintenance(next, revoked_round, revoked_ticket, reserve, Fast),
+                revoked_ticket.takeover(&right, next, revoked_round, reserve, Fast),
                 Err(hold::Error::Scope)
             );
             assert_eq!(
-                unsafe { right.advance_maintenance(next, revoked_round, Fast) },
+                unsafe { revoked_round.advance(&right, next, Fast) },
                 Ok(CarePhase::Quiescent {
                     after: Some(revoked)
                 })
@@ -1961,14 +1949,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             right_funding.release(reserve);
             right_funding.release(release);
             assert_eq!(
-                right.open_maintained(
-                    next,
-                    revoked_round,
-                    Some(revoked),
-                    revoked_ticket,
-                    reserve,
-                    Fast
-                ),
+                revoked_ticket.open(&right, next, revoked_round, Some(revoked), reserve, Fast),
                 Err(hold::Error::Shut)
             );
             assert_eq!(
@@ -3465,11 +3446,10 @@ fn maintenance_copy_rejects_one_shared_edge_slot_without_adopting_either_side() 
 fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>() {
     use crate::basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-        care::CareSlice,
-        care::{CareCopy, CareOutcome, CareReceiver},
+        care::{CareCopy, CareOutcome, CarePhase, CareReceiver, CareSlice},
         hold,
         material::{
-            CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
+            CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
             derive_access, grip,
         },
     };
@@ -3637,11 +3617,11 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         (&target_flat, to, write_round),
     ] {
         assert_eq!(
-            unsafe { flat.advance_maintenance(held, round, Fast) },
+            unsafe { round.advance(flat, held, Fast) },
             Ok(CarePhase::Synchronizing { after: None })
         );
         assert_eq!(
-            unsafe { flat.advance_maintenance(held, round, Fast) },
+            unsafe { round.advance(flat, held, Fast) },
             Ok(CarePhase::Quiescent { after: None })
         );
     }
@@ -3722,11 +3702,11 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         Err(hold::Error::Cell(CellError::Scope))
     );
     assert_eq!(
-        source_flat.maintenance_phase(from, read_round, Fast),
+        read_round.phase(&source_flat, from, Fast),
         Ok(CarePhase::Quiescent { after: None })
     );
     assert_eq!(
-        target_flat.maintenance_phase(to, write_round, Fast),
+        write_round.phase(&target_flat, to, Fast),
         Ok(CarePhase::Quiescent { after: None })
     );
     assert_eq!(copy.observe(), Ok(None));
@@ -3750,11 +3730,11 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         );
         assert_eq!(copy.observe(), Ok(None));
         assert_eq!(
-            source_flat.maintenance_phase(from, read_round, Fast),
+            read_round.phase(&source_flat, from, Fast),
             Ok(CarePhase::Quiescent { after: None })
         );
         assert_eq!(
-            target_flat.maintenance_phase(to, write_round, Fast),
+            write_round.phase(&target_flat, to, Fast),
             Ok(CarePhase::Quiescent { after: None })
         );
     } else {
@@ -3838,8 +3818,8 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
             copy.finish(&source_flat, &target_flat, ids, Fast),
             Err(hold::Error::Conflict)
         );
-        let CareReceiver::Copy(resident) = target_flat
-            .maintenance_receiver(to, write_round, ids[1], Fast)
+        let CareReceiver::Copy(resident) = write_round
+            .receiver(&target_flat, to, ids[1], Fast)
             .unwrap()
         else {
             panic!("original two-sided copy receiver");
@@ -3866,14 +3846,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
                     Err(hold::Error::Conflict)
                 );
                 assert_eq!(
-                    target_flat.open_maintained(
-                        to,
-                        write_round,
-                        None,
-                        target_ticket,
-                        target_control,
-                        Fast
-                    ),
+                    target_ticket.open(&target_flat, to, write_round, None, target_control, Fast),
                     Err(hold::Error::Conflict)
                 );
             });
@@ -3885,7 +3858,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
                 (&target_flat, to, write_round, ids[1]),
             ] {
                 assert_eq!(
-                    flat.maintenance_phase(at, round, Fast),
+                    round.phase(flat, at, Fast),
                     Ok(CarePhase::Accessing { access })
                 );
             }
@@ -3904,15 +3877,15 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         copy.finish(&source_flat, &target_flat, ids, Fast).unwrap();
         assert_eq!(copy.acknowledge([ids[1], ids[0]]), Err(hold::Error::Scope));
         copy.acknowledge(ids).unwrap();
-        source_flat
-            .takeover_maintenance(from, read_round, source_ticket, source_reserve, Fast)
+        source_ticket
+            .takeover(&source_flat, from, read_round, source_reserve, Fast)
             .unwrap();
         read.control = source_reserve;
         read.after = Some(ids[0]);
         write.after = Some(ids[1]);
         for (flat, slice) in [(&source_flat, read), (&target_flat, write)] {
             assert_eq!(
-                unsafe { flat.advance_maintenance(slice.held, slice.round, Fast) },
+                unsafe { slice.round.advance(flat, slice.held, Fast) },
                 Ok(CarePhase::Quiescent { after: slice.after })
             );
         }
@@ -3939,7 +3912,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
             assert_eq!(copy.observe(), Ok(None));
             for (flat, slice) in [(&source_flat, read), (&target_flat, write)] {
                 assert_eq!(
-                    flat.maintenance_phase(slice.held, slice.round, Fast),
+                    slice.round.phase(flat, slice.held, Fast),
                     Ok(CarePhase::Quiescent { after: slice.after })
                 );
             }
@@ -3995,7 +3968,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
             (&target_flat, write, next[1]),
         ] {
             assert_eq!(
-                flat.maintenance_phase(slice.held, slice.round, Fast),
+                slice.round.phase(flat, slice.held, Fast),
                 Ok(CarePhase::Accessing { access })
             );
         }
@@ -4012,7 +3985,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
             (&target_flat, write, next[1]),
         ] {
             assert_eq!(
-                flat.maintenance_phase(slice.held, slice.round, Fast),
+                slice.round.phase(flat, slice.held, Fast),
                 Ok(CarePhase::Synchronizing {
                     after: Some(access)
                 })
@@ -4022,24 +3995,24 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         read.after = Some(next[0]);
         write.after = Some(next[1]);
         assert_eq!(
-            unsafe { target_flat.advance_maintenance(to, write_round, Fast) },
+            unsafe { write_round.advance(&target_flat, to, Fast) },
             Ok(CarePhase::Quiescent { after: write.after })
         );
         // The new quiet boundary supersedes the prior completed operation.
         // Rejecting its stale exit must preserve the active request and gate.
         assert_eq!(
-            target_flat.open_maintained(
+            target_ticket.open(
+                &target_flat,
                 to,
                 write_round,
                 Some(ids[1]),
-                target_ticket,
                 target_control,
-                Fast,
+                Fast
             ),
             Err(hold::Error::Cell(CellError::Access))
         );
         assert_eq!(
-            target_flat.maintenance_phase(to, write_round, Fast),
+            write_round.phase(&target_flat, to, Fast),
             Ok(CarePhase::Quiescent { after: write.after })
         );
     }
@@ -4088,20 +4061,21 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         ),
     ] {
         assert_eq!(
-            unsafe { flat.advance_maintenance(slice.held, slice.round, Fast) },
+            unsafe { slice.round.advance(flat, slice.held, Fast) },
             Ok(CarePhase::Quiescent { after: slice.after })
         );
-        flat.release_maintained(
-            slice.held,
-            slice.round,
-            slice.after,
-            ticket,
-            slice.control,
-            release,
-            returning,
-            Fast,
-        )
-        .unwrap();
+        ticket
+            .release(
+                flat,
+                slice.held,
+                slice.round,
+                slice.after,
+                slice.control,
+                release,
+                returning,
+                Fast,
+            )
+            .unwrap();
         assert_eq!(returning.observe(), Ok(Some(cell)));
         for (record, grant) in path.into_iter().rev() {
             grant.release().unwrap();

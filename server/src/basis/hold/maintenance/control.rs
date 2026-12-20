@@ -88,32 +88,6 @@ pub(crate) fn maintenance_successor(
 }
 
 impl Flat {
-    /// Bind an actual grouped holder to this Flat's retained founding issue.
-    /// Preparing or accepting bytes still checks the exact round and window
-    /// under the joint Turn. An observer cannot obtain this actuator.
-    pub fn recovery_maintenance_control(
-        &self,
-        holder: RecoveryHolding,
-        mode: TurnMode,
-    ) -> Result<CareControl, Error> {
-        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
-        let mut pins = [const { None }; RECEIPT_PINS];
-        let mut plan = workspace.plan_with_pins(&mut pins);
-        self.id.storage().plan(&mut plan);
-        holder.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            let issue = self.recovery_issue_locked(held)?;
-            let permit = holder.resolve(held, issue, self.id)?;
-            if !matches!(
-                permit.role(),
-                RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain
-            ) {
-                return Err(Error::Scope);
-            }
-            CareControl::recovery(held, self.id, holder, issue)
-        })?
-    }
-
     pub(in crate::basis) fn check_maintenance_access_locked(
         &self,
         held: &mut TurnAccess<'_>,
@@ -142,5 +116,33 @@ impl Flat {
                 self.check_recovery_maintenance_access_locked(held, expected, &holding, issue)
             }
         }
+    }
+}
+
+impl CareControl {
+    /// Bind an actual grouped holder to this Flat's retained founding issue.
+    /// Preparing or accepting bytes still checks the exact round and window
+    /// under the joint Turn. An observer cannot obtain this actuator.
+    pub fn resident(
+        flat: &Flat,
+        holder: RecoveryHolding,
+        mode: TurnMode,
+    ) -> Result<CareControl, Error> {
+        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
+        let mut pins = [const { None }; RECEIPT_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        flat.id.storage().plan(&mut plan);
+        holder.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            let issue = flat.recovery_issue_locked(held)?;
+            let permit = holder.resolve(held, issue, flat.id)?;
+            if !matches!(
+                permit.role(),
+                RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain
+            ) {
+                return Err(Error::Scope);
+            }
+            CareControl::recovery(held, flat.id, holder, issue)
+        })?
     }
 }

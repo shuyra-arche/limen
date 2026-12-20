@@ -3,9 +3,8 @@
 use crate::{
     basis::{
         cage::{self, CageOwner, LocalHandle, LocalReceive},
-        care::{CareRequest, CareRequestId},
+        care::{CareId, CareMode, CareRequest, CareRequestId},
         hold::{self, Flat, FlatIssuer, FlatPermit, HeldAt, PAIR_MAINTENANCE_TURNS},
-        material::{CareId, CareMode},
         pend::{self, DeliveryMode, HOLDING_PINS, HoldingAccess, Observe},
     },
     utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
@@ -56,74 +55,87 @@ impl From<TurnAcquireError> for Error {
     }
 }
 
-pub fn prepare_flat_maintenance(
-    source: (CageSource<'_>, LocalHandle),
-    flat: &Flat,
-    expected: HeldAt,
-    maintenance: CareMode,
-    successor: HoldingAccess<FlatPermit, Observe>,
-    request: &'static CareRequest,
-    mode: TurnMode,
-) -> Result<CareRequestId, Error> {
-    let source = HoldingSource::from(source).discover()?;
-    let original = flat.prepare_slot(expected)?;
-    let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();
-    let mut pins = [const { None }; 2 * HOLDING_PINS];
-    let mut plan = work.plan_with_pins(&mut pins);
-    original.plan(&mut plan);
-    source.plan(&mut plan)?;
-    successor.plan(&mut plan)?;
-    request.plan(&mut plan);
-    plan.acquire(mode, |held| {
-        let current = source.holding(held)?;
-        Ok(flat.offer_maintenance_held(original, held, maintenance, current, successor, request)?)
-    })?
+impl CareRequest {
+    pub fn prepare_from_cage(
+        &'static self,
+        source: (CageSource<'_>, LocalHandle),
+        flat: &Flat,
+        expected: HeldAt,
+        maintenance: CareMode,
+        successor: HoldingAccess<FlatPermit, Observe>,
+        mode: TurnMode,
+    ) -> Result<CareRequestId, Error> {
+        let source = HoldingSource::from(source).discover()?;
+        let original = flat.prepare_slot(expected)?;
+        let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        original.plan(&mut plan);
+        source.plan(&mut plan)?;
+        successor.plan(&mut plan)?;
+        self.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let current = source.holding(held)?;
+            Ok(flat.offer_maintenance_held(
+                original,
+                held,
+                maintenance,
+                current,
+                successor,
+                self,
+            )?)
+        })?
+    }
 }
 
-pub fn begin_flat_maintenance(
-    source: (CageSource<'_>, LocalHandle),
-    flat: &Flat,
-    expected: HeldAt,
-    ticket: CareRequestId,
-    mode: TurnMode,
-) -> Result<CareId, Error> {
-    let successor = hold::maintenance_successor(ticket)?;
-    let source = HoldingSource::from(source).discover()?;
-    let original = flat.prepare_slot(expected)?;
-    let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();
-    let mut pins = [const { None }; 2 * HOLDING_PINS];
-    let mut plan = work.plan_with_pins(&mut pins);
-    original.plan(&mut plan);
-    source.plan(&mut plan)?;
-    successor.plan(&mut plan)?;
-    ticket.plan(&mut plan);
-    plan.acquire(mode, |held| {
-        let current = source.holding(held)?;
-        Ok(flat.begin_maintenance_held(original, held, ticket, current, successor)?)
-    })?
+impl CareRequestId {
+    pub fn begin_from_cage(
+        self,
+        source: (CageSource<'_>, LocalHandle),
+        flat: &Flat,
+        expected: HeldAt,
+        mode: TurnMode,
+    ) -> Result<CareId, Error> {
+        let successor = hold::maintenance_successor(self)?;
+        let source = HoldingSource::from(source).discover()?;
+        let original = flat.prepare_slot(expected)?;
+        let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        original.plan(&mut plan);
+        source.plan(&mut plan)?;
+        successor.plan(&mut plan)?;
+        self.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let current = source.holding(held)?;
+            Ok(flat.begin_maintenance_held(original, held, self, current, successor)?)
+        })?
+    }
 }
 
-pub fn share_maintenance_to_cage<'a>(
-    issuer: &FlatIssuer,
-    flat: &Flat,
-    source: impl Into<HoldingSource<'a, FlatPermit>>,
-    owner: &CageOwner,
-    receive: LocalReceive,
-    mode: TurnMode,
-) -> Result<LocalHandle, Error> {
-    let delivery = owner.delivery(receive)?;
-    let source = source.into().discover()?;
-    let mut work = TurnWorkspace::<{ 1 + CAGE_AUTHORITY_TURNS + 1 }>::new();
-    let mut pins = [const { None }; HOLDING_PINS];
-    let mut plan = work.plan_with_pins(&mut pins);
-    issuer.plan_maintenance_delivery(flat, &mut plan);
-    source.plan_authority(&mut plan)?;
-    delivery.plan(&mut plan);
-    plan.acquire(mode, |held| {
-        let source = source.holding(held)?;
-        issuer.check_maintenance_delivery(flat, held, source)?;
-        Ok(delivery.deliver(held, source, DeliveryMode::Share)?)
-    })?
+impl FlatIssuer {
+    pub fn share_maintenance_to_cage<'a>(
+        &self,
+        flat: &Flat,
+        source: impl Into<HoldingSource<'a, FlatPermit>>,
+        owner: &CageOwner,
+        receive: LocalReceive,
+        mode: TurnMode,
+    ) -> Result<LocalHandle, Error> {
+        let delivery = owner.delivery(receive)?;
+        let source = source.into().discover()?;
+        let mut work = TurnWorkspace::<{ 1 + CAGE_AUTHORITY_TURNS + 1 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        self.plan_maintenance_delivery(flat, &mut plan);
+        source.plan_authority(&mut plan)?;
+        delivery.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let source = source.holding(held)?;
+            self.check_maintenance_delivery(flat, held, source)?;
+            Ok(delivery.deliver(held, source, DeliveryMode::Share)?)
+        })?
+    }
 }
 
 #[cfg(test)]

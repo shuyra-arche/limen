@@ -61,26 +61,6 @@ impl From<TurnAcquireError> for Error {
     }
 }
 
-pub fn share_reserve_to_cage<'a>(
-    issuer: &ReserveIssuer<'_, '_, '_>,
-    source: impl Into<HoldingSource<'a, NestReserve>>,
-    owner: &CageOwner,
-    receive: LocalReceive,
-    mode: TurnMode,
-) -> Result<LocalHandle, Error> {
-    ReserveDelivery::prepare(source, owner, receive)?.share(issuer, mode)
-}
-
-pub fn transfer_reserve_to_cage<'a>(
-    issuer: &ReserveIssuer<'_, '_, '_>,
-    source: impl Into<HoldingSource<'a, NestReserve>>,
-    owner: &CageOwner,
-    receive: LocalReceive,
-    mode: TurnMode,
-) -> Result<LocalHandle, Error> {
-    ReserveDelivery::prepare(source, owner, receive)?.transfer(issuer, mode)
-}
-
 /// An exact source and destination discovered for reservation delivery.
 /// It may outlive the current dispatch. Commit rechecks both positions,
 /// the exact live Unit and binding, and the Nest's native admission.
@@ -139,50 +119,73 @@ impl ReserveDelivery {
     }
 }
 
-/// Jointly publish a narrowed child from the actual record supply and
-/// install its first holding in the exact internal receiving slot.
-pub fn derive_reserve_to_cage(
-    issuer: &ReserveIssuer<'_, '_, '_>,
-    source: HoldingAccess<NestReserve>,
-    pool: &'static PendPool<NestReserve>,
-    owner: &CageOwner,
-    receive: LocalReceive,
-    window: NestRange,
-    mode: TurnMode,
-) -> Result<(LocalHandle, BranchRevoker), Error> {
-    let delivery = owner.delivery(receive)?;
-    let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS + 1 + 2 }>::new();
-    let mut pins = [const { None }; HOLDING_PINS];
-    let mut plan = workspace.plan_with_pins(&mut pins);
-    issuer.plan_reserve_issuer(&mut plan)?;
-    source.plan(&mut plan)?;
-    delivery.plan(&mut plan);
-    pool.plan_publication(&mut plan);
-    plan.acquire(mode, |held| {
-        issuer
-            .derive_reserve_delivery(held, source, pool, delivery, window)
-            .map_err(|error| match error {
-                mapping::Error::Cage(error) => Error::Cage(error),
-                other => Error::Nest(other),
-            })
-    })?
+impl ReserveIssuer<'_, '_, '_> {
+    pub fn share_to_cage<'a>(
+        &self,
+        source: impl Into<HoldingSource<'a, NestReserve>>,
+        owner: &CageOwner,
+        receive: LocalReceive,
+        mode: TurnMode,
+    ) -> Result<LocalHandle, Error> {
+        ReserveDelivery::prepare(source, owner, receive)?.share(self, mode)
+    }
+
+    pub fn transfer_to_cage<'a>(
+        &self,
+        source: impl Into<HoldingSource<'a, NestReserve>>,
+        owner: &CageOwner,
+        receive: LocalReceive,
+        mode: TurnMode,
+    ) -> Result<LocalHandle, Error> {
+        ReserveDelivery::prepare(source, owner, receive)?.transfer(self, mode)
+    }
+
+    /// Jointly publish a narrowed child from the actual record supply and
+    /// install its first holding in the exact internal receiving slot.
+    pub fn derive_to_cage(
+        &self,
+        source: HoldingAccess<NestReserve>,
+        pool: &'static PendPool<NestReserve>,
+        owner: &CageOwner,
+        receive: LocalReceive,
+        window: NestRange,
+        mode: TurnMode,
+    ) -> Result<(LocalHandle, BranchRevoker), Error> {
+        let delivery = owner.delivery(receive)?;
+        let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS + 1 + 2 }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        self.plan_reserve_issuer(&mut plan)?;
+        source.plan(&mut plan)?;
+        delivery.plan(&mut plan);
+        pool.plan_publication(&mut plan);
+        plan.acquire(mode, |held| {
+            self.derive_reserve_delivery(held, source, pool, delivery, window)
+                .map_err(|error| match error {
+                    mapping::Error::Cage(error) => Error::Cage(error),
+                    other => Error::Nest(other),
+                })
+        })?
+    }
 }
 
-pub fn reserve_nest_span(
-    source: (CageSource<'_>, LocalHandle),
-    nest: &mut crate::custody::internal::Custody<'_, '_>,
-    range: NestRange,
-    mode: TurnMode,
-) -> Result<SpanId, Error> {
-    nest.check_span_reservation(range)?;
-    let source = HoldingSource::from(source).discover()?;
-    let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS }>::new();
-    let mut pins = [const { None }; CAGE_HOLDING_TURNS];
-    let mut plan = work.plan_with_pins(&mut pins);
-    nest.plan_span_reservation(&mut plan);
-    source.plan(&mut plan)?;
-    plan.acquire(mode, |held| {
-        let grant = source.holding(held)?;
-        Ok(nest.reserve_span_held(held, range, grant)?)
-    })?
+impl crate::custody::internal::Custody<'_, '_> {
+    pub fn reserve_from_cage(
+        &mut self,
+        source: (CageSource<'_>, LocalHandle),
+        range: NestRange,
+        mode: TurnMode,
+    ) -> Result<SpanId, Error> {
+        self.check_span_reservation(range)?;
+        let source = HoldingSource::from(source).discover()?;
+        let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; CAGE_HOLDING_TURNS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        self.plan_span_reservation(&mut plan);
+        source.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            let grant = source.holding(held)?;
+            Ok(self.reserve_span_held(held, range, grant)?)
+        })?
+    }
 }

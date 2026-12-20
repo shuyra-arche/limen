@@ -14,14 +14,12 @@ use {
     crate::{
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-            care::{CareRequest, CareSlice, CareZero},
+            care::{CareMode, CarePhase, CareRequest, CareSlice, CareZero},
             hold::{
                 FlatPermit, FlatRetirement, FlatRight, FlatStorage, RetirementProgress,
                 SlotOperation, SlotRequest, SlotStorage,
             },
-            material::{
-                CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, grip,
-            },
+            material::{CellObject, CellPermit, CellReturn, CellStorage, grip},
             pend::{
                 HoldingSlot, RootSupply,
                 initial::{Initial as InitialPend, InitialSpend},
@@ -219,25 +217,24 @@ pub(in crate::basis::hold) fn boundaries()
     let current = grant(FlatRight::Maintain);
     let successor = grant(FlatRight::Maintain);
     let request = Box::leak(Box::new(CareRequest::new()));
-    let ticket = flat
-        .prepare_maintenance(
+    let ticket = request
+        .prepare(
+            &flat,
             held,
             CareMode::ReadWrite,
             current,
             successor.reference(),
-            request,
             Fast,
         )
         .unwrap();
-    flat.accept_maintenance(held, ticket, successor, Fast)
-        .unwrap();
-    let maintenance = flat.begin_maintenance(held, ticket, current, Fast).unwrap();
+    ticket.accept(&flat, held, successor, Fast).unwrap();
+    let maintenance = ticket.begin(&flat, held, current, Fast).unwrap();
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, maintenance, Fast) },
+        unsafe { maintenance.advance(&flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, maintenance, Fast) },
+        unsafe { maintenance.advance(&flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
     let before = Boundary {
@@ -285,24 +282,25 @@ pub(in crate::basis::hold) fn boundaries()
         ..before
     };
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, maintenance, Fast) },
+        unsafe { maintenance.advance(&flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: after.after })
     );
     // ContentIndex below deliberately tests retained historical identities.
     // Settle the generating Ordinary instance without keeping live authority.
     receiver.acknowledge(access).unwrap();
     let release = grant(FlatRight::Release);
-    flat.release_maintained(
-        held,
-        maintenance,
-        after.after,
-        ticket,
-        current,
-        release,
-        returning,
-        Fast,
-    )
-    .unwrap();
+    ticket
+        .release(
+            &flat,
+            held,
+            maintenance,
+            after.after,
+            current,
+            release,
+            returning,
+            Fast,
+        )
+        .unwrap();
     let crate::basis::care::CareRequestState::Done(released) = ticket.observe().unwrap() else {
         panic!("original maintenance result");
     };

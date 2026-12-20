@@ -11,7 +11,7 @@ use crate::{
         cage::{
             CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, consent::Revoker,
         },
-        care::{CareRequest, CareRequestState, CareResult, CareZero},
+        care::{CarePhase, CareRequest, CareRequestState, CareResult, CareZero},
         hold::{
             self, ContentConfirmation, ContentConfirmationReceipt, ContentEvidenceIssue,
             ContentEvidenceReceiver, ContentHistoryDiscovery, ContentStorage, Flat, FlatDelete,
@@ -20,7 +20,7 @@ use crate::{
             data::{Action, Boundary, DecisionState, Evidence, Spec},
         },
         material::{
-            CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
+            CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
             direct::ByteRequest, grip,
         },
         pend::{self, HoldingSlot, RootSupply},
@@ -234,7 +234,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         assert_eq!(returning.reservation(), Ok(Some(info.cell)));
         assert_eq!(ticket.observe(), Ok(CareRequestState::Active(round)));
         assert_eq!(
-            flat.maintenance_phase(held, round, Fast),
+            round.phase(&flat, held, Fast),
             Ok(CarePhase::Quiescent { after: None })
         );
         let direct = Box::leak(Box::new(ByteRequest::new()));
@@ -760,7 +760,7 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     let original = flat.inspect(page).unwrap().unwrap();
     assert_eq!(returning.reservation(), Ok(Some(original.cell)));
     assert_eq!(
-        flat.maintenance_phase(held, round, Fast),
+        round.phase(&flat, held, Fast),
         Ok(CarePhase::Quiescent { after: None })
     );
     published.revoke(Fast).unwrap();
@@ -1098,26 +1098,24 @@ fn resume_after_takeover(
     successor: &RecoveryHolding,
 ) {
     let request = Box::leak(Box::new(CareRequest::new()));
-    let ticket = flat
-        .prepare_resident_maintenance(held, current, successor.reference(), request, Fast)
+    let ticket = request
+        .prepare_resident(flat, held, current, successor.reference(), Fast)
         .unwrap();
-    flat.accept_resident_maintenance(held, ticket, successor, Fast)
-        .unwrap();
-    let maintenance = flat
-        .begin_resident_maintenance(held, ticket, current, Fast)
-        .unwrap();
+    ticket.accept_resident(flat, held, successor, Fast).unwrap();
+    let maintenance = ticket.begin_resident(flat, held, current, Fast).unwrap();
     assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
     assert_eq!(ticket.takeover_recorded(), Ok(false));
-    flat.takeover_resident_maintenance(held, maintenance, ticket, successor, Fast)
+    ticket
+        .takeover_resident(flat, held, maintenance, successor, Fast)
         .unwrap();
     assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
     assert_eq!(ticket.takeover_recorded(), Ok(true));
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, maintenance, Fast) },
+        unsafe { maintenance.advance(flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, maintenance, Fast) },
+        unsafe { maintenance.advance(flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
     let boundary = Boundary {
@@ -1135,8 +1133,8 @@ fn resume_after_takeover(
         .unwrap();
     assert_eq!(pending.state, DecisionState::Prepared);
     let active = ticket.observe().unwrap();
-    let admission = flat
-        .observe_quiescence(held, maintenance, None, Fast)
+    let admission = maintenance
+        .observe_quiescence(flat, held, None, Fast)
         .unwrap();
     assert_eq!(
         flat.open_content(
@@ -1150,7 +1148,7 @@ fn resume_after_takeover(
         Err(hold::Error::Scope)
     );
     assert_eq!(ticket.observe(), Ok(active));
-    assert!(flat.observe_quiescence(held, maintenance, None, Fast) == Ok(admission));
+    assert!(maintenance.observe_quiescence(flat, held, None, Fast) == Ok(admission));
     assert_eq!(
         flat.inspect_content(authority, confirmed.decision, Fast),
         Ok(pending)
@@ -1178,7 +1176,7 @@ fn resume_after_takeover(
     // The publication persists without an outstanding Cell Care. Acknowledging
     // its content history does not reattach or close the original round.
     assert_eq!(
-        flat.maintenance_phase(held, maintenance, Fast),
+        maintenance.phase(flat, held, Fast),
         Err(hold::Error::Cell(CellError::Scope))
     );
     assert_eq!(ticket.takeover_recorded(), Ok(true));
@@ -1214,34 +1212,33 @@ fn fulfill_preserve_and_refund(
         // preservation path after the ordinary actor's roles end.
         current.release().unwrap();
         release.release().unwrap();
-        flat.begin_resident_maintenance_for_delete(held, delete, successor, request, Fast)
+        request
+            .begin_for_delete(flat, held, delete, successor, Fast)
             .unwrap()
     } else {
-        let ticket = flat
-            .prepare_resident_maintenance(held, current, successor.reference(), request, Fast)
+        let ticket = request
+            .prepare_resident(flat, held, current, successor.reference(), Fast)
             .unwrap();
-        flat.accept_resident_maintenance(held, ticket, successor, Fast)
-            .unwrap();
-        let maintenance = flat
-            .begin_resident_maintenance(held, ticket, current, Fast)
-            .unwrap();
+        ticket.accept_resident(flat, held, successor, Fast).unwrap();
+        let maintenance = ticket.begin_resident(flat, held, current, Fast).unwrap();
         (ticket, maintenance)
     };
     if path == Preserve::Controlled {
-        flat.takeover_resident_maintenance(held, maintenance, ticket, successor, Fast)
+        ticket
+            .takeover_resident(flat, held, maintenance, successor, Fast)
             .unwrap();
         assert_eq!(ticket.takeover_recorded(), Ok(true));
         assert_eq!(
-            flat.takeover_resident_maintenance(held, maintenance, ticket, successor, Fast),
+            ticket.takeover_resident(flat, held, maintenance, successor, Fast),
             Err(hold::Error::Scope)
         );
     }
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, maintenance, Fast) },
+        unsafe { maintenance.advance(flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, maintenance, Fast) },
+        unsafe { maintenance.advance(flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
     let boundary = Boundary {
@@ -1261,10 +1258,7 @@ fn fulfill_preserve_and_refund(
         ));
         assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
         assert_eq!(
-            flat.retirement_maintenance(delete, Fast)
-                .unwrap()
-                .unwrap()
-                .request,
+            delete.maintenance(flat, Fast).unwrap().unwrap().request,
             ticket
         );
         return;
@@ -1300,10 +1294,7 @@ fn fulfill_preserve_and_refund(
         );
         assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
         assert_eq!(
-            flat.retirement_maintenance(delete, Fast)
-                .unwrap()
-                .unwrap()
-                .request,
+            delete.maintenance(flat, Fast).unwrap().unwrap().request,
             ticket
         );
         return;
@@ -1360,7 +1351,7 @@ fn fulfill_preserve_and_refund(
         assert_eq!(flat.inspect(held.start), Ok(Some(original)));
         assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
         successor.release().unwrap();
-        let original = flat.retirement_maintenance(delete, Fast).unwrap().unwrap();
+        let original = delete.maintenance(flat, Fast).unwrap().unwrap();
         assert_eq!(original.held, held);
         assert_eq!(original.round, maintenance);
         assert_eq!(original.request, ticket);

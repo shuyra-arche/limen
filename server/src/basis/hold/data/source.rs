@@ -11,6 +11,7 @@ use crate::basis::{
     cell::Slice,
     correspondence::PageWindow,
     hold::{Error, Flat, FlatId, HeldAt, TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    pager::Binding,
 };
 
 /// Acting source and selection grants for one immutable range of a Recoverable Flat.
@@ -123,7 +124,7 @@ impl ResidentPage<'_> {
 impl Flat {
     pub(in crate::basis) fn inspect_binding<R>(
         &self,
-        inspect: impl FnOnce(Option<&crate::basis::pager::Binding>) -> R,
+        inspect: impl FnOnce(Option<&Binding>) -> R,
     ) -> Result<R, Error> {
         self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
@@ -172,8 +173,30 @@ impl RecoveryWindow {
     pub(in crate::basis) fn binding<'a>(
         &self,
         held: &'a mut TurnAccess<'_>,
-    ) -> Result<&'a mut Option<crate::basis::pager::Binding>, Error> {
-        Ok(&mut self.locked(held)?.source_mut()?.binding)
+    ) -> Result<Option<&'a Binding>, Error> {
+        Ok(self.locked(held)?.source()?.binding.as_ref())
+    }
+
+    // Only the Pager can supply a Binding. Never expose a mutable position
+    // whose occupant could be taken or exchanged without naming it.
+    pub(in crate::basis) fn attach(&self, held: &mut TurnAccess<'_>, binding: Binding) {
+        let source = self
+            .locked(held)
+            .expect("preflighted Flat")
+            .source_mut()
+            .expect("original source");
+        assert!(source.binding.is_none());
+        source.binding = Some(binding);
+    }
+
+    pub(in crate::basis) fn detach(&self, held: &mut TurnAccess<'_>, original: Binding) {
+        let source = self
+            .locked(held)
+            .expect("checked Flat")
+            .source_mut()
+            .expect("original source");
+        assert!(source.binding.as_ref() == Some(&original));
+        source.binding = None;
     }
 
     pub(in crate::basis) fn prepare_roles(

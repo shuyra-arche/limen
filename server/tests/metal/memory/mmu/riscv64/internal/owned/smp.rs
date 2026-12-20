@@ -37,7 +37,7 @@ use {
             unit::{End, Lifecycle, Stacks, UnitRecord},
         },
         entry::boot::Boot,
-        span::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
+        span::{Error as DeliveryError, ReserveDelivery},
         utils::{
             allocator::treaty::pool::{self, GroupSlot, Pool, Retirement},
             sync::treaty::{
@@ -1089,7 +1089,9 @@ pub(super) fn check_unit_commit(
     }
     for order in 0..10 {
         let original = source.reserve().unwrap();
-        let handle = share_reserve_to_cage(issuer, holding, &source, original, Fast).unwrap();
+        let handle = issuer
+            .share_to_cage(holding, &source, original, Fast)
+            .unwrap();
         let receive = target.reserve().unwrap();
         issue(Work::Unit(UnitWork {
             deck,

@@ -27,9 +27,7 @@ use limen_server::basis::mapping::{DeckClose, DeckPermit, DeckPublication};
 use limen_server::basis::mapping::{DeckStorage, ViewStorage};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::holding::{CageSource, SourceError};
-use limen_server::span::{
-    Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
-};
+use limen_server::span::{Error as DeliveryError, ReserveDelivery};
 use metal::memory::mmu::internal::{Usage, map_leaf, read_private};
 use metal::model::{InternalAddress, InternalRange, PhysicalAddress, PhysicalRange};
 use metal::processor::treaty::{ProcessorId, RuntimeEntry};
@@ -182,8 +180,7 @@ fn close_probe() -> &'static CloseProbe {
 fn use_closing_space(current: &mut Current) -> u64 {
     let probe = close_probe();
     let source = current.cage_source().unwrap().unwrap();
-    let transfer = transfer_reserve_to_cage(
-        &probe.owner.borrow().reserve_issuer(),
+    let transfer = probe.owner.borrow().reserve_issuer().transfer_to_cage(
         (source, probe.handles[0]),
         &probe.peer,
         probe.peer_receive,
@@ -298,7 +295,7 @@ fn check_open_receipt_retirement(
         )
         .unwrap();
     let kept = space.reserve().unwrap();
-    let kept_handle = share_reserve_to_cage(issuer, holding, &space, kept, Fast).unwrap();
+    let kept_handle = issuer.share_to_cage(holding, &space, kept, Fast).unwrap();
     // Reuse a binding position while the shared Cage and its independent
     // owner-audience receipt stay open.
     for round in 0..5 {
@@ -329,7 +326,9 @@ fn check_open_receipt_retirement(
         )
         .unwrap();
         let [delivered, pending] = OPEN_RECEIPTS.acquire(|stored| stored.unwrap()).unwrap();
-        let installed = share_reserve_to_cage(issuer, holding, &space, delivered, Fast).unwrap();
+        let installed = issuer
+            .share_to_cage(holding, &space, delivered, Fast)
+            .unwrap();
         let before_end = ReserveDelivery::prepare(holding, &space, pending).unwrap();
         let before_reuse = ReserveDelivery::prepare(holding, &space, pending).unwrap();
         assert_eq!(cage.advance_receive_retirement(), Ok(false));
@@ -470,8 +469,10 @@ fn check_receipt_retirement(
                 Fast,
             )
             .unwrap();
-        let kept_handle = share_reserve_to_cage(issuer, holding, &space, kept, Fast).unwrap();
-        share_reserve_to_cage(issuer, holding, &space, delivered, Fast).unwrap();
+        let kept_handle = issuer.share_to_cage(holding, &space, kept, Fast).unwrap();
+        issuer
+            .share_to_cage(holding, &space, delivered, Fast)
+            .unwrap();
         holding.release().unwrap();
         assert_eq!(
             space.receipts().result(delivered),
@@ -1070,8 +1071,11 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         )
         .unwrap();
     let receipts = core::array::from_fn(|_| space.reserve().unwrap());
-    let handles = receipts
-        .map(|receive| share_reserve_to_cage(&issuer, holding, &space, receive, Fast).unwrap());
+    let handles = receipts.map(|receive| {
+        issuer
+            .share_to_cage(holding, &space, receive, Fast)
+            .unwrap()
+    });
     let pending = space.reserve().unwrap();
     let probe = unsafe {
         limen_server::cross::founding::create_local(
@@ -1111,7 +1115,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         Err(FoundingError::Cage(cage::Error::Shutting))
     );
     assert_eq!(
-        share_reserve_to_cage(&issuer, holding, &space, pending, Fast),
+        issuer.share_to_cage(holding, &space, pending, Fast),
         Err(DeliveryError::Cage(cage::Error::Shutting))
     );
     holding.release().unwrap();

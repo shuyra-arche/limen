@@ -15,6 +15,7 @@ use crate::{
 
 /// The prepaid return address is stored beside the original content issue.
 /// Only the Pager can interpret the key or bind it to the two grant records.
+#[derive(PartialEq, Eq)]
 pub(in crate::basis) struct Binding(Key<NestId>);
 
 impl Binding {
@@ -52,9 +53,7 @@ impl RecoveryWindow {
     ) -> Result<[RegisteredUse; 2], hold::Error> {
         let [source, select] = self.prepare_roles(held, span.use_target())?;
         PreparedUse::check_group(held, [span_use, &source, &select].into_iter())?;
-        let binding = self.binding(held).expect("preflighted Flat");
-        assert!(binding.is_none());
-        *binding = Some(Binding::new(span));
+        self.attach(held, Binding::new(span));
         Ok([source.publish(held), select.publish(held)])
     }
 
@@ -64,9 +63,7 @@ impl RecoveryWindow {
         nest: &NestStorage,
         span: SpanId,
     ) -> Result<(), hold::Error> {
-        if !span.names_storage(nest)
-            || self.binding(held)?.as_ref().map(Binding::original) != Some(span)
-        {
+        if !span.names_storage(nest) || self.binding(held)?.map(Binding::original) != Some(span) {
             return Err(hold::Error::Gone);
         }
         Ok(())
@@ -90,7 +87,7 @@ impl RecoveryWindow {
                 .unregister(held)
                 .expect("original source registration");
         }
-        *self.binding(held).expect("checked Flat") = None;
+        self.detach(held, Binding::new(span));
         Ok(())
     }
 }
@@ -106,6 +103,16 @@ impl Source {
 
     pub(in crate::basis::mapping) fn bound(&self) -> bool {
         self.0.pending().is_some()
+    }
+
+    // The Span can initialize an ordinary position. Only Pager can
+    // supply a live source or its final withdrawal.
+    pub(in crate::basis::mapping) fn advance(&mut self, next: Self) {
+        assert!(matches!(
+            (&self.0, &next.0),
+            (Outcome::Vacant, Outcome::Pending(_)) | (Outcome::Pending(_), Outcome::Ready(()))
+        ));
+        *self = next;
     }
 }
 
@@ -123,15 +130,12 @@ impl State {
     }
 
     pub(super) fn bind_source(&mut self, id: SpanId, position: Slot) {
-        let source = self.span_source_mut(id).expect("new Span");
-        assert!(matches!(source.0, Outcome::Vacant));
-        source.0 = Outcome::Pending(position);
+        self.advance_span_source(id, Source(Outcome::Pending(position)));
     }
 
     pub(super) fn withdraw_source(&mut self, id: SpanId, position: Slot) {
-        let source = self.span_source_mut(id).expect("original Span");
-        assert_eq!(source.0.pending(), Some(&position));
-        source.0.resolve(());
+        assert_eq!(self.bound_source(id), Ok(position));
+        self.advance_span_source(id, Source(Outcome::Ready(())));
     }
 }
 

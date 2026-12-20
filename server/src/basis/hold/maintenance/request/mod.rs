@@ -2,7 +2,8 @@
 
 use crate::{
     basis::{
-        material::{CareId, CareMode, CarePhase, CellLocator, grip},
+        care::{CareId, CareMode, CarePhase},
+        material::{CellLocator, grip},
         pend::HoldingIdentity,
     },
     utils::{
@@ -153,7 +154,7 @@ impl CareRequestId {
         request.read(self.generation()).ok_or(Error::Scope)
     }
 
-    pub(super) fn accept(
+    pub(super) fn consent(
         self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
@@ -298,42 +299,37 @@ impl CareRequestId {
     }
 }
 
-impl Flat {
-    pub fn maintenance_phase(
-        &self,
-        expected: HeldAt,
-        id: CareId,
-        mode: TurnMode,
-    ) -> Result<CarePhase, Error> {
-        self.with_slot(expected, mode, |held, cell| {
-            Ok(cell.maintenance_phase(held, id)?)
+impl CareId {
+    pub fn phase(self, flat: &Flat, expected: HeldAt, mode: TurnMode) -> Result<CarePhase, Error> {
+        flat.with_slot(expected, mode, |held, cell| {
+            Ok(cell.maintenance_phase(held, self)?)
         })
     }
 
     /// Capture the Cell's exact round through the original Slot.
     pub fn observe_quiescence(
-        &self,
+        self,
+        flat: &Flat,
         expected: HeldAt,
-        id: CareId,
         after: Option<grip::Id>,
         mode: TurnMode,
-    ) -> Result<crate::basis::material::CareObservation, Error> {
-        self.with_slot(expected, mode, |held, cell| {
-            Ok(cell.quiescence_observation(held, id, after)?)
+    ) -> Result<crate::basis::care::CareObservation, Error> {
+        flat.with_slot(expected, mode, |held, cell| {
+            Ok(cell.quiescence_observation(held, self, after)?)
         })
     }
 
     /// Reacquire the single original Draining cursor, including after
     /// the discovery worker was interrupted. No new access is issued.
-    pub fn maintenance_accesses(
-        &self,
+    pub fn accesses(
+        self,
+        flat: &Flat,
         expected: HeldAt,
-        id: CareId,
         mode: TurnMode,
     ) -> Result<grip::Scan, Error> {
-        self.with_slot(expected, mode, |held, cell| {
-            cell.maintenance_phase(held, id)?;
-            Ok(grip::Scan::maintaining(id, cell.slot(), held)?)
+        flat.with_slot(expected, mode, |held, cell| {
+            cell.maintenance_phase(held, self)?;
+            Ok(grip::Scan::maintaining(self, cell.slot(), held)?)
         })
     }
 
@@ -348,16 +344,16 @@ impl Flat {
     /// the backing mapping valid. All previously accepted accesses must
     /// complete their own actual retirement contracts. A fence is not
     /// a substitute for those contracts or any required cache maintenance.
-    pub unsafe fn advance_maintenance(
-        &self,
+    pub unsafe fn advance(
+        self,
+        flat: &Flat,
         expected: HeldAt,
-        id: CareId,
         mode: TurnMode,
     ) -> Result<CarePhase, Error> {
-        let (phase, synchronize) = self.with_slot(expected, mode, |held, cell| {
-            let phase = cell.maintenance_phase(held, id)?;
+        let (phase, synchronize) = flat.with_slot(expected, mode, |held, cell| {
+            let phase = cell.maintenance_phase(held, self)?;
             if matches!(phase, CarePhase::Draining { .. }) {
-                return Ok((cell.advance_drain(held, id)?, false));
+                return Ok((cell.advance_drain(held, self)?, false));
             }
             Ok((phase, matches!(phase, CarePhase::Synchronizing { .. })))
         })?;
@@ -368,8 +364,8 @@ impl Flat {
             unreachable!("original visibility boundary");
         };
         synchronize_coherent();
-        self.with_slot(expected, mode, |held, cell| {
-            Ok(unsafe { cell.finish_synchronization(held, id, after) }?)
+        flat.with_slot(expected, mode, |held, cell| {
+            Ok(unsafe { cell.finish_synchronization(held, self, after) }?)
         })
     }
 }

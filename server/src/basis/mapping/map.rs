@@ -149,7 +149,6 @@ impl DeckId {
         check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
         transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> ControlFlow<Slot, Option<Slot>>,
     ) -> Result<ViewId, Error> {
-        let binding = self;
         let placement = source.span();
         let permit = source.permit();
         qualification.check_open(held)?;
@@ -157,21 +156,21 @@ impl DeckId {
             && !permit
                 .resolve(held)
                 .map_err(Error::Pend)?
-                .admits_project(binding)
+                .admits_project(self)
         {
             return Err(Error::Scope);
         }
-        let state = held.access(binding.state()).expect("original Nest");
-        let position = state.memo_position(binding, placement, range, source.resolution())?;
+        let state = held.access(self.state()).expect("original Nest");
+        let position = state.memo_position(self, placement, range, source.resolution())?;
         let bytes = input.slice().bytes;
         if bytes.length().get() != range.length().get() {
             return Err(Error::Scope);
         }
-        let id = state.prepare_memo(binding)?;
-        if custody.deck() != binding {
+        let id = state.prepare_memo(self)?;
+        if custody.deck() != self {
             return Err(Error::Scope);
         }
-        if state.custody_position(binding)? != Some(custody) {
+        if state.custody_position(self)? != Some(custody) {
             return Err(Error::Scope);
         }
         let span = match placement {
@@ -181,9 +180,9 @@ impl DeckId {
         if span != original_span {
             return Err(Error::Busy);
         }
-        let audience = audience(state, binding, qualification, input, pier)?;
+        let audience = audience(state, self, qualification, input, pier)?;
         let native = check(held)?;
-        source.check(binding, held, range, input)?;
+        source.check(self, held, range, input)?;
         let view = View::adopt(
             input,
             id,
@@ -194,7 +193,7 @@ impl DeckId {
             held,
             |held| transfer(native, id, held),
         )?;
-        held.access(binding.state())
+        held.access(self.state())
             .expect("original Nest")
             .publish_memo(position, placement, bytes.start(), id, view);
         if let Some(work) = source.resolution() {
@@ -220,8 +219,7 @@ impl DeckId {
         check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
         transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> ControlFlow<Slot, Option<Slot>>,
     ) -> Result<ViewId, Error> {
-        let binding = self;
-        if request.deck() != binding || custody.deck() != binding {
+        if request.deck() != self || custody.deck() != self {
             return Err(Error::Scope);
         }
         qualification.check_open(held)?;
@@ -229,8 +227,8 @@ impl DeckId {
         if !permit.admits_project(request.deck()) {
             return Err(Error::Scope);
         }
-        let state = held.access(binding.state()).expect("original Nest");
-        if state.custody_position(binding)? != Some(custody) {
+        let state = held.access(self.state()).expect("original Nest");
+        if state.custody_position(self)? != Some(custody) {
             return Err(Error::Scope);
         }
         let (current, id, span) = state.project_position(request)?;
@@ -245,9 +243,9 @@ impl DeckId {
             return Err(Error::Scope);
         }
         let recoverable = state.has_recoverable_contents(current.placement)?;
-        let audience = audience(state, binding, qualification, input, pier)?;
+        let audience = audience(state, self, qualification, input, pier)?;
         if recoverable {
-            let ceiling = binding
+            let ceiling = self
                 .locator()
                 .recovery_ceiling(request.memo(), held)?
                 .ok_or(Error::Shut)?;
@@ -275,7 +273,7 @@ impl DeckId {
             held,
             |held| transfer(native, id, held),
         )?;
-        held.access(binding.state())
+        held.access(self.state())
             .expect("original Nest")
             .link_view(id, view);
         if let Some(work) = resolution {

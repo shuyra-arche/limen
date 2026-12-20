@@ -81,81 +81,6 @@ impl Flat {
         plan.acquire(mode, |held| apply(original, held))?
     }
 
-    /// Prepay one exact request with a separate live successor root.
-    /// The successor must accept this specific offer before freeze.
-    pub fn prepare_maintenance(
-        &self,
-        expected: HeldAt,
-        maintenance: CareMode,
-        current: HoldingAccess<FlatPermit>,
-        successor: HoldingAccess<FlatPermit, Observe>,
-        request: &'static CareRequest,
-        mode: TurnMode,
-    ) -> Result<CareRequestId, Error> {
-        self.with_controllers(
-            expected,
-            current,
-            successor,
-            mode,
-            |plan| request.plan(plan),
-            |original, held| {
-                self.offer_maintenance_held(
-                    original,
-                    held,
-                    maintenance,
-                    current,
-                    successor,
-                    request,
-                )
-            },
-        )
-    }
-
-    pub fn accept_maintenance(
-        &self,
-        expected: HeldAt,
-        ticket: CareRequestId,
-        successor: HoldingAccess<FlatPermit>,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        self.ordinary_succession(expected, ticket, successor, None, mode)
-    }
-
-    /// Freeze one complete Slot only with its original accepted request
-    /// and both still-live roots. The Cell retains the drain independently.
-    pub fn begin_maintenance(
-        &self,
-        expected: HeldAt,
-        ticket: CareRequestId,
-        current: HoldingAccess<FlatPermit>,
-        mode: TurnMode,
-    ) -> Result<CareId, Error> {
-        let successor = control::maintenance_successor(ticket)?;
-        self.with_controllers(
-            expected,
-            current,
-            successor,
-            mode,
-            |plan| ticket.plan(plan),
-            |original, held| {
-                self.begin_maintenance_held(original, held, ticket, current, successor)
-            },
-        )
-    }
-
-    /// Consume the pre-accepted succession only when the original round
-    /// has no work in its exclusive access phase.
-    pub fn takeover_maintenance(
-        &self,
-        expected: HeldAt,
-        id: CareId,
-        ticket: CareRequestId,
-        successor: HoldingAccess<FlatPermit>,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        self.ordinary_succession(expected, ticket, successor, Some(id), mode)
-    }
-
     fn ordinary_succession(
         &self,
         expected: HeldAt,
@@ -183,29 +108,99 @@ impl Flat {
             },
         )
     }
+}
+
+impl CareRequest {
+    /// Prepay one exact request with a separate live successor root.
+    /// The successor must accept this specific offer before freeze.
+    pub fn prepare(
+        &'static self,
+        flat: &Flat,
+        expected: HeldAt,
+        maintenance: CareMode,
+        current: HoldingAccess<FlatPermit>,
+        successor: HoldingAccess<FlatPermit, Observe>,
+        mode: TurnMode,
+    ) -> Result<CareRequestId, Error> {
+        flat.with_controllers(
+            expected,
+            current,
+            successor,
+            mode,
+            |plan| self.plan(plan),
+            |original, held| {
+                flat.offer_maintenance_held(original, held, maintenance, current, successor, self)
+            },
+        )
+    }
+}
+
+impl CareRequestId {
+    pub fn accept(
+        self,
+        flat: &Flat,
+        expected: HeldAt,
+        successor: HoldingAccess<FlatPermit>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        flat.ordinary_succession(expected, self, successor, None, mode)
+    }
+
+    /// Freeze one complete Slot only with its original accepted request
+    /// and both still-live roots. The Cell retains the drain independently.
+    pub fn begin(
+        self,
+        flat: &Flat,
+        expected: HeldAt,
+        current: HoldingAccess<FlatPermit>,
+        mode: TurnMode,
+    ) -> Result<CareId, Error> {
+        let successor = control::maintenance_successor(self)?;
+        flat.with_controllers(
+            expected,
+            current,
+            successor,
+            mode,
+            |plan| self.plan(plan),
+            |original, held| flat.begin_maintenance_held(original, held, self, current, successor),
+        )
+    }
+
+    /// Consume the pre-accepted succession only when the original round
+    /// has no work in its exclusive access phase.
+    pub fn takeover(
+        self,
+        flat: &Flat,
+        expected: HeldAt,
+        id: CareId,
+        successor: HoldingAccess<FlatPermit>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        flat.ordinary_succession(expected, self, successor, Some(id), mode)
+    }
 
     /// Reopen only the original synchronized round on the exact live
     /// Slot in an Open Flat. Existing grants are not reissued.
-    pub fn open_maintained(
-        &self,
+    pub fn open(
+        self,
+        flat: &Flat,
         expected: HeldAt,
         id: CareId,
         after: Option<grip::Id>,
-        ticket: CareRequestId,
         current: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_slot_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
+        flat.with_slot_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
             expected,
             mode,
             |plan| {
-                ticket.plan(plan);
+                self.plan(plan);
                 current.plan(plan)?;
                 Ok(())
             },
             |held, cell| {
-                self.locked(held)?.admit_ordinary()?;
-                let exit = self.check_controlled_exit(
+                flat.locked(held)?.admit_ordinary()?;
+                let exit = flat.check_controlled_exit(
                     held,
                     cell,
                     Boundary {
@@ -213,12 +208,12 @@ impl Flat {
                         maintenance: id,
                         after,
                     },
-                    ticket,
+                    self,
                     current.into(),
                     CareResult::Opened,
                 )?;
-                Self::commit_cell_exit(held, cell, &exit)?;
-                self.finish_open(held, exit);
+                Flat::commit_cell_exit(held, cell, &exit)?;
+                flat.finish_open(held, exit);
                 Ok(())
             },
         )
@@ -227,33 +222,33 @@ impl Flat {
     /// Release this exact synchronized round to the original prepaid
     /// return owner. An already Shutting Flat can use this exit without
     /// reopening ordinary admission.
-    pub fn release_maintained(
-        &self,
+    pub fn release(
+        self,
+        flat: &Flat,
         expected: HeldAt,
         id: CareId,
         after: Option<grip::Id>,
-        ticket: CareRequestId,
         current: HoldingAccess<FlatPermit>,
         release: HoldingAccess<FlatPermit>,
         receiver: &'static CellReturn,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_slot_plan::<{ 4 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
+        flat.with_slot_plan::<{ 4 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
             expected,
             mode,
             |plan| {
-                ticket.plan(plan);
+                self.plan(plan);
                 current.plan(plan)?;
                 release.plan(plan)?;
                 receiver.plan(plan);
                 Ok(())
             },
             |held, cell| {
-                self.locked(held)?.check_ordinary()?;
-                self.check_right(held, expected, release.reference(), FlatRight::Release)?;
-                let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
+                flat.locked(held)?.check_ordinary()?;
+                flat.check_right(held, expected, release.reference(), FlatRight::Release)?;
+                let prepaid = flat.locked(held)?.original(expected)?.cell.prepaid_return();
                 receiver.check_disposition(held, cell.id(), prepaid)?;
-                let exit = self.check_controlled_exit(
+                let exit = flat.check_controlled_exit(
                     held,
                     cell,
                     Boundary {
@@ -261,12 +256,12 @@ impl Flat {
                         maintenance: id,
                         after,
                     },
-                    ticket,
+                    self,
                     current.into(),
                     CareResult::Released,
                 )?;
-                Self::commit_cell_exit(held, cell, &exit)?;
-                let disposition = self.consume_maintained(held, exit, None);
+                Flat::commit_cell_exit(held, cell, &exit)?;
+                let disposition = flat.consume_maintained(held, exit, None);
                 receiver.receive_disposition(held, disposition);
                 Ok(())
             },

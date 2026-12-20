@@ -6,13 +6,10 @@ use super::{
 };
 use crate::basis::{
     cage::consent::IssueId,
+    care::{CareId, CarePhase},
     hold::{TurnAccess, TurnScope},
-    material::CarePhase,
 };
-use crate::{
-    basis::material::{CareId, grip},
-    utils::identity::treaty::Key,
-};
+use crate::{basis::material::grip, utils::identity::treaty::Key};
 use core::num::NonZeroU64;
 use limen_treaty::model::PageOffset;
 

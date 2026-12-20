@@ -143,7 +143,7 @@ impl Fill<'_> {
         let cell = original.cell;
         assert_eq!(original.physical, candidate_ram);
         assert_eq!(
-            flat.maintenance_phase(held, round, Fast),
+            round.phase(&flat, held, Fast),
             Ok(CarePhase::Quiescent { after: None })
         );
         assert!(matches!(

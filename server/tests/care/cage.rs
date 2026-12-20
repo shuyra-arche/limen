@@ -13,7 +13,7 @@ use {
     metal::model::{PageCount, PageSize},
 };
 
-use super::{Error, TurnMode, share_maintenance_to_cage};
+use super::{Error, TurnMode};
 
 #[test]
 fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
@@ -141,11 +141,13 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     let receipts = owner.receipts();
     let receive = owner.reserve().unwrap();
     assert_eq!(
-        share_maintenance_to_cage(&issuer, &flat, release, &owner, receive, mode),
+        issuer.share_maintenance_to_cage(&flat, release, &owner, receive, mode),
         Err(Error::Flat(crate::basis::hold::Error::Scope))
     );
     assert_eq!(receipts.result(receive), Ok(None));
-    let handle = share_maintenance_to_cage(&issuer, &flat, derived, &owner, receive, mode).unwrap();
+    let handle = issuer
+        .share_maintenance_to_cage(&flat, derived, &owner, receive, mode)
+        .unwrap();
     assert_eq!(receipts.result(receive), Ok(Some(handle)));
     receipts.forget(receive).unwrap();
     derived.release().unwrap();
@@ -153,7 +155,9 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     let second = owner.reserve().unwrap();
     revoker.revoke().unwrap();
     assert!(
-        share_maintenance_to_cage(&issuer, &flat, (cage, handle), &owner, second, mode).is_err()
+        issuer
+            .share_maintenance_to_cage(&flat, (cage, handle), &owner, second, mode)
+            .is_err()
     );
     assert_eq!(receipts.result(second), Ok(None));
     receipts.cancel(second).unwrap();

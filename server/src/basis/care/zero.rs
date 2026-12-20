@@ -4,7 +4,8 @@ use super::{CareControl, CareOutcome, CareReceiver, CareSlice, receiver::Operati
 use crate::basis::hold::{Error, Flat, HeldAt};
 use crate::{
     basis::{
-        material::{CareId, CellLocator, CellPermit, Rights, grip},
+        care::CareId,
+        material::{CellLocator, CellPermit, Rights, grip},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     utils::sync::treaty::{TurnAccess, TurnMode},

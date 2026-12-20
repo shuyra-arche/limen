@@ -143,9 +143,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
             .reclaim(Fast)
             .is_err()
     );
-    let receiver = flat
-        .maintenance_receiver(held, round, accesses[1], Fast)
-        .unwrap();
+    let receiver = round.receiver(&flat, held, accesses[1], Fast).unwrap();
     assert_eq!(
         receiver.recover(accesses[1], Fast),
         Err(hold::Error::Acquire(
@@ -168,7 +166,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
         (flat, held, round, accesses[1]),
     ] {
         assert_eq!(
-            unsafe { flat.advance_maintenance(held, round, Fast) },
+            unsafe { round.advance(&flat, held, Fast) },
             Ok(CarePhase::Quiescent {
                 after: Some(access)
             })
@@ -668,20 +666,21 @@ unsafe fn retire(
     returned.retire(Fast).unwrap();
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
-    let ticket = flat
-        .prepare_resident_maintenance(held, &fill.current, successor.reference(), &REQUEST, Fast)
+    let ticket = REQUEST
+        .prepare_resident(&flat, held, &fill.current, successor.reference(), Fast)
         .unwrap();
-    flat.accept_resident_maintenance(held, ticket, &successor, Fast)
+    ticket
+        .accept_resident(&flat, held, &successor, Fast)
         .unwrap();
-    let round = flat
-        .begin_resident_maintenance(held, ticket, &fill.current, Fast)
+    let round = ticket
+        .begin_resident(&flat, held, &fill.current, Fast)
         .unwrap();
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(&flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(&flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
     let boundary = Boundary {
