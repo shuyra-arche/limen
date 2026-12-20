@@ -158,7 +158,7 @@ RV64 guest checks. A test may exercise several parts of a single transaction.
 | `Memo` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/memo.rs#L171) | [struct](../../server/src/basis/nest/memo.rs#L131) | **State.** Multiple Deck Views can share one address. Keep the Memo after the first exits and stop projections when all are unloading. The first linked View supplies the Cell. Retain range, offset, membership, closure, unloading and receiver. | [H59] [H58] [H57] |
 | `ProjectGate` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/memo.rs#L183) | — | **Removed.** Explicit closure and the unloading subset stay on the Memo. Membership already yields how many Views can still serve. No separate gate dispatch remains. | [H59] [H58] [H57] |
 | `MemoStorage` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/memo.rs#L274) | [type](../../server/src/basis/nest/memo.rs#L228) | **Merged.** Use one supplied range entry per address relationship regardless of View count. Empty virtual address space consumes no proportional table. | [H51] [H44] |
-| `MemoIndex` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/memo.rs#L288) | — | **Removed.** Space stores Memo directly. Nest protection serializes conflicts and delivery. Use local keys only after verifying parent generation. | [H51] [H53] |
+| `MemoIndex` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/memo.rs#L288) | — | **Removed.** Lane stores Memo directly. Nest protection serializes conflicts and delivery. Use local keys only after verifying parent generation. | [H51] [H53] |
 
 ## Module root
 
@@ -251,7 +251,7 @@ RV64 guest checks. A test may exercise several parts of a single transaction.
 | Declaration | Before | After | Reason | Checks |
 | --- | --- | --- | --- | --- |
 | `Region` | [trait](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/region.rs#L16) | — | **Removed.** Position and range interfaces suffice. Nest verifies parentage. Span and Memo need no second issuance contract. | [H51] [H45] |
-| `Regions` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/region.rs#L20) | — | **Removed.** Both layers use Space and actual generational tables. Keep scan starts with the Nest or Span conducting that scan so a blocked item cannot stop later work. | [H51] [H44] |
+| `Regions` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/region.rs#L20) | — | **Removed.** Both layers use Lane and actual generational tables. Keep scan starts with the Nest or Span conducting that scan so a blocked item cannot stop later work. | [H51] [H44] |
 
 ## `span`
 

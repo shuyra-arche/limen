@@ -16,15 +16,15 @@ The following describes the Rust implementation.
 ## Coordinates, identity and storage
 
 - `flat/slot/index.rs`, `nest/span.rs` and `nest/memo.rs` use the same
-  `Space` for disjoint half-open intervals. It owns the generation table
+  `Lane` for disjoint half-open intervals. It owns the generation table
   and tree. A Flat uses pages. The two Nest layers use bytes. Each layer
   checks overlap independently.
-- `flat/mod.rs` gets the Flat namespace from its Space. One key contains
+- `flat/mod.rs` gets the Flat namespace from its Lane. One key contains
   the Flat, position and generation. `HeldAt::flat()` projects that namespace.
   The start remains part of the exact input after removal. Construction
-  binds the space to the permanent FlatStorage and its issued generation.
+  binds the lane to the permanent FlatStorage and its issued generation.
   That position identifies the lock. The last generation remains in the
-  space after retirement. The initial supply can move before first issue.
+  lane after retirement. The initial supply can move before first issue.
 - Flat, request and decision identities share the opaque `Id`. A local
   decision keeps the content role when its enclosing Flat is implicit.
   An ordinary Slot key alone cannot stand for a content decision.

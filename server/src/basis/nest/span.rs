@@ -6,7 +6,7 @@ use crate::{
     basis::pend::{RegisteredUse, Registration},
     utils::{
         identity::treaty::{Key, Outcome, Slot},
-        index::space::{Insertion, Ranged, RegionStorage},
+        index::lane::{Insertion, Ranged, RegionStorage},
         sync::treaty::TurnAccess,
     },
 };

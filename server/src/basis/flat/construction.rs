@@ -104,7 +104,7 @@ impl FlatStorage {
         if CAPACITY == 0 {
             return Err(Error::Capacity);
         }
-        let slots = super::Space::new(None, storage).map_err(|_| Error::Capacity)?;
+        let slots = super::Lane::new(None, storage).map_err(|_| Error::Capacity)?;
         Ok(Self::with_state(State {
             instance: None,
             slots,

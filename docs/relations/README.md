@@ -6,6 +6,7 @@ and authority each operation actually needs to meet that rule.
 
 | Start here | What to check |
 | --- | --- |
+| [Memory ownership](memory.md) | Local checks, handoff boundaries and retained obligations |
 | [Flat declarations](flat.md) | 157 decisions on holdings, care, conversion, content and DELETE |
 | [Nest declarations](nest.md) | 162 decisions on addresses, projection, execution, recovery and delivery |
 | [Operations across owners](operations.md) | 68 groups from issuance through native return, with code and checks |

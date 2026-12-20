@@ -59,7 +59,7 @@ RV64 guest checks. A test may exercise several parts of a single transaction.
 | --- | --- | --- | --- | --- |
 | `SlotStorage` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/index.rs#L24) | [type](../../server/src/basis/flat/slot/index.rs#L21) | **Merged.** Use the supplied RegionStorage entries and tree links directly. One table defines the capacity. | [H03] |
 | `SlotInsertion` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/index.rs#L40) | [type](../../server/src/basis/flat/slot/index.rs#L25) | **Merged.** A Turn-local insertion path and next key suffice. Check total capacity before replacement and find the path again after deleting the inputs. | [H05] [H18] |
-| `SlotIndex` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/index.rs#L52) | — | **Removed.** Space handles containment and occupancy. A full table can merge in place. Splits need only net growth. The instance still limits cumulative issuance. | [H18] [H17] |
+| `SlotIndex` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/slot/index.rs#L52) | — | **Removed.** Lane handles containment and occupancy. A full table can merge in place. Splits need only net growth. The instance still limits cumulative issuance. | [H18] [H17] |
 
 ## `slot/reference`
 

@@ -18,7 +18,7 @@ pub(crate) mod view;
 use crate::basis::pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess, UseTarget};
 use crate::utils::{
     identity::treaty::{Key, LocalPosition},
-    index::space::Space,
+    index::lane::Lane,
     sync::treaty::{TurnLock, TurnMode, TurnWorkspace},
 };
 use limen_treaty::model::{NestAddress, NestRange};
@@ -123,8 +123,8 @@ pub struct NestStorage {
 /// Pending observations and requests may outlive the occupied entry.
 pub(crate) struct State {
     entry: LocalPosition<Option<Nest>>,
-    spans: Space<(), span::Span>,
-    memos: Space<(), memo::Memo>,
+    spans: Lane<(), span::Span>,
+    memos: Lane<(), memo::Memo>,
     span_after: NestAddress,
     memo_after: NestAddress,
     exclusions: &'static mut [Option<Exclusion>],
@@ -213,8 +213,8 @@ impl NestStorage {
         decks: &'static mut DeckStorage<C>,
         links: &'static mut LinkStorage<A>,
     ) -> Result<Self, Error> {
-        let spans = Space::new((), spans).map_err(|_| Error::Capacity)?;
-        let memos = Space::new((), memos).map_err(|_| Error::Capacity)?;
+        let spans = Lane::new((), spans).map_err(|_| Error::Capacity)?;
+        let memos = Lane::new((), memos).map_err(|_| Error::Capacity)?;
         let views = views.table(()).map_err(|_| Error::Capacity)?;
         let decks = Decks::new(decks, links)?;
         Ok(Self {

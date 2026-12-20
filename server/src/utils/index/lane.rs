@@ -1,5 +1,5 @@
-//! A single layer of nonoverlapping half-open ranges. The owner protects
-//! the layer and decides when an original record has settled enough to leave.
+//! One lane of disjoint half-open ranges. The owner protects
+//! the lane and decides when an original record has settled enough to leave.
 
 use super::{Insertion as TreeInsertion, Link, Tree};
 use crate::utils::identity::treaty::{Entry, GenerationTable, InitializeError, Key, Slot};
@@ -34,7 +34,7 @@ impl<T, const N: usize> Default for RegionStorage<T, N> {
     }
 }
 
-pub(crate) struct Space<Scope, T: 'static> {
+pub(crate) struct Lane<Scope, T: 'static> {
     records: GenerationTable<'static, Scope, T>,
     tree: Tree,
 }
@@ -62,7 +62,7 @@ fn compare<C: Copy + Ord>(range: Range<C>, existing: Range<C>) -> Ordering {
     }
 }
 
-impl<Scope: Copy + Eq, T: Ranged> Space<Scope, T> {
+impl<Scope: Copy + Eq, T: Ranged> Lane<Scope, T> {
     pub(crate) fn new<const N: usize>(
         scope: Scope,
         storage: &'static mut RegionStorage<T, N>,
@@ -89,7 +89,7 @@ impl<Scope: Copy + Eq, T: Ranged> Space<Scope, T> {
     }
 
     /// Edits to the original may change its obligations but must never
-    /// move its range while it occupies the layer.
+    /// move its range while it occupies the lane.
     pub(crate) fn get_mut(&mut self, key: Key<Scope>) -> Option<&mut T> {
         self.records.get_mut(key)
     }

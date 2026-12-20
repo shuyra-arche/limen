@@ -11,7 +11,7 @@ use super::{
 };
 use crate::utils::{
     identity::treaty::{Generation, Outcome},
-    index::space::Space,
+    index::lane::Lane,
     sync::treaty::{
         TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnScope, TurnWorkspace,
     },

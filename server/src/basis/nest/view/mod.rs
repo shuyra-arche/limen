@@ -316,7 +316,7 @@ impl View {
 pub(crate) struct ViewEdit<'a> {
     memo: &'a mut Memo,
     view: &'a mut View,
-    spans: &'a super::Space<(), super::span::Span>,
+    spans: &'a super::Lane<(), super::span::Span>,
     nest: NestId,
 }
 

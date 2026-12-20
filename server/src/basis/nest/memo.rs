@@ -9,8 +9,8 @@ use crate::{
     utils::{
         identity::treaty::Slot,
         index::{
+            lane::{Insertion, Ranged, RegionStorage},
             list::Members,
-            space::{Insertion, Ranged, RegionStorage},
         },
         sync::treaty::{TurnMode, TurnWorkspace},
     },

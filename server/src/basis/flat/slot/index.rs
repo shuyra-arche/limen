@@ -4,7 +4,7 @@ use limen_treaty::model::{PageOffset, PageRange};
 
 use crate::utils::{
     identity::treaty::{Generation, Key, ReserveError},
-    index::space::{Insertion, Ranged, RegionStorage, Space},
+    index::lane::{Insertion, Lane, Ranged, RegionStorage},
 };
 
 use super::super::{Error, FlatId, State, TurnScope, care::PreparedExit, data::SettledContent};
@@ -26,16 +26,16 @@ pub(in crate::basis::flat) type SlotInsertion<'held> =
     (Insertion<PageOffset>, Key<Option<FlatId>>, TurnScope<'held>);
 
 impl HeldAt {
-    fn in_space(self) -> Key<Option<FlatId>> {
+    fn in_lane(self) -> Key<Option<FlatId>> {
         self.key.local().in_scope(Some(self.flat()))
     }
 
     pub(in crate::basis::flat) fn lookup_mut(
         self,
-        slots: &mut Space<Option<FlatId>, SlotRecord>,
+        slots: &mut Lane<Option<FlatId>, SlotRecord>,
     ) -> Result<&mut SlotRecord, Error> {
         slots
-            .get_mut(self.in_space())
+            .get_mut(self.in_lane())
             .filter(|slot| slot.range.start() == self.start)
             .ok_or(Error::Gone)
     }
@@ -46,7 +46,7 @@ impl State {
         self.check_slot_scope(at)?;
         self.slots
             .records()
-            .get(at.in_space())
+            .get(at.in_lane())
             .filter(|slot| slot.range.start() == at.start)
             .ok_or(Error::Gone)
     }
@@ -195,7 +195,7 @@ impl State {
     }
 
     fn detach(&mut self, expected: HeldAt) -> Cell {
-        self.slots.remove(expected.in_space()).cell
+        self.slots.remove(expected.in_lane()).cell
     }
 }
 
