@@ -19,12 +19,36 @@ mod utils {
     pub(crate) use crate::index;
 }
 
+// Each issuer is otherwise empty. The negative cases are siblings of
+// that issuer, as they would be inside Basis in the real library.
 #[cfg(coordinate = "cell")]
-#[path = "../../src/basis/cell.rs"]
-mod cell;
+mod material {
+    #[path = "../../../src/basis/material/cell.rs"]
+    pub mod cell;
+}
 #[cfg(coordinate = "flat")]
-#[path = "../../src/basis/flat.rs"]
-mod flat;
+mod hold {
+    #[path = "../../../src/basis/hold/flat.rs"]
+    pub mod flat;
+}
 #[cfg(coordinate = "nest")]
-#[path = "../../src/basis/nest.rs"]
-mod nest;
+mod mapping {
+    #[path = "../../../src/basis/mapping/nest.rs"]
+    pub mod nest;
+}
+
+#[cfg(all(outside, coordinate = "cell"))]
+fn issue_cell() {
+    let _ = material::cell::CellId::at::<()>;
+}
+
+#[cfg(all(outside, coordinate = "flat"))]
+fn issue_holding() {
+    let _ = hold::flat::HeldAt::<usize>::at;
+    let _ = hold::flat::HeldAt::<usize>::local;
+}
+
+#[cfg(all(outside, coordinate = "nest"))]
+fn issue_address_layout() {
+    let _ = mapping::nest::Layout::new;
+}

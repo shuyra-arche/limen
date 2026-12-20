@@ -13,6 +13,7 @@ pub(crate) mod identity;
 mod map;
 pub(crate) use map::Placement;
 mod memo;
+pub mod nest;
 pub mod pager;
 mod qualification;
 mod span;
@@ -136,7 +137,7 @@ pub(crate) struct Nest {
     origin: super::pend::RootRef,
     // None delegates the window to the native root. Only that profile
     // can continue an existing reservation while Closing.
-    layout: super::nest::Layout,
+    layout: nest::Layout,
     pub(crate) phase: Phase,
 }
 impl Nest {

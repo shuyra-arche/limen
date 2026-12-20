@@ -57,5 +57,5 @@ pub struct Slice {
 }
 
 #[cfg(test)]
-#[path = "../../tests/basis/cell.rs"]
+#[path = "../../../tests/basis/material/cell.rs"]
 mod tests;

@@ -80,5 +80,5 @@ pub fn logical_address(address: metal::model::InternalAddress) -> NestAddress {
 }
 
 #[cfg(test)]
-#[path = "../../tests/basis/nest.rs"]
+#[path = "../../../tests/basis/mapping/nest.rs"]
 mod tests;

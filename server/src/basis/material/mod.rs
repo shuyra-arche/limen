@@ -17,10 +17,10 @@ use {
 
 use super::pend::{self, initial::Handle};
 
-use super::cell::CellId;
-use super::cell::{Cell, full_range};
 use crate::utils::identity::treaty::Location;
+use cell::{Cell, CellId, full_range};
 
+pub mod cell;
 mod general;
 use general::{GeneralRecord, GeneralStorage, Material as GeneralMaterial};
 pub mod table;

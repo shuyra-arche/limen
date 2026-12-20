@@ -21,6 +21,7 @@ use crate::utils::{
 
 mod authority;
 mod construction;
+pub mod flat;
 pub use construction::{FlatObject, FlatObjectSlot};
 pub(in crate::basis) mod maintenance;
 
@@ -145,7 +146,7 @@ pub type FlatStorage = storage::Position<State>;
 /// contains no borrow of mutable instance or SlotRecord storage.
 pub struct Flat {
     id: FlatId,
-    layout: super::flat::Layout,
+    layout: flat::Layout,
 }
 
 impl State {
@@ -250,7 +251,7 @@ impl Flat {
     fn bind(id: FlatId, pages: PageCount, granule: PageSize) -> Self {
         Self {
             id,
-            layout: super::flat::Layout::new(pages, granule),
+            layout: flat::Layout::new(pages, granule),
         }
     }
 

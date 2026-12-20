@@ -98,5 +98,5 @@ impl<S: Copy + Eq> HeldAt<S> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/basis/flat.rs"]
+#[path = "../../../tests/basis/hold/flat.rs"]
 mod tests;

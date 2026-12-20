@@ -19,10 +19,26 @@ trap 'rm -rf "$scratch"' EXIT
 # Only the common value crates and the owner's local helpers are visible.
 # Each compilation omits the other two coordinate modules entirely.
 for coordinate in cell flat nest; do
-    rustc --edition 2024 --crate-type lib --emit metadata --target "$target" \
+    fixture=(rustc --edition 2024 --crate-type lib --emit metadata --error-format json --target "$target" \
         -D warnings -C panic=abort --cfg "coordinate=\"$coordinate\"" \
         --extern "metal=$metal" --extern "limen_treaty=$treaty" \
-        "${dependencies[@]}" --out-dir "$scratch" server/tests/basis/coordinates.rs
+        "${dependencies[@]}" --out-dir "$scratch" server/tests/basis/coordinates.rs)
+    "${fixture[@]}"
+    case "$coordinate" in
+        cell) expected='["E0624"]' ;;
+        flat) expected='["E0624", "E0624"]' ;;
+        nest) expected='["E0603", "E0624"]' ;;
+    esac
+    if "${fixture[@]}" --cfg outside 2>"$scratch/coordinate.jsonl"; then
+        printf 'Unexpected access to private %s construction\n' "$coordinate" >&2
+        exit 1
+    fi
+    if ! jq -es --argjson expected "$expected" '
+        [.[] | select(.level == "error" and .code != null) | .code.code]
+        | sort == $expected' "$scratch/coordinate.jsonl" >/dev/null; then
+        cat "$scratch/coordinate.jsonl" >&2
+        exit 1
+    fi
 done
 
 compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format json
