@@ -16,7 +16,7 @@ use super::{
     Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, SlotObservation, TurnAccess,
     TurnMode, TurnPlan, TurnWorkspace,
 };
-use crate::basis::cell::{CareId, CellStorage, conversion, grip};
+use crate::basis::material::{CareId, CellStorage, conversion, grip};
 use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingIdentity};
 use crate::utils::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS};
 use crate::utils::identity::treaty::Key;

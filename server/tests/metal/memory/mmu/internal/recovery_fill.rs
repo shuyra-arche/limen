@@ -47,7 +47,7 @@ impl Fill<'_> {
             .reclaim(Fast)
             .unwrap();
         let request =
-            |deck| cell::grip::Spec::for_admitted(deck, self.qualification, Rights::READ_WRITE);
+            |deck| material::grip::Spec::for_admitted(deck, self.qualification, Rights::READ_WRITE);
         let (primary, _) = object
             .issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
@@ -150,10 +150,10 @@ impl Fill<'_> {
             object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
-                cell::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
+                material::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
                 Fast
             ),
-            Err(cell::Error::Shut)
+            Err(material::Error::Shut)
         ));
         assert_eq!(NATIVE_ACCESS.observe(), Ok(None));
 
@@ -225,7 +225,7 @@ impl Fill<'_> {
                 &select,
                 input.authority,
                 bytes,
-                cell::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
+                material::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
                 &NATIVE_ACCESS,
                 Fast
             )
@@ -249,10 +249,10 @@ impl Fill<'_> {
             object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
-                cell::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
+                material::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
                 Fast
             ),
-            Err(cell::Error::Shut)
+            Err(material::Error::Shut)
         ));
         flat.open_content(
             restore_boundary,

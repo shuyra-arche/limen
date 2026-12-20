@@ -2,7 +2,7 @@
 //! Compiled by the existing boot and resource compiler fixture.
 #[cfg(contract = "basis-room-roles")]
 use limen_server::basis::room;
-use limen_server::basis::{cage, care, cell, copy, flat, nest, sign, unit};
+use limen_server::basis::{cage, care, cell, copy, flat, material, nest, sign, unit};
 pub fn declaration(
     offer: flat::ContentEvidenceOffer,
 ) -> Result<(flat::FlatId, flat::data::Spec), limen_server::basis::pend::Error> {
@@ -68,12 +68,12 @@ pub fn manage_issuers(
     unit: &unit::PublishedUnit,
     queue: &copy::PublishedQueue<2>,
     fault: &nest::delivery::PublishedQueue,
-    control: &cell::direct::PublishedControl,
+    control: &material::direct::PublishedControl,
 ) {
     let _: &cage::Published<unit::UnitCustody> = unit.publication();
     let _: &cage::Published<copy::QueueOwner<2>> = queue.publication();
     let _: &cage::Published<nest::delivery::Owner> = fault.publication();
-    let _: &cage::Published<cell::direct::ControlOwner> = control.publication();
+    let _: &cage::Published<material::direct::ControlOwner> = control.publication();
 }
 
 #[cfg(contract = "basis-management")]
@@ -81,13 +81,13 @@ pub fn manage_as_issuer(
     unit: cage::Published<unit::UnitCustody>,
     queue: cage::Published<copy::QueueOwner<2>>,
     fault: cage::Published<nest::delivery::Owner>,
-    control: cage::Published<cell::direct::ControlOwner>,
+    control: cage::Published<material::direct::ControlOwner>,
     flat: cage::Published<flat::FlatObject>,
 ) {
     let _: unit::PublishedUnit = unit;
     let _: copy::PublishedQueue<2> = queue;
     let _: nest::delivery::PublishedQueue = fault;
-    let _: cell::direct::PublishedControl = control;
+    let _: material::direct::PublishedControl = control;
     let _: flat::FlatIssuer = flat;
 }
 
@@ -211,50 +211,50 @@ pub fn forge_observation(observation: nest::ViewObservation) {
 
 pub fn discovery(
     history: flat::ContentHistoryDiscovery,
-    access: cell::grip::Step,
+    access: material::grip::Step,
     record: limen_server::basis::pend::RecordDiscovery<flat::FlatPermit>,
 ) {
     if let flat::ContentHistoryDiscovery::Found(decision) = history {
         let _ = decision.id;
     }
-    if let cell::grip::Step::Found((consumer, id)) = access {
-        let _: (cell::grip::Consumer, cell::grip::Id) = (consumer, id);
+    if let material::grip::Step::Found((consumer, id)) = access {
+        let _: (material::grip::Consumer, material::grip::Id) = (consumer, id);
     }
     if let limen_server::basis::pend::RecordDiscovery::Found(issued) = record {
         let _ = issued.pend_id();
     }
 }
 
-pub fn observe_grip(palm: &cell::grip::Palm) -> Result<Option<cell::grip::Id>, cell::Error> {
+pub fn observe_grip(palm: &material::grip::Palm) -> Result<Option<material::grip::Id>, material::Error> {
     palm.observe()
 }
 
 #[cfg(contract = "basis-grip-fields")]
-pub fn extract_grip(palm: &cell::grip::Palm, id: cell::grip::Id) {
+pub fn extract_grip(palm: &material::grip::Palm, id: material::grip::Id) {
     let _ = palm.0;
     let _ = id.0;
 }
 
 #[cfg(contract = "basis-grip-hint")]
-pub fn discover_grip(palm: &'static cell::grip::Palm, id: cell::grip::Id) {
+pub fn discover_grip(palm: &'static material::grip::Palm, id: material::grip::Id) {
     let _ = palm.discover_access(id);
 }
 
 #[cfg(contract = "basis-grip-identity")]
-pub fn exchange_grip(id: cell::grip::Id, cell: cell::CellId) {
+pub fn exchange_grip(id: material::grip::Id, cell: cell::CellId) {
     let _: cell::CellId = id;
-    let _: cell::grip::Id = cell;
+    let _: material::grip::Id = cell;
 }
 
 #[cfg(contract = "basis-discovery")]
 pub fn exchange_discovery(
     history: flat::ContentHistoryDiscovery,
-    access: cell::grip::Step,
+    access: material::grip::Step,
     record: limen_server::basis::pend::RecordDiscovery<flat::FlatPermit>,
 ) {
     let _: flat::ContentHistoryDiscovery = access;
-    let _: cell::grip::Step = history;
-    let _: cell::grip::Step = record;
+    let _: material::grip::Step = history;
+    let _: material::grip::Step = record;
 }
 
 #[cfg(contract = "basis-cursor")]
@@ -292,7 +292,7 @@ pub fn original_issuer(slot: flat::SlotRequestId, care: care::CareRequestId) {
     let _ = care.generation();
 }
 
-pub const CELL: cell::grip::Pool<1> = cell::grip::Pool::new();
+pub const CELL: material::grip::Pool<1> = material::grip::Pool::new();
 pub const DECISIONS: flat::ContentStorage<1> = flat::ContentStorage::new();
 pub const SLOTS: flat::SlotStorage<1> = flat::SlotStorage::new();
 pub const SPANS: nest::SpanStorage<1> = nest::SpanStorage::new();
@@ -324,7 +324,7 @@ pub fn mixed_storage() {
     let _: nest::SpanStorage<1> = MEMOS;
     let _: flat::SlotStorage<1> = SPANS;
     let _: nest::MemberStorage<1> = DECKS;
-    let _: cell::grip::Pool<1> = DECISIONS;
+    let _: material::grip::Pool<1> = DECISIONS;
     let _: nest::ViewStorage<1> = MEMBERS;
     let _: nest::RecoveryStorage<1> = LINKS;
     let _: nest::RecoveryRequests<1> = SOURCES;

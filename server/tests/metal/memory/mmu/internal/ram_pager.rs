@@ -182,7 +182,7 @@ pub(super) fn start(
                 &fill.select,
                 physical,
                 fill.bytes,
-                cell::grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE),
+                material::grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE),
                 receiver,
                 Fast,
             )
@@ -526,7 +526,7 @@ fn publish(
             &fill.select,
             page.grants.peer,
             fill.bytes,
-            cell::grip::Spec::for_admitted(route.deck, route.qualification, Rights::READ),
+            material::grip::Spec::for_admitted(route.deck, route.qualification, Rights::READ),
             &RESTORED,
             Fast,
         )

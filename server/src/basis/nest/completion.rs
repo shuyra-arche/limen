@@ -3,7 +3,7 @@
 use limen_treaty::model::NestRange;
 
 use crate::{
-    basis::cell::grip,
+    basis::material::grip,
     utils::{
         identity::treaty::{Key, Outcome, Use},
         sync::treaty::{TurnAccess, TurnLock, TurnPlan},

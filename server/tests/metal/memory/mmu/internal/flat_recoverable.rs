@@ -11,10 +11,7 @@ use {
                 CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
                 consent::{ReceiveId, Receiver},
             },
-            cell::{
-                self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-                CellStorage, Rights, grip,
-            },
+            cell::{CellId}, material::{self, CareId, CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
             care::{CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice}, flat::{self, ContentConfirmation, ContentEvidenceIssue, ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase, Publication, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotOperation, SlotRequest, SlotResult, SlotStorage, data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec}},
             nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
             pend::{
@@ -229,7 +226,7 @@ unsafe fn drain(
     view: NativeView,
 ) {
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
-    let next = |cursor: &mut cell::grip::Scan| {
+    let next = |cursor: &mut material::grip::Scan| {
         for _ in 0..=3 {
             let result = cursor.advance(Fast);
             if result != Ok(grip::Step::More) {
@@ -551,7 +548,7 @@ unsafe fn prepare_stage(
     flat_authority::root(flat_supply, &publication, stage_hold.pend_id())
         .reclaim(Fast)
         .unwrap();
-    let request = cell::grip::Spec::for_admitted(
+    let request = material::grip::Spec::for_admitted(
         owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -932,7 +929,7 @@ pub(crate) unsafe fn check(
                 &select,
                 grants.primary,
                 bytes,
-                cell::grip::Spec::for_admitted(
+                material::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -1166,7 +1163,7 @@ pub(crate) unsafe fn check(
                     &select,
                     grants.primary,
                     bytes,
-                    cell::grip::Spec::for_admitted(
+                    material::grip::Spec::for_admitted(
                         owner.deck(),
                         owner.qualification().id(),
                         Rights::READ_WRITE,
@@ -1203,7 +1200,7 @@ pub(crate) unsafe fn check(
                     &select,
                     grants.primary,
                     bytes,
-                    cell::grip::Spec::for_admitted(
+                    material::grip::Spec::for_admitted(
                         terms.deck,
                         owner.qualification().id(),
                         Rights::READ,
@@ -1492,7 +1489,7 @@ pub(crate) unsafe fn check(
         .reclaim(Fast)
         .unwrap();
     let request =
-        cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
+        material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
     let (stage_physical, _) = stage_object
         .issue_access(RootSupply::new(supply, &STAGE_NATIVE), bytes, request, Fast)
         .unwrap();

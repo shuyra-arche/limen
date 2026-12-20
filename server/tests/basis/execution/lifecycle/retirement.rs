@@ -9,7 +9,7 @@ use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     limen_server::{
         basis::{
-            cell::CellPermit,
+            material::CellPermit,
             flat::FlatPermit,
             pend::{
                 Pend, PendPool,

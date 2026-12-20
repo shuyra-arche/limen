@@ -2,7 +2,7 @@
 
 use super::super::{Error, TurnAccess, TurnPlan};
 use super::{HeldAt, SlotRecord};
-use crate::basis::cell::CellLocator;
+use crate::basis::material::CellLocator;
 
 // A HeldAt already names the original storage. It neither grants nor
 // retains the Slot. Discovery and the joint Turn both recheck the key.

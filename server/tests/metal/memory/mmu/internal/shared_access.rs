@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
-    cell::{CellObject, CellPermit, grip},
+    material::{CellObject, CellPermit, grip},
 };
 
 #[path = "../../../../basis/ordinary_ram/allocation.rs"]

@@ -2,7 +2,7 @@
 //! acknowledge only the original effect and view.
 use super::{
     Editor, EffectPosition, Error, TableError, TranslationPhase, TurnMode, ViewId, ViewPhase,
-    ViewProgress, Work, cell, rights,
+    ViewProgress, Work, material, rights,
 };
 use crate::basis::nest::view::ViewEdit;
 
@@ -156,7 +156,7 @@ impl Editor<'_, '_, '_> {
                     return Err(Error::State);
                 }
                 if translation.phase() != TranslationPhase::Active {
-                    return Err(Error::Cell(cell::Error::Access));
+                    return Err(Error::Cell(material::Error::Access));
                 }
                 let physical = translation.physical();
                 let rights = rights(translation.access());
@@ -176,7 +176,7 @@ impl Editor<'_, '_, '_> {
         let (id, local) = ticket;
         let translation = self.work.retained(ticket)?;
         if translation.phase() != TranslationPhase::Removed {
-            return Err(Error::Cell(cell::Error::Access));
+            return Err(Error::Cell(material::Error::Access));
         }
         let result = self.binding.locator().settle_view(
             id,

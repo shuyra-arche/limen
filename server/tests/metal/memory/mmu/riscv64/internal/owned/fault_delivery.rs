@@ -400,7 +400,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                     range,
                     grant,
                     window,
-                    limen_server::basis::cell::Rights::READ_WRITE,
+                    limen_server::basis::material::Rights::READ_WRITE,
                     Fast,
                 )
             }
@@ -796,12 +796,12 @@ pub(super) fn check_user(
         (
             UserAccess::Read,
             expected,
-            limen_server::basis::cell::Rights::READ,
+            limen_server::basis::material::Rights::READ,
         ),
         (
             UserAccess::Write,
             0x746,
-            limen_server::basis::cell::Rights::WRITE,
+            limen_server::basis::material::Rights::WRITE,
         ),
     ] {
         smp::fault_work(Step::StartUser(peer.0, peer.1, span, access));

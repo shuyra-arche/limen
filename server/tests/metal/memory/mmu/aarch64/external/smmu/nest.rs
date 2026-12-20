@@ -1,6 +1,6 @@
 //! A Cell-backed Nest Context on the virt SMMUv3 and its original EDU stream.
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::basis::{cell::table::CellPage, nest::Qualification};
+use limen_server::basis::{material::table::CellPage, nest::Qualification};
 use metal::memory::access::treaty::command::CommandControl;
 use metal::memory::mmu::external::usage::controller::source::Route;
 use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
@@ -234,7 +234,7 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
     } else {
         use limen_server::cross::custody::external::{Provided, RootSlot};
         static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
-        static mut ROOT: RootSlot<limen_server::basis::cell::table::CellPage, Controller<'static>> =
+        static mut ROOT: RootSlot<limen_server::basis::material::table::CellPage, Controller<'static>> =
             RootSlot::new();
         let original = unsafe { (&mut *(&raw mut NATIVE)).write(controller) };
         let controller = Provided::new(original);

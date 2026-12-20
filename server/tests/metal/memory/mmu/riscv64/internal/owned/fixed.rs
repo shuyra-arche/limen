@@ -16,7 +16,7 @@ use metal::model::ByteOffset;
 use {
     limen_server::{
         basis::{
-            cell::{
+            material::{
                 self, CellObject, CellPermit, CellReturn, Rights,
                 direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit, PublishedControl},
                 grip,
@@ -190,7 +190,7 @@ fn seed_byte(
             grip::Spec::for_admitted(fixed.deck, QUALIFICATION.id(), Rights::READ_WRITE),
             Fast
         ),
-        Err(cell::Error::Occupied)
+        Err(material::Error::Occupied)
     );
     assert_eq!(INPUT.observe(), Ok(None));
     assert_eq!(DIRECT.advance(write, Fast), Ok(Outcome::Written));
@@ -204,7 +204,7 @@ fn map(
     physical: pend::HoldingAccess<CellPermit>,
 ) -> (
     nest::ViewId,
-    limen_server::basis::cell::grip::Id,
+    limen_server::basis::material::grip::Id,
     pend::BranchRevoker,
 ) {
     let Fixed {
@@ -397,7 +397,7 @@ fn withdraw(
     assert_eq!(RETIRE.observe(mapped_view.memo()), Ok(None));
     assert_eq!(
         DIRECT.submit_prepared(&BYTE_INPUT, read, byte_permit, Operation::Read, Fast),
-        Err(cell::Error::Occupied)
+        Err(material::Error::Occupied)
     );
     assert_eq!(BYTE_INPUT.observe(), Ok(Some(read)));
     unsafe { ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
@@ -429,7 +429,7 @@ fn retire(
     execution: &'static Resident,
     physical: pend::HoldingAccess<CellPermit>,
     mapped_view: nest::ViewId,
-    access: limen_server::basis::cell::grip::Id,
+    access: limen_server::basis::material::grip::Id,
     exclusion: nest::Exclusion,
 ) {
     let Fixed {
@@ -613,7 +613,7 @@ fn retire(
 fn map_neighbor(
     fixed: &Fixed<'_, '_>,
     physical: pend::HoldingAccess<CellPermit>,
-) -> (nest::ViewId, limen_server::basis::cell::grip::Id) {
+) -> (nest::ViewId, limen_server::basis::material::grip::Id) {
     static ADMIT: grip::Palm = grip::Palm::new();
     let bytes = ByteOffset::new(NEIGHBOR - START)
         .range(ByteLength::new(1))
@@ -666,7 +666,7 @@ fn settle_neighbor(
     fixed: &Fixed<'_, '_>,
     execution: &'static Resident,
     mapped_view: nest::ViewId,
-    access: limen_server::basis::cell::grip::Id,
+    access: limen_server::basis::material::grip::Id,
 ) {
     static RECEIPT: nest::ViewRetirement = nest::ViewRetirement::new();
     let view = mapped_view;
@@ -777,7 +777,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     );
     assert_eq!(
         DIRECT.submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast),
-        Err(cell::Error::Occupied)
+        Err(material::Error::Occupied)
     );
     let unit = run(&fixed, execution);
     let exclusion = withdraw(
@@ -796,7 +796,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     // has a retained grant after the first projection has retired.
     assert_eq!(
         DIRECT.submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast),
-        Err(cell::Error::Occupied)
+        Err(material::Error::Occupied)
     );
     settle_neighbor(&fixed, execution, neighbor, neighbor_access);
     cell_access::root(supply, &input.object, neighbor_physical.pend_id())

@@ -1,7 +1,7 @@
 //! Delivery installs only the exact grants retained by the payload.
 
 use crate::{
-    basis::{cell::CellPermit, flat::FlatPermit, pend},
+    basis::{flat::FlatPermit, material::CellPermit, pend},
     utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 

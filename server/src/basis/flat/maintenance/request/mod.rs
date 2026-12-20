@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        cell::{CareId, CareMode, CarePhase, CellLocator, grip},
+        material::{CareId, CareMode, CarePhase, CellLocator, grip},
         pend::HoldingIdentity,
     },
     utils::{
@@ -317,7 +317,7 @@ impl Flat {
         id: CareId,
         after: Option<grip::Id>,
         mode: TurnMode,
-    ) -> Result<crate::basis::cell::CareObservation, Error> {
+    ) -> Result<crate::basis::material::CareObservation, Error> {
         self.with_slot(expected, mode, |held, cell| {
             Ok(cell.quiescence_observation(held, id, after)?)
         })

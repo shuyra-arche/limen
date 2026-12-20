@@ -185,7 +185,7 @@ fn minor(processor: usize, input: usize) -> ! {
 }
 
 struct Trip<'a, 'control> {
-    kernel: &'a mut Usage<'control, 'static, limen_server::basis::cell::table::CellPage>,
+    kernel: &'a mut Usage<'control, 'static, limen_server::basis::material::table::CellPage>,
     controls: Controls,
     target: u64,
 }

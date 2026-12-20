@@ -36,11 +36,12 @@ use {
 
 use crate::basis::{
     care::{CareRequest, CareRequestId},
-    cell::{CareId, CareMode, CellId},
+    cell::CellId,
     flat::{
         self, Flat, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt,
         SlotOperation, SlotRequest, SlotResult, SlotStorage,
     },
+    material::{CareId, CareMode},
     pend::{
         BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot,
         MAX_DEPTH, RootSupply,
@@ -93,7 +94,7 @@ fn slot_request() -> &'static SlotRequest {
 fn place_shared_cell(
     flat: &Flat,
     at: limen_treaty::model::PageOffset,
-    object: &crate::basis::cage::Published<crate::basis::cell::CellObject>,
+    object: &crate::basis::cage::Published<crate::basis::material::CellObject>,
     cell: CellId,
     hold: HoldingAccess<FlatPermit>,
 ) -> Result<HeldAt, flat::Error> {
@@ -943,7 +944,7 @@ fn table_page_spending_retains_its_origin_and_bounds() {
 fn ordinary_cell_spending_cannot_publish_a_table_page() {
     use {
         crate::{
-            basis::cell::{
+            basis::material::{
                 CellStorage,
                 table::{MaterialError, TableError, publish as publish_table_cell},
             },
@@ -1098,11 +1099,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
             care::{CareOutcome, CareReceiver, CareRequestState, CareResult, CareSlice, CareZero},
-            cell::{
+            flat::{self, Phase as FlatPhase},
+            material::{
                 CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError,
                 Rights, direct::ByteRequest, grip,
             },
-            flat::{self, Phase as FlatPhase},
         },
         utils::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
     };
@@ -2208,7 +2209,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
 fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocation() {
     use {
         crate::{
-            basis::cell::{
+            basis::material::{
                 CellStorage,
                 table::{MaterialError, TableError, publish as publish_table_cell},
             },
@@ -3466,11 +3467,11 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         care::CareSlice,
         care::{CareCopy, CareOutcome, CareReceiver},
-        cell::{
+        flat,
+        material::{
             CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
             derive_access, grip,
         },
-        flat,
     };
     use crate::utils::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose};
     use {
@@ -4192,7 +4193,7 @@ fn spending_window_is_rechecked_before_the_original_charge() {
 
 #[test]
 fn temporary_cell_borrow_ends_before_release_and_exact_reissue() {
-    use crate::basis::cell::{CellReturn, CellStorage, grip};
+    use crate::basis::material::{CellReturn, CellStorage, grip};
     let allowance = cell_allowance();
     let before = allowance.balance().unwrap();
     let slot = Box::leak(Box::new(

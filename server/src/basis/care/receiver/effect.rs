@@ -7,8 +7,8 @@ use core::sync::atomic::{
 use {
     crate::{
         basis::{
-            cell::{self, grip},
             flat::Error,
+            material::{self, grip},
         },
         utils::sync::treaty::TurnAcquireError,
     },
@@ -71,7 +71,7 @@ impl<const N: usize> Operation<N> {
             };
             let mut spans = [const { None }; N];
             for (span, access) in spans.iter_mut().zip(uses) {
-                *span = Some(access.bytes().ok_or(cell::Error::Scope)?);
+                *span = Some(access.bytes().ok_or(material::Error::Scope)?);
             }
             match self
                 .effect

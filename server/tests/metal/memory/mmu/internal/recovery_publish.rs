@@ -99,7 +99,7 @@ pub(super) fn check(
                         &select,
                         grants.peer,
                         bytes,
-                        cell::grip::Spec::for_admitted(
+                        material::grip::Spec::for_admitted(
                             deck,
                             owner.qualification().id(),
                             Rights::READ_WRITE,
@@ -249,7 +249,7 @@ fn check_user_retry(
                         &select,
                         grant,
                         bytes,
-                        cell::grip::Spec::for_admitted(
+                        material::grip::Spec::for_admitted(
                             peer.0,
                             owner.qualification().id(),
                             Rights::READ_WRITE,
@@ -402,7 +402,7 @@ fn check_user_publication(
                 &select,
                 grants.primary,
                 bytes,
-                cell::grip::Spec::for_admitted(
+                material::grip::Spec::for_admitted(
                     terms.deck,
                     owner.qualification().id(),
                     Rights::READ,
@@ -504,7 +504,7 @@ fn check_publication(
             &select,
             grants.primary,
             bytes,
-            cell::grip::Spec::for_admitted(terms.deck, qualification, Rights::READ_WRITE),
+            material::grip::Spec::for_admitted(terms.deck, qualification, Rights::READ_WRITE),
             slot,
             Fast,
         )
@@ -558,7 +558,7 @@ fn check_publication(
                     &select,
                     grants.peer,
                     bytes,
-                    cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
+                    material::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
                     &PEER_INPUT,
                     Fast,
                 )
@@ -610,7 +610,7 @@ fn check_publication(
                 &select,
                 grants.peer,
                 bytes,
-                cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
+                material::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
                 &PEER_INPUT,
                 Fast,
             )
@@ -732,7 +732,7 @@ fn check_publication(
                     &select,
                     grants.peer,
                     bytes,
-                    cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
+                    material::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
                     &FIRST_ON_PEER,
                     Fast,
                 )

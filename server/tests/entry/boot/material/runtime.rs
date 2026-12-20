@@ -513,7 +513,7 @@ fn loaded(unit: UnitId) -> Option<&'static mut Loaded> {
 }
 
 use limen_server::{
-    basis::{cell::CellPermit, nest::SpanId, pend::PendPool},
+    basis::{material::CellPermit, nest::SpanId, pend::PendPool},
     cross::custody::internal::Custody,
     units::arguments,
 };

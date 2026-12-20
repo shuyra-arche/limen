@@ -472,7 +472,7 @@ impl Fixture {
                 self.root,
                 {
                     static mut ROOT_SLOT: external::RootSlot<
-                        limen_server::basis::cell::table::CellPage,
+                        limen_server::basis::material::table::CellPage,
                         metal_riscv64::mmu::iommu::Controller<'static>,
                     > = external::RootSlot::new();
                     &mut *(&raw mut ROOT_SLOT)
@@ -510,7 +510,7 @@ impl Fixture {
                 self.root,
                 {
                     static mut ROOT_SLOT: external::RootSlot<
-                        limen_server::basis::cell::table::CellPage,
+                        limen_server::basis::material::table::CellPage,
                         metal_riscv64::mmu::iommu::Controller<'static>,
                     > = external::RootSlot::new();
                     &mut *(&raw mut ROOT_SLOT)
@@ -614,7 +614,7 @@ pub(super) fn check_binding(
             page.root,
             {
                 static mut ROOT_SLOT: external::RootSlot<
-                    limen_server::basis::cell::table::CellPage,
+                    limen_server::basis::material::table::CellPage,
                     metal_riscv64::mmu::iommu::Controller<'static>,
                 > = external::RootSlot::new();
                 &mut *(&raw mut ROOT_SLOT)

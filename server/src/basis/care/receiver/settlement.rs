@@ -4,8 +4,8 @@ use super::{
     Settlement, Use,
 };
 use crate::basis::{
-    cell::{CellLocator, care::usage, grip},
     flat::Error,
+    material::{CellLocator, care::usage, grip},
 };
 use crate::utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace};
 use core::sync::atomic::Ordering::Acquire;

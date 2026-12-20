@@ -3,7 +3,7 @@
 use {
     crate::{
         basis::{
-            cell::table::CellPage,
+            material::table::CellPage,
             nest::{
                 DeckId, Error, Qualification,
                 recovery::fault::{FaultTarget, access},

@@ -4,7 +4,7 @@ use crate::basis::care::CareReceiver;
 
 use crate::{
     basis::{
-        cell::{CareExit, CareId, CareMode, Cell, CellLocator, grip},
+        material::{CareExit, CareId, CareMode, CellLocator, Disposition, grip},
         pend::{HOLDING_TURNS, HoldingIdentity},
     },
     utils::sync::treaty::{TurnAccess, TurnMode},
@@ -207,7 +207,7 @@ impl Flat {
         self.prepare_exit(held, cell, boundary, ticket, result, |held| {
             cell.check_maintenance_control(held, boundary.maintenance, control.identity())
                 .map_err(|error| match error {
-                    crate::basis::cell::Error::Scope => Error::Scope,
+                    crate::basis::material::Error::Scope => Error::Scope,
                     other => other.into(),
                 })
         })
@@ -237,7 +237,7 @@ impl Flat {
         held: &mut TurnAccess<'held>,
         exit: PreparedExit<'held>,
         content: Option<super::data::SettledContent<'held>>,
-    ) -> Cell {
+    ) -> Disposition {
         let cell = self
             .locked(held)
             .expect("original Flat locked")

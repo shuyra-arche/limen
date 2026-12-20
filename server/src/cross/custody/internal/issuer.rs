@@ -5,8 +5,8 @@ use {
     crate::{
         basis::{
             cage::{Delivery, LocalHandle},
-            cell::table::CellPage,
             flat::RecoveryWindow,
+            material::table::CellPage,
             nest::{DeckId, Error, NestReserve, Qualification},
             pend::{
                 BranchRevoker, DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS,
@@ -50,7 +50,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
         window: &RecoveryWindow,
-        ceiling: crate::basis::cell::Rights,
+        ceiling: crate::basis::material::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
         let ranges = super::range(range);
@@ -247,7 +247,7 @@ impl super::Custody<'_, '_> {
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
         window: &RecoveryWindow,
-        ceiling: crate::basis::cell::Rights,
+        ceiling: crate::basis::material::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
@@ -292,7 +292,7 @@ impl super::Custody<'_, '_> {
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
         window: &RecoveryWindow,
-        ceiling: crate::basis::cell::Rights,
+        ceiling: crate::basis::material::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
         self.reserve_issuer()

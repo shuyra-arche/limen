@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::{
     cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-    cell::{CellObject, CellPermit, CellReturn, grip},
+    material::{CellObject, CellPermit, CellReturn, grip},
     nest::{
         self, DeckPermit, NestReserve, NestStorage, RecoveryAddress, RecoveryDecision,
         RecoveryInput,

@@ -2,8 +2,9 @@
 use super::{Custody, Editor, MAP_PINS, MAP_TURNS, Publish, view_leaf};
 use crate::{
     basis::{
-        cell::{self, grip, table::TableError},
+        cell,
         flat::{RecoveryWindow, ResidentPage},
+        material::{self, grip, table::TableError},
         nest::{Error, SpanId, ViewId},
     },
     utils::sync::treaty::{TurnMode, TurnWorkspace},
@@ -181,7 +182,7 @@ impl Editor<'_, '_, '_> {
                             || translation.access() != leaf
                             || translation.privilege() != privilege
                         {
-                            return Err(Error::Cell(cell::Error::Scope));
+                            return Err(Error::Cell(material::Error::Scope));
                         }
                         Ok(work)
                     },

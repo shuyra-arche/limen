@@ -173,7 +173,7 @@ impl NestLocator<'static> {
         self,
         id: MemoId,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
-    ) -> Result<Option<crate::basis::cell::Rights>, Error> {
+    ) -> Result<Option<crate::basis::material::Rights>, Error> {
         let state = held.access(self.state()).expect("original Nest");
         let map = state.memo(id)?;
         let Some(span) = map.placement(state, id.nest()) else {

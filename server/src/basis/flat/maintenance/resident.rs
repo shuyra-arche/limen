@@ -5,7 +5,7 @@ use limen_treaty::model::PageRange;
 use crate::{
     basis::{
         cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
-        cell::{CareId, CareMode, CellLocator},
+        material::{CareId, CareMode, CellLocator},
         pend::HoldingIdentity,
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan},

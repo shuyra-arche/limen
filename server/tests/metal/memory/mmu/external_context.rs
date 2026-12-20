@@ -12,7 +12,7 @@ use limen_server::cross::custody::external::{
 };
 use limen_server::{
     basis::{
-        cell::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
+        material::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
         nest::{
             self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, NestClose, NestId,
             NestStorage, Progress, SpanStorage, ViewProgress, ViewRetirement,
@@ -30,7 +30,7 @@ use metal::model::{
     ByteLength, ByteOffset, ExternalAddress, InternalAddress, PhysicalAddress, PhysicalRange,
 };
 use uefi::Status;
-use {limen_server::basis::cell::table::CellPage, metal::memory::mmu::external::table::Root};
+use {limen_server::basis::material::table::CellPage, metal::memory::mmu::external::table::Root};
 
 #[path = "../../../basis/ordinary_ram/authority.rs"]
 mod cell_authority;

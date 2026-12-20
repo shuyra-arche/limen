@@ -5,7 +5,7 @@ use super::*;
 use limen_server::basis::nest::{DeckClose, DeckPublication, ViewStorage};
 use limen_server::basis::{
     cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
-    cell::{CellId, CellObject, CellPermit, CellReturn, Rights, grip},
+    cell::{CellId}, material::{CellObject, CellPermit, CellReturn, Rights, grip},
     nest::{ViewId, ViewProgress},
     pend::HoldingAccess,
 };

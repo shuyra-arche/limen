@@ -2,7 +2,7 @@
 use limen_server::{
     basis::{
         cage::{ObjectProgress, ObjectSlot},
-        cell::direct::{ControlOwner, Permit, PublishedControl},
+        material::direct::{ControlOwner, Permit, PublishedControl},
         pend::{PendId, PendPool, RecordCursor, RecordDiscovery},
     },
     utils::sync::treaty::TurnMode::Fast,

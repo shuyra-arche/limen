@@ -3,8 +3,8 @@ use super::Error;
 use crate::{
     basis::{
         cage::PayloadResult,
-        cell::CellPermit,
         flat::{FlatPermit, HeldAt},
+        material::CellPermit,
         pend,
     },
     cross::holding::{CAGE_HOLDING_TURNS, CageSource, HoldingSource, SourceError},

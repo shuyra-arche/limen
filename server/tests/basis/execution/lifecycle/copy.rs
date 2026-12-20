@@ -5,7 +5,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, CageStorage, CopyReceive, Error as CageError},
-            cell::{CellPermit, CellStorage, grip},
+            material::{CellPermit, CellStorage, grip},
             copy::{
                 self, CloseProgress, Limits, MessageId, PayloadSlot, Permit, PullKey, PullOutcome,
                 PullSlot, QueueId, Rights,

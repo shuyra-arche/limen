@@ -6,11 +6,11 @@ use super::{
 };
 use crate::basis::{
     cage::consent::IssueId,
-    cell::CarePhase,
     flat::{TurnAccess, TurnScope},
+    material::CarePhase,
 };
 use crate::{
-    basis::cell::{CareId, grip},
+    basis::material::{CareId, grip},
     utils::identity::treaty::Key,
 };
 use core::num::NonZeroU64;

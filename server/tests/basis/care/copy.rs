@@ -28,7 +28,7 @@ impl super::Flat {
         self.with_slot(slot, super::TurnMode::Fast, |held, cell| {
             assert_eq!(
                 cell.check_maintenance_receiver(held, round, id, CareReceiver::Copy(other).id()),
-                Err(crate::basis::cell::Error::Scope),
+                Err(crate::basis::material::Error::Scope),
             );
             cell.check_maintenance_receiver(held, round, id, CareReceiver::Copy(original).id())?;
             Ok(())

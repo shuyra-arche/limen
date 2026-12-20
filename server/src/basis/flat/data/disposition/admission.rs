@@ -10,7 +10,7 @@ use crate::basis::flat::data::{
 use crate::basis::flat::{CareRequestId, Error, Flat, HeldAt, TurnAccess, TurnMode, TurnWorkspace};
 use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
-    cell::{CellLocator, CellPermit, grip},
+    material::{CellLocator, CellPermit, grip},
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 

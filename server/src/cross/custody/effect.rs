@@ -1,7 +1,7 @@
 //! Original native positions and the single edit retained across polls.
 use crate::{
     basis::{
-        cell::grip,
+        material::grip,
         nest::{Error, ViewId, view::EffectPosition},
     },
     utils::identity::treaty::{Outcome, Slot},

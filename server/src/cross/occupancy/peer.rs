@@ -4,7 +4,7 @@ use super::{Error, entry::OrdinaryEntry, prepared};
 use {
     crate::{
         basis::{
-            cell::table::CellPage,
+            material::table::CellPage,
             room::{Occupancy, Room},
         },
         cross::{

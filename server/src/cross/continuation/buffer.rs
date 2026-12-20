@@ -285,7 +285,7 @@ impl Current {
         use limen_treaty::model::NestAddress;
         use {
             crate::basis::{
-                cell::Rights,
+                material::Rights,
                 nest::view::{VIEW_PINS, VIEW_TURNS},
             },
             metal::memory::mmu::internal::{copy_view_word, user_buffer_word},

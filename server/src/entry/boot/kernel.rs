@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cage::{CageOwner, Published},
-        cell::table::CellPage,
+        material::table::CellPage,
         nest::{
             DeckClose, DeckPermit, DeckPublication, DeckStorage, Error, LinkStorage, MemoStorage,
             NestClose, NestDestination, NestOwner, NestStorage, SpanStorage, ViewStorage,

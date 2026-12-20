@@ -6,7 +6,7 @@ use super::{
 use {
     crate::{
         basis::{
-            cell::table::CellPage,
+            material::table::CellPage,
             nest::{DeckId, Error, Phase, Progress, Qualification},
         },
         utils::sync::treaty::{TurnMode, TurnWorkspace},

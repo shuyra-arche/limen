@@ -1268,7 +1268,7 @@ pub(super) fn reject_wrong_root(saved: UserContinuation) {
 
 pub(super) fn check_live_translation(active: &mut Usage<'_, '_, CellPage>, root: Context) {
     use {
-        limen_server::basis::cell::table::TableError,
+        limen_server::basis::material::table::TableError,
         metal::memory::mmu::{internal::TranslationPhase, treaty::Privilege},
     };
     let address = InternalAddress::new(DYNAMIC);

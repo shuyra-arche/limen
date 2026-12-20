@@ -4,8 +4,8 @@ use super::{
     FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, Successor, control,
 };
 use crate::basis::{
-    cell::{CellReturn, grip},
     flat::slot::reference::SlotPlan,
+    material::{CellReturn, grip},
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingIdentity, Observe},
 };
 use crate::utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};

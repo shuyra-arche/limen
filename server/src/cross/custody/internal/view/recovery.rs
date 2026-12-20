@@ -3,8 +3,8 @@ use limen_treaty::model::NestRange;
 use {
     crate::{
         basis::{
-            cell::grip,
             flat::RecoveryWindow,
+            material::grip,
             nest::{
                 DeckId, DeckPermit, Error, MemoId, RecoveryAttempt, RecoveryDecision,
                 RecoveryInput, SpanId, ViewId,

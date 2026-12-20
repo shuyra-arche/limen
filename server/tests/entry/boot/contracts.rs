@@ -175,22 +175,22 @@ pub fn forge_local_qualification(
 
 #[cfg(contract = "table-material-publication")]
 pub fn publish_unaccepted(
-    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
+    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::material::table::CellPage>,
     held: &mut limen_server::utils::sync::treaty::TurnAccess<'_>,
     id: metal::memory::mmu::table::TableId,
-    material: limen_server::basis::cell::table::PreparedPage,
+    material: limen_server::basis::material::table::PreparedPage,
 ) {
     // The material provider constructs the authorization under the joint Turn.
-    let forged = limen_server::basis::cell::table::PreparedPage { ..material };
+    let forged = limen_server::basis::material::table::PreparedPage { ..material };
     table.publish_preparation(held, id, forged);
 }
 
 #[cfg(contract = "table-preparation-move")]
 pub fn reuse_preparation(
-    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
+    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::material::table::CellPage>,
     held: &mut limen_server::utils::sync::treaty::TurnAccess<'_>,
     id: metal::memory::mmu::table::TableId,
-    material: limen_server::basis::cell::table::PreparedPage,
+    material: limen_server::basis::material::table::PreparedPage,
 ) {
     table.publish_preparation(held, id, material);
     table.publish_preparation(held, id, material);
@@ -198,10 +198,10 @@ pub fn reuse_preparation(
 
 #[cfg(contract = "table-private-material")]
 pub fn access_unchecked(
-    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
+    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::material::table::CellPage>,
     held: &mut limen_server::utils::sync::treaty::TurnAccess<'_>,
     id: metal::memory::mmu::table::TableId,
-    slot: &'static limen_server::basis::cell::CellStorage,
+    slot: &'static limen_server::basis::material::CellStorage,
 ) {
     let _ = table.private_material_in(id, slot, held);
 }
@@ -223,7 +223,7 @@ pub fn attach_native_switch(
 }
 
 #[cfg(contract = "cell-root-alias")]
-pub use limen_server::basis::cell::table::Usage;
+pub use limen_server::basis::material::table::Usage;
 
 #[cfg(contract = "flat-holding-plan")]
 pub fn expose_slot_plan(_: limen_server::basis::flat::slot::reference::SlotPlan) {}

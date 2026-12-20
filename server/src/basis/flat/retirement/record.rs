@@ -7,7 +7,7 @@ use super::super::{
 };
 use super::FlatReturn;
 use crate::{
-    basis::{cage::consent, cell::CellReturn},
+    basis::{cage::consent, material::CellReturn},
     utils::identity::treaty::Outcome,
 };
 

@@ -10,7 +10,7 @@ use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     limen_server::{
         basis::{
-            cell::{
+            material::{
                 CellStorage,
                 table::{CellPage, MaterialError, TableError, publish as publish_table_cell},
             },
@@ -238,13 +238,13 @@ pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: Physic
             assert_eq!(
                 table.prepare(node, Fast),
                 Err(TableError::Material(MaterialError::Cell(
-                    limen_server::basis::cell::Error::Shut
+                    limen_server::basis::material::Error::Shut
                 )))
             );
             assert_eq!(
                 table.accept(node, Fast),
                 Err(TableError::Material(MaterialError::Cell(
-                    limen_server::basis::cell::Error::Shut
+                    limen_server::basis::material::Error::Shut
                 )))
             );
             assert_eq!(table.material(node), Ok((cell, range)));

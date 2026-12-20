@@ -257,7 +257,7 @@ pub fn check_delivery(
     // A load cannot silently publish a write request. Both roles are
     // admissible on the source, so the refusal is specific to the report.
     let write = RecoveryAddress {
-        access: crate::basis::cell::Rights::WRITE,
+        access: crate::basis::material::Rights::WRITE,
         ..terms
     };
     assert_eq!(

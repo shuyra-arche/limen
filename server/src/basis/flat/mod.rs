@@ -6,7 +6,7 @@ use {
 };
 
 use super::{
-    cell::{self, Cell},
+    material::{self, Disposition},
     pend::{self, HoldingAccess},
 };
 use crate::utils::{
@@ -66,7 +66,7 @@ pub use identity::FlatId;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Acquire(TurnAcquireError),
-    Cell(cell::Error),
+    Cell(material::Error),
     Cage(super::cage::Error),
     Content(ContentError),
     Pend(pend::Error),
@@ -91,8 +91,8 @@ impl From<TurnAcquireError> for Error {
     }
 }
 
-impl From<cell::Error> for Error {
-    fn from(error: cell::Error) -> Self {
+impl From<material::Error> for Error {
+    fn from(error: material::Error) -> Self {
         Self::Cell(error)
     }
 }
@@ -228,7 +228,7 @@ impl State {
         &mut self,
         turn: TurnScope<'held>,
         insertion: SlotInsertion<'held>,
-        cell: Cell,
+        cell: Disposition,
     ) -> HeldAt {
         self.admit_ordinary().expect("preflighted ordinary Flat");
         self.publish_slot(turn, insertion, cell, None)
@@ -238,7 +238,7 @@ impl State {
         &mut self,
         turn: TurnScope<'held>,
         insertion: SlotInsertion<'held>,
-        cell: Cell,
+        cell: Disposition,
         request: CareRequestId,
     ) -> HeldAt {
         self.publish_slot(turn, insertion, cell, Some(request))

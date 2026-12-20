@@ -6,7 +6,8 @@ use limen_treaty::model::PageOffset;
 
 use crate::{
     basis::{
-        cell::{CellId, CellPublicationId, CellReturn},
+        cell::CellId,
+        material::{CellPublicationId, CellReturn},
         pend::{HoldingAccess, HoldingIdentity, Observe},
     },
     utils::{

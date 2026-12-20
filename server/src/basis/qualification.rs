@@ -20,7 +20,7 @@ pub(super) trait Seal<Permit>: sealed::Seal<Permit> {}
 impl<Permit, S: sealed::Seal<Permit>> Seal<Permit> for S {}
 
 impl sealed::Seal<super::cage::CageId> for super::cage::DeriveSeal {}
-impl sealed::Seal<super::cell::CellPermit> for super::cell::DeriveSeal {}
+impl sealed::Seal<super::material::CellPermit> for super::material::DeriveSeal {}
 impl sealed::Seal<super::copy::Permit> for super::copy::DeriveSeal {}
 impl sealed::Seal<super::flat::FlatPermit> for super::flat::DeriveSeal {}
 impl sealed::Seal<super::nest::NestReserve> for super::nest::DeriveSeal {}
@@ -40,8 +40,8 @@ pub(super) trait Issue<Permit>: sealed::Issue<Permit> {}
 impl<Permit, S: sealed::Issue<Permit>> Issue<Permit> for S {}
 
 impl sealed::Issue<super::cage::CageId> for super::cage::IssueSeal {}
-impl sealed::Issue<super::cell::CellPermit> for super::cell::IssueSeal {}
-impl sealed::Issue<super::cell::direct::Permit> for super::cell::direct::IssueSeal {}
+impl sealed::Issue<super::material::CellPermit> for super::material::IssueSeal {}
+impl sealed::Issue<super::material::direct::Permit> for super::material::direct::IssueSeal {}
 impl sealed::Issue<super::copy::Permit> for super::copy::IssueSeal {}
 impl sealed::Issue<super::flat::FlatPermit> for super::flat::IssueSeal {}
 impl sealed::Issue<super::nest::NestReserve> for super::nest::IssueSeal {}
@@ -105,7 +105,7 @@ impl sealed::Issue<super::flat::data::Spec> for super::flat::EvidenceIssueSeal {
 pub(super) trait Private<Permit>: sealed::Private<Permit> {}
 impl<Permit, S: sealed::Private<Permit>> Private<Permit> for S {}
 impl sealed::Private<super::flat::FlatPermit> for super::copy::PrivateSeal {}
-impl sealed::Private<super::cell::CellPermit> for super::copy::PrivateSeal {}
+impl sealed::Private<super::material::CellPermit> for super::copy::PrivateSeal {}
 
 // Copy's two-root Payload is one distinct receiving contract.
 pub(super) trait PayloadReceive: sealed::PayloadReceive {}

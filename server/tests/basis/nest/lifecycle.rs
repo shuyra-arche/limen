@@ -129,7 +129,7 @@ fn removing_the_first_view_keeps_the_next_admitted_member() {
 #[test]
 fn only_the_original_access_pair_can_change_a_protection_revision() {
     use super::revision::{check_change, successor};
-    use crate::basis::cell::Rights;
+    use crate::basis::material::Rights;
     use crate::basis::nest::Error;
     let read = Rights::READ;
     let write = Rights::READ_WRITE;

@@ -3,8 +3,8 @@ use super::recovery::{RecoveryAttempt, delivery};
 use super::{DeckId, Error, NestId, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
-        cell::Rights,
         flat::{FlatId, RecoveryWindow},
+        material::Rights,
         pend::{self, HoldingAccess},
     },
     utils::{

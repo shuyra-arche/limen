@@ -8,7 +8,7 @@ use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     crate::{
         basis::{
-            cell::{
+            material::{
                 CellStorage, Error as CellError,
                 table::{CellPage, MaterialError, publish},
             },

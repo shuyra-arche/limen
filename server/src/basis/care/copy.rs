@@ -7,7 +7,7 @@ use super::{
 use crate::basis::flat::{Error, Flat};
 use crate::{
     basis::{
-        cell::{CareId, CellLocator, Rights, grip},
+        material::{CareId, CellLocator, Rights, grip},
         pend::{HOLDING_PINS, HOLDING_TURNS},
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
@@ -87,7 +87,7 @@ impl CareCopy {
             side.physical
                 .authority
                 .plan(&mut plan)
-                .map_err(crate::basis::cell::Error::from)?;
+                .map_err(crate::basis::material::Error::from)?;
         }
         for control in controls {
             control.plan(&mut plan)?;

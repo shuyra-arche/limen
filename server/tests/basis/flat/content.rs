@@ -15,10 +15,12 @@ use {
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
             care::{CareRequest, CareSlice, CareZero},
-            cell::{CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, grip},
             flat::{
                 FlatPermit, FlatRetirement, FlatRight, FlatStorage, RetirementProgress,
                 SlotOperation, SlotRequest, SlotStorage,
+            },
+            material::{
+                CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, grip,
             },
             pend::{
                 HoldingSlot, RootSupply,

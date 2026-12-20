@@ -5,7 +5,7 @@ use limen_server::cross::custody::internal::DeckSlot;
 use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-        cell::{self, CellObject, CellPermit, CellReturn, Rights, grip},
+        cell, material::{CellObject, CellPermit, CellReturn, Rights, grip},
         nest::{MemoRetirement, ProjectRequest, ViewId, ViewProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
@@ -239,8 +239,8 @@ fn check_shared_project(
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let qualification = owner.qualification().id();
     let primary_request =
-        cell::grip::Spec::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
-    let peer_request = cell::grip::Spec::for_admitted(deck, qualification, Rights::READ);
+        material::grip::Spec::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
+    let peer_request = material::grip::Spec::for_admitted(deck, qualification, Rights::READ);
     let (primary, _) = object
         .issue_access(
             RootSupply::new(supply, &FIRST),
@@ -380,8 +380,8 @@ pub(super) fn check(
     let (home, object, cell, allocation) = publish_cell(tree, cell_slot, start);
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let qualification = owner.qualification().id();
-    let primary = cell::grip::Spec::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
-    let peer = cell::grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE);
+    let primary = material::grip::Spec::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
+    let peer = material::grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE);
     let (primary, _) = object
         .issue_access(
             RootSupply::new(supply, &PRIMARY_PHYSICAL),
@@ -416,7 +416,7 @@ pub(super) fn check(
             .prepare(
                 physical.primary,
                 bytes,
-                cell::grip::Spec::for_admitted(
+                material::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -456,9 +456,9 @@ pub(super) fn check(
                 physical.peer,
                 bytes,
                 if primary_first {
-                    cell::grip::Spec::for_units(deck, qualification, &[], Rights::READ).unwrap()
+                    material::grip::Spec::for_units(deck, qualification, &[], Rights::READ).unwrap()
                 } else {
-                    cell::grip::Spec::for_admitted(deck, qualification, Rights::READ)
+                    material::grip::Spec::for_admitted(deck, qualification, Rights::READ)
                 },
                 Fast,
             )
@@ -571,7 +571,7 @@ pub(super) fn check(
                 .prepare(
                     physical.primary,
                     bytes,
-                    cell::grip::Spec::for_admitted(
+                    material::grip::Spec::for_admitted(
                         owner.deck(),
                         owner.qualification().id(),
                         Rights::READ_WRITE,
@@ -751,7 +751,7 @@ pub(super) fn check(
         .prepare(
             physical.primary,
             bytes,
-            cell::grip::Spec::for_admitted(
+            material::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -773,7 +773,7 @@ pub(super) fn check(
         .prepare(
             physical.peer,
             bytes,
-            cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ_WRITE),
+            material::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -783,7 +783,7 @@ pub(super) fn check(
         .prepare(
             physical.peer,
             bytes,
-            cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -868,7 +868,7 @@ fn check_reserved(
         .prepare(
             physical.primary,
             bytes,
-            cell::grip::Spec::for_admitted(
+            material::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -898,7 +898,7 @@ fn check_reserved(
         PEER.prepare(
             physical.peer,
             bytes,
-            cell::grip::Spec::for_admitted(deck, qualification, Rights::READ),
+            material::grip::Spec::for_admitted(deck, qualification, Rights::READ),
             Fast,
         )
         .unwrap()
@@ -1029,7 +1029,7 @@ fn writable(
     PEER.prepare(
         physical,
         bytes,
-        cell::grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE),
+        material::grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE),
         Fast,
     )
     .unwrap()
@@ -1088,7 +1088,7 @@ fn check_protect(
     issue(Command::Protect(
         widen,
         Some(wrong),
-        Err(nest::Error::Cell(cell::Error::Scope)),
+        Err(nest::Error::Cell(material::Error::Scope)),
     ));
     PEER.cancel(wrong, Fast).unwrap();
     let wrong = writable(
@@ -1100,7 +1100,7 @@ fn check_protect(
     issue(Command::Protect(
         widen,
         Some(wrong),
-        Err(nest::Error::Cell(cell::Error::Scope)),
+        Err(nest::Error::Cell(material::Error::Scope)),
     ));
     PEER.cancel(wrong, Fast).unwrap();
     let input = writable(

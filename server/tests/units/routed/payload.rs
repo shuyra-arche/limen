@@ -6,7 +6,7 @@ use super::Fast;
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        cell::{CellPermit, CellStorage, grip},
+        material::{CellPermit, CellStorage, grip},
         copy::{CloseProgress, MessageId, PayloadSlot, Permit, Queue, QueueId, QueueObservation},
         flat::{FlatPermit, FlatRetirement, FlatStorage, SlotStorage},
         pend::{

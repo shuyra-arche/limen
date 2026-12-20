@@ -1,7 +1,7 @@
 //! Receive one original root together with its logical Deck publication.
 use super::{Custody, Material, RequesterProvider, RootSlot, native};
 use crate::basis::{
-    cell::table::CellPage,
+    material::table::CellPage,
     nest::{
         DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, NestId, NestStorage,
         Phase,

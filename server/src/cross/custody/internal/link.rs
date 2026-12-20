@@ -4,7 +4,7 @@ use core::{cell::RefCell, num::NonZeroUsize, ptr};
 use {
     crate::{
         basis::{
-            cell::{grip, table::CellPage},
+            material::{grip, table::CellPage},
             nest::{
                 DeckId, DeckPermit, Error, LinkId, Nest, NestStorage, Phase, PierId, PreparedSeat,
                 ProjectRequest, ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput,
@@ -951,7 +951,7 @@ impl DeckSlot {
         range: limen_treaty::model::NestRange,
         grant: crate::basis::pend::HoldingAccess<crate::basis::nest::NestReserve>,
         window: &crate::basis::flat::RecoveryWindow,
-        ceiling: crate::basis::cell::Rights,
+        ceiling: crate::basis::material::Rights,
         mode: TurnMode,
     ) -> Result<crate::basis::nest::SpanId, Error> {
         self.with_editor(deck, |editor| {

@@ -12,7 +12,7 @@ use super::{
     PierId, Qualification, SpanId, State,
 };
 use crate::basis::{
-    cell::{self, Rights, grip},
+    material::{self, Rights, grip},
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration},
 };
 use crate::utils::identity::treaty::Slot;
@@ -349,7 +349,7 @@ impl ViewEdit<'_> {
     pub(crate) fn initial_extent(
         &self,
         id: ViewId,
-        cell: &mut cell::CellTurn<'_>,
+        cell: &mut material::CellTurn<'_>,
     ) -> Result<(metal::model::PhysicalRange, Rights), Error> {
         let rights = self.view.initial_rights()?;
         let extent = self
@@ -466,7 +466,7 @@ impl View {
     pub(crate) fn adopt<'turn>(
         input: &grip::Hint,
         id: ViewId,
-        audience: cell::Audience,
+        audience: material::Audience,
         qualification: &'static Qualification,
         permit: Option<HoldingAccess<DeckPermit>>,
         span: Option<Registration>,

@@ -7,7 +7,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectSlot, Published},
-            cell::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
+            material::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
             nest::{ViewId, ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },

@@ -4,7 +4,7 @@ use super::pend_material::{Return, install, refund};
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        cell::CellPermit,
+        material::CellPermit,
         flat::FlatPermit,
         pend::{EdgeMaterial, Pend, PendPool, RecordCursor, RetirementProgress},
     },

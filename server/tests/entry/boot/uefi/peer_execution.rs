@@ -12,7 +12,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectRoots},
-            cell::table::CellPage,
+            material::table::CellPage,
             nest::{
                 self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
                 MemoStorage, NestClose, NestDestination, NestStorage, SpanStorage, ViewStorage,

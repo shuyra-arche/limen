@@ -2,7 +2,7 @@
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        cell::{CareMode, CarePhase, CellStorage, grip},
+        material::{CareMode, CarePhase, CellStorage, grip},
         care::{CareReceipt, CareRequest, CareRequestState, CareResult}, flat::{ConversionSource, Flat, FlatPermit, HeldAt},
         pend::HoldingAccess,
     },

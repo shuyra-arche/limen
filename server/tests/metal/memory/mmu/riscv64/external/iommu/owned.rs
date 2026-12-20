@@ -6,7 +6,7 @@ use metal::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
 use {
     limen_server::{
         basis::{
-            cell::{
+            material::{
                 CellStorage,
                 table::{CellPage, publish},
             },

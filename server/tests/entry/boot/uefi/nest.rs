@@ -39,7 +39,7 @@ use {
             cage::{
                 self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive,
             },
-            cell::table::{CellPage, TableError},
+            material::table::{CellPage, TableError},
             nest::{
                 self, MemoStorage, NestId, NestReserve, NestStorage, Phase, Progress, SpanPhase,
                 SpanStorage,

@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::{
     cage::{CageOwner, ObjectProgress, Published},
-    cell::{self, CellId, CellObject, Rights, grip},
+    cell::{CellId}, material::{self, CellObject, Rights, grip},
     nest::{DeckPermit, ViewProgress},
     pend::HoldingAccess,
 };
@@ -61,8 +61,8 @@ pub(super) fn check(
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let qualification = owner.qualification().id();
     let primary_request =
-        cell::grip::Spec::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
-    let peer_request = cell::grip::Spec::for_admitted(id, qualification, Rights::READ);
+        material::grip::Spec::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
+    let peer_request = material::grip::Spec::for_admitted(id, qualification, Rights::READ);
     let (primary, _) = object
         .issue_access(
             RootSupply::new(supply, &FIRST),

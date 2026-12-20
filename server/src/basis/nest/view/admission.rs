@@ -2,8 +2,8 @@
 use super::{View, ViewEdit, ViewId, ViewPhase};
 use crate::{
     basis::{
-        cell::{self, grip},
         flat::RecoveryWindow,
+        material::{self, grip},
         nest::{DeckId, Error, LinkId, NestLocator, Phase, PierId, Qualification, State},
         pend::{CHAIN_TURNS, HOLDING_PINS, Registration},
     },
@@ -38,7 +38,7 @@ impl NestLocator<'static> {
         id: ViewId,
         qualification: &'static Qualification,
         mode: TurnMode,
-        operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+        operation: impl FnOnce(ViewEdit<'_>, &mut material::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         self.view_admission(id)?
             .refresh(self, qualification, mode, operation)
@@ -76,7 +76,7 @@ impl NestLocator<'static> {
 #[derive(Clone, Copy)]
 pub(crate) struct ViewAdmission {
     pub(super) id: ViewId,
-    slot: &'static cell::CellStorage,
+    slot: &'static material::CellStorage,
     grants: [Option<Registration>; 4],
     recovery: bool,
     revision: u64,
@@ -92,7 +92,7 @@ impl ViewAdmission {
         binding: NestLocator<'static>,
         qualification: &'static Qualification,
         mode: TurnMode,
-        operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+        operation: impl FnOnce(ViewEdit<'_>, &mut material::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let mut workspace = TurnWorkspace::<VIEW_TURNS>::new();
         let mut pins = [const { None }; VIEW_PINS];
@@ -185,7 +185,7 @@ impl ViewAdmission {
         binding: NestLocator<'static>,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
-        operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+        operation: impl FnOnce(ViewEdit<'_>, &mut material::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         self.join(binding, held, qualification, |mut edit, cell, open| {
             if !open {
@@ -217,7 +217,7 @@ impl ViewAdmission {
         binding: NestLocator<'static>,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
-        operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>, bool) -> Result<R, Error>,
+        operation: impl FnOnce(ViewEdit<'_>, &mut material::CellTurn<'_>, bool) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let Self {
             id,

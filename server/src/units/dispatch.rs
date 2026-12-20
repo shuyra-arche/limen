@@ -578,7 +578,7 @@ fn progress<T>(step: Result<Option<T>, SettlementError>) -> Progress<T> {
     use crate::{
         basis::{
             cage::Error as Cage,
-            cell::table::{MaterialError, TableError},
+            material::table::{MaterialError, TableError},
             nest::Error as Nest,
             pend::Error as Pend,
             unit::Error as Unit,

@@ -83,7 +83,7 @@ if git grep --cached -nE \
     status=1
 fi
 if git grep --cached -nE '\b(InternalFormat|LocalRoot|LocalTranslation)\b' \
-    -- 'metal/src/memory/mmu/treaty/mod.rs' 'server/src/basis/cell/table/*.rs'; then
+    -- 'metal/src/memory/mmu/treaty/mod.rs' 'server/src/basis/material/table/*.rs'; then
     printf '%s\n' 'MMU Treaty and Cell table material must not export native table or translation types.' >&2
     status=1
 fi

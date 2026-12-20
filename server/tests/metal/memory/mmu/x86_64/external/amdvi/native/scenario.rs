@@ -179,7 +179,7 @@ fn nest(
     let ecam = acpi.pci_ecam_function(0, REQUESTER).unwrap().unwrap();
     use limen_server::cross::custody::external::{Provided, RootSlot};
     static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
-    static mut ROOT: RootSlot<limen_server::basis::cell::table::CellPage, Controller<'static>> =
+    static mut ROOT: RootSlot<limen_server::basis::material::table::CellPage, Controller<'static>> =
         RootSlot::new();
     let original = unsafe { (&mut *(&raw mut NATIVE)).write(controller) };
     let controller = Provided::new(original);

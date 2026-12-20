@@ -2,8 +2,8 @@
 
 use crate::{
     basis::{
-        cell::CellPermit,
         flat::{FlatPermit, snapshot::Snapshot},
+        material::CellPermit,
     },
     utils::sync::treaty::{TurnAccess, TurnPlan},
 };

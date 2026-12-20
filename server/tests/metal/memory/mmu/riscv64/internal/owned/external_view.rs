@@ -15,7 +15,7 @@ use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
 use {
     limen_server::basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-        cell::{self, CellId, CellObject, CellPermit, CellReturn, Rights, derive_access, grip},
+        cell::{CellId}, material::{self, CellObject, CellPermit, CellReturn, Rights, derive_access, grip},
         nest::{MemoRetirement, ViewProgress},
     },
     metal::memory::mmu::table::{TableBranch, TableStore},
@@ -129,7 +129,7 @@ fn third_view(
             root,
             {
                 static mut ROOT_SLOT: external::RootSlot<
-                    limen_server::basis::cell::table::CellPage,
+                    limen_server::basis::material::table::CellPage,
                     metal_riscv64::mmu::iommu::Controller<'static>,
                 > = external::RootSlot::new();
                 &mut *(&raw mut ROOT_SLOT)
@@ -207,7 +207,7 @@ pub(super) fn check(
             root,
             {
                 static mut ROOT_SLOT: external::RootSlot<
-                    limen_server::basis::cell::table::CellPage,
+                    limen_server::basis::material::table::CellPage,
                     metal_riscv64::mmu::iommu::Controller<'static>,
                 > = external::RootSlot::new();
                 &mut *(&raw mut ROOT_SLOT)
@@ -303,7 +303,7 @@ pub(super) fn check(
     let wrong_cpu = prepare(bytes, device_access(source.id()));
     assert_eq!(
         unsafe { owner.map(None, va, &DEVICE, wrong_cpu, Fast) },
-        Err(nest::Error::Cell(cell::Error::Scope))
+        Err(nest::Error::Cell(material::Error::Scope))
     );
     DEVICE.cancel(wrong_cpu, Fast).unwrap();
     {
@@ -354,7 +354,7 @@ pub(super) fn check(
         unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
     );
-    let wrong_audience = nest::Error::Cell(cell::Error::Scope);
+    let wrong_audience = nest::Error::Cell(material::Error::Scope);
     for (range, request, expected) in [
         (
             bytes,
@@ -764,7 +764,7 @@ pub(super) fn check(
     assert!(foreign.narrow(selected).is_err());
     assert_eq!(
         grip::Spec::for_reservations(deck, prior.qualification(), members, Rights::READ_WRITE),
-        Err(cell::Error::Scope)
+        Err(material::Error::Scope)
     );
     let (alternate, _) = object
         .issue_access(
@@ -825,7 +825,7 @@ pub(super) fn check(
     ] {
         assert!(matches!(
             derive_access(frozen, supply, &CHILD_PHYSICAL, range, request, Fast),
-            Err(cell::Error::Scope)
+            Err(material::Error::Scope)
         ));
     }
     let (child, _) = derive_access(frozen, supply, &CHILD_PHYSICAL, bytes, selected, Fast).unwrap();
@@ -978,7 +978,7 @@ pub(super) fn check(
     );
     assert_eq!(
         DEVICE.prepare(child, bytes, selected, Fast),
-        Err(cell::Error::Shut)
+        Err(material::Error::Shut)
     );
     for holding in [child, frozen] {
         holding.release().unwrap();

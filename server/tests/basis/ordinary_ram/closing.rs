@@ -4,7 +4,7 @@ use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
         cage::{CageStorage, CloseProgress, Published},
-        cell::{CellId, CellObject, CellReturn},
+        cell::{CellId}, material::{CellObject, CellReturn},
         flat::{
             FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, RetirementProgress, SlotOperation,
             SlotRequest, SlotResult, SlotStorage,

@@ -3,7 +3,7 @@ use super::*;
 use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-        cell::{CellObject, CellPermit},
+        material::{CellObject, CellPermit},
     },
     cross::custody::internal::Custody,
 };
@@ -101,7 +101,7 @@ impl Image {
         };
         let allocation = material.id();
         let (material, error) = slot.create_private(spending, material, Fast).err().unwrap();
-        assert_eq!(error, cell::Error::Scope);
+        assert_eq!(error, material::Error::Scope);
         let private = slot
             .create_private_image(spending, material, image, Fast)
             .ok()
@@ -139,7 +139,7 @@ pub(crate) unsafe fn check(
         unsafe { fixture.publish(allowance, physical, mapped, slot, image) };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let request =
-        |rights| cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), rights);
+        |rights| material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), rights);
     assert_eq!(
         object
             .issue_access(
@@ -149,7 +149,7 @@ pub(crate) unsafe fn check(
                 Fast
             )
             .err(),
-        Some(cell::Error::Scope)
+        Some(material::Error::Scope)
     );
     let request = request(Rights::READ_EXECUTE);
     let (grant, _) = object

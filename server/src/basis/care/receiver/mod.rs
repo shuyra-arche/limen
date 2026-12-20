@@ -13,7 +13,7 @@ use crate::basis::care::{CareControl, CareCopy, CareZero};
 use crate::basis::flat::{Error, Flat, HeldAt, data::Boundary};
 use crate::{
     basis::{
-        cell::{
+        material::{
             CareId, CellLocator, Rights,
             care::usage::{self, AccessSpec, ReceiverId, Ticket, Work},
             grip,

@@ -4,7 +4,10 @@ use super::{
     CareReceiver, Error, Flat, HeldAt, Phase, SlotRecord, State, TurnMode, TurnWorkspace,
     data::Boundary, slot::reference::SlotPlan,
 };
-use crate::basis::cell::{CareId, CarePhase, CellId, CellReturn};
+use crate::basis::{
+    cell::CellId,
+    material::{CareId, CarePhase, CellReturn},
+};
 
 mod record;
 mod returning;
@@ -249,7 +252,7 @@ impl Flat {
                         after,
                     },
                 ))),
-                (Some(_), Some(_)) => Err(crate::basis::cell::Error::Access.into()),
+                (Some(_), Some(_)) => Err(crate::basis::material::Error::Access.into()),
                 _ => Err(Error::Conflict),
             }
         })?;

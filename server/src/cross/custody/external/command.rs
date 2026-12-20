@@ -1,6 +1,6 @@
 //! One preclaimed, independently recoverable DMA operation per binding.
 use super::{Custody, RequesterAssociation, RequesterSlot};
-use crate::basis::cell::Rights;
+use crate::basis::material::Rights;
 use crate::basis::{
     nest::{Error, Phase},
     pend,

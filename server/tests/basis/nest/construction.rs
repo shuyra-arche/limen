@@ -272,7 +272,7 @@ fn deck_issue_and_derivation_settle_the_original_typed_pool() {
         // Preparing an input fixes its endpoints, without yet admitting
         // the Memo. Never rebase a foreign key on the grant's parent.
         use crate::basis::{
-            cell::Rights,
+            material::Rights,
             nest::{MemoId, ProjectRequest},
         };
         let key = id.local();

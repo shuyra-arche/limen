@@ -11,10 +11,7 @@ use {
             cage::{
                 self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
             },
-            cell::{
-                CareMode, CareObservation, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-                CellStorage, Error as CellError, grip,
-            },
+            cell::{CellId}, material::{CareMode, CareObservation, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, grip},
             care::{CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice, CareZero}, flat::{self, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt, SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage},
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
             room::Occupancy,
@@ -162,7 +159,7 @@ fn depart(runtime: &Resident, leaving: Occupancy) {
 fn synchronize(
     flat: &Flat,
     held: flat::HeldAt,
-    round: limen_server::basis::cell::CareId,
+    round: limen_server::basis::material::CareId,
     after: Option<grip::Id>,
 ) {
     for _ in 0..5 {

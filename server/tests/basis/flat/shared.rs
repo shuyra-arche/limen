@@ -8,13 +8,13 @@ use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot, Published},
         care::{CareOutcome, CareRequest, CareRequestState, CareResult, CareSlice, CareZero},
-        cell::{
-            CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
-            Error as CellError, Rights, direct::ByteRequest, grip,
-        },
         flat::{
             self, Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, RetirementProgress,
             SlotOperation, SlotResult,
+        },
+        material::{
+            CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
+            Error as CellError, Rights, direct::ByteRequest, grip,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },

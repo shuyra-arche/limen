@@ -4,7 +4,7 @@ use limen_treaty::model::{NestAddress, NestRange};
 use {
     crate::{
         basis::{
-            cell::Rights,
+            material::Rights,
             nest::{
                 DeckId, DeckPermit, Error, NestStorage, Qualification, RecoveryAddress,
                 RecoveryAttempt, SpanId,

@@ -1,5 +1,6 @@
 //! Follow the address relation across a partial installation, removal and slot reuse.
 use super::*;
+use limen_server::basis::cell;
 use limen_server::cross::custody::internal::Custody;
 
 #[inline(never)]
@@ -28,7 +29,7 @@ pub(super) unsafe fn check(
     // audience-free Origin preparation is no longer admitted.
     assert_eq!(
         FIRST_ACCESS.prepare(authority, bytes, Rights::READ.into(), Fast),
-        Err(cell::Error::Access)
+        Err(material::Error::Access)
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
     assert_eq!(
@@ -42,7 +43,7 @@ pub(super) unsafe fn check(
         .prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -110,7 +111,7 @@ pub(super) unsafe fn check(
         .prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();

@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{CellReturn, CellStorage, grip},
         flat::{self, FlatRight, RetirementProgress, SlotOperation, SlotResult},
+        material::{CellReturn, CellStorage, grip},
     },
     utils::sync::local,
 };
@@ -154,7 +154,7 @@ fn delete_rechecks_the_first_remaining_range_after_a_blocked_return_and_an_indep
     );
     assert_eq!(
         flat.advance_retirement(delete, Fast),
-        Err(flat::Error::Cell(crate::basis::cell::Error::Occupied))
+        Err(flat::Error::Cell(crate::basis::material::Error::Occupied))
     );
     assert_eq!(delete.receiver().observe(), Ok(Some(low.1)));
     assert_eq!(

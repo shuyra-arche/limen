@@ -178,9 +178,9 @@ impl super::super::State {
         &mut self,
         id: DeckId,
         qualification: &'static crate::basis::nest::Qualification,
-        audience: crate::basis::cell::Audience,
-    ) -> Result<crate::basis::cell::Audience, Error> {
-        use crate::basis::cell::{Audience, grip};
+        audience: crate::basis::material::Audience,
+    ) -> Result<crate::basis::material::Audience, Error> {
+        use crate::basis::material::{Audience, grip};
         self.deck(id)?;
         let qualification = qualification.id();
         let Some(allowed) = audience.selected_units(id, qualification) else {
@@ -198,7 +198,7 @@ impl super::super::State {
                     && m.deck == id.local().slot()
                 {
                     if !allowed.contains(&m.unit) {
-                        return Err(Error::Cell(crate::basis::cell::Error::Scope));
+                        return Err(Error::Cell(crate::basis::material::Error::Scope));
                     }
                     admitted += 1;
                 }

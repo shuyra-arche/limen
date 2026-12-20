@@ -9,7 +9,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-            cell::{CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, grip},
+            material::{CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, grip},
             care::{CareRequest}, flat::{self, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement, FlatRight, FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage},
             nest::{ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
@@ -312,7 +312,7 @@ pub(super) unsafe fn check(
     let source = begin_maintenance(&flat, held, controls[0], &MAINTENANCE[0]);
     assert_eq!(
         flat.split(source, cut, halves, split, &FIRST_SPLIT, Fast),
-        Err(flat::Error::Cell(limen_server::basis::cell::Error::Access))
+        Err(flat::Error::Cell(limen_server::basis::material::Error::Access))
     );
     assert_eq!(FIRST_SPLIT.observe(), Ok(None));
     assert_eq!(flat.inspect(start).unwrap().unwrap().held, held);

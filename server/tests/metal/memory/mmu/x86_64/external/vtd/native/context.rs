@@ -32,7 +32,7 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
     let original_driver = ptr::from_mut(driver).cast::<()>();
     use limen_server::cross::custody::external::{Provided, RootSlot};
     static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
-    static mut ROOT: RootSlot<limen_server::basis::cell::table::CellPage, Controller<'static>> =
+    static mut ROOT: RootSlot<limen_server::basis::material::table::CellPage, Controller<'static>> =
         RootSlot::new();
     let original = unsafe { (&mut *(&raw mut NATIVE)).write(controller) };
     let controller = Provided::new(original);

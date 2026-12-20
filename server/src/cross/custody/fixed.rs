@@ -2,7 +2,7 @@
 use {
     crate::{
         basis::{
-            cell::{Rights, grip},
+            material::{Rights, grip},
             nest::{
                 CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion, NestId,
                 NestStorage, Phase, Progress, ViewId, ViewPhase, ViewProgress,

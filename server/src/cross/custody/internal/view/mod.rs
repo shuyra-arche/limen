@@ -9,11 +9,11 @@ use metal::model::{InternalAddress, PhysicalRange};
 use {
     crate::{
         basis::{
-            cell::{
+            flat::RecoveryWindow,
+            material::{
                 self, Rights, grip,
                 table::{CellPage, TableError},
             },
-            flat::RecoveryWindow,
             nest::{
                 DeckId, DeckPermit, Error, Progress, ProjectRequest, ProtectCompletion, ProtectId,
                 ProtectRequest, Qualification, RecoveryAttempt, RecoveryDecision, RecoveryInput,
@@ -49,12 +49,12 @@ pub type Effects<const N: usize> = EffectStorage<Translation<CellPage>, N>;
 /// Temporary device borrows use the same effect operations without it.
 pub(crate) type Work = BorrowedEffects<'static, Translation<CellPage>, Option<Slot>>;
 
-fn leaf(rights: Rights) -> Result<LeafAccess, cell::Error> {
+fn leaf(rights: Rights) -> Result<LeafAccess, material::Error> {
     match rights {
         Rights::READ => Ok(LeafAccess::ReadOnly),
         Rights::READ_WRITE => Ok(LeafAccess::ReadWrite),
         Rights::READ_EXECUTE => Ok(LeafAccess::ReadExecute),
-        _ => Err(cell::Error::Access),
+        _ => Err(material::Error::Access),
     }
 }
 
@@ -66,13 +66,13 @@ fn rights(access: LeafAccess) -> Rights {
     }
 }
 
-fn view_leaf(input: &grip::Hint) -> Result<LeafAccess, cell::Error> {
+fn view_leaf(input: &grip::Hint) -> Result<LeafAccess, material::Error> {
     let physical = input.physical();
     if !physical.length().get().is_multiple_of(PAGE_BYTES) {
-        return Err(cell::Error::Access);
+        return Err(material::Error::Access);
     }
     if !physical.start().get().is_multiple_of(PAGE_BYTES) {
-        return Err(cell::Error::Scope);
+        return Err(material::Error::Scope);
     }
     leaf(input.rights())
 }
@@ -537,7 +537,7 @@ impl Editor<'_, '_, '_> {
         }
         let native_rights = self::rights(translation.access());
         if native_rights != original_rights {
-            return Err(Error::Cell(cell::Error::Access));
+            return Err(Error::Cell(material::Error::Access));
         }
         let physical = translation.physical();
         let protection = translation.prepare_protection(leaf).map_err(Error::Table)?;

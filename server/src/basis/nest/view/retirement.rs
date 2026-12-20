@@ -2,7 +2,7 @@
 use super::{View, ViewId, ViewPhase, ViewProgress};
 use crate::{
     basis::{
-        cell::{self, Rights},
+        material::{self, Rights},
         nest::{
             DeckPermit, Error, MemoRetired, NestLocator, NestStorage, ProtectOutcome, ViewRetired,
             ViewRetirement,
@@ -41,7 +41,7 @@ impl NestLocator<'static> {
         id: ViewId,
         range: NestRange,
         mode: TurnMode,
-        finish: impl FnOnce(&View, &mut cell::CellTurn<'_>) -> Result<(), Error>,
+        finish: impl FnOnce(&View, &mut material::CellTurn<'_>) -> Result<(), Error>,
     ) -> Result<ViewProgress, Error> {
         let binding = self;
         let memo_id = id.memo();

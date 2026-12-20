@@ -10,7 +10,7 @@ use crate::utils::{
 use super::super::{
     Error, FlatId, State, TurnScope, data::SettledContent, maintenance::PreparedExit,
 };
-use super::{CareBinding, Cell, Data, HeldAt, SlotObservation, SlotRecord};
+use super::{CareBinding, Data, Disposition, HeldAt, SlotObservation, SlotRecord};
 
 impl Ranged for SlotRecord {
     type Coordinate = PageOffset;
@@ -106,7 +106,7 @@ impl State {
         &mut self,
         _turn: TurnScope<'held>,
         (position, key, _): SlotInsertion<'held>,
-        cell: Cell,
+        cell: Disposition,
         request: Option<super::super::CareRequestId>,
     ) -> HeldAt {
         // Every Recoverable placement begins under its original Care.
@@ -170,7 +170,7 @@ impl State {
             .map_err(reserve_error)
     }
 
-    pub(in crate::basis::flat) fn remove(&mut self, expected: HeldAt) -> Cell {
+    pub(in crate::basis::flat) fn remove(&mut self, expected: HeldAt) -> Disposition {
         let original = self.original(expected).expect("original SlotRecord");
         self.check_ordinary().expect("ordinary Slot");
         assert!(original.care.is_none() && !original.data.has_pending());
@@ -183,7 +183,7 @@ impl State {
         &mut self,
         exit: &PreparedExit<'held>,
         content: Option<SettledContent<'held>>,
-    ) -> Cell {
+    ) -> Disposition {
         let (expected, ticket) = exit.removal(content.as_ref());
         let original = self.original(expected).expect("original maintained Slot");
         // The exact result of a content transition is indispensable
@@ -196,7 +196,7 @@ impl State {
         self.detach(expected)
     }
 
-    fn detach(&mut self, expected: HeldAt) -> Cell {
+    fn detach(&mut self, expected: HeldAt) -> Disposition {
         self.slots.remove(expected.in_lane()).cell
     }
 }

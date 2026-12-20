@@ -21,7 +21,7 @@ use {
     limen_server::{
         basis::{
             cage::{self, CageStorage, Cancel, CloseProgress},
-            cell::{
+            material::{
                 CellPermit, CellStorage,
                 table::{CellPage, TableError, publish as publish_table_cell},
             },
@@ -521,7 +521,7 @@ fn check_leaf(active: &mut Usage<'_, '_, CellPage>, witness: u64, read_only: u64
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(limen_server::basis::cell::table::TableError::Occupied)
+        Err(limen_server::basis::material::table::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();
@@ -675,7 +675,7 @@ fn check_decks(
             other_root,
             {
                 static mut ROOT_SLOT: external::RootSlot<
-                    limen_server::basis::cell::table::CellPage,
+                    limen_server::basis::material::table::CellPage,
                     metal_riscv64::mmu::iommu::Controller<'static>,
                 > = external::RootSlot::new();
                 &mut *(&raw mut ROOT_SLOT)
@@ -841,7 +841,7 @@ fn check_private_image(
     peer_root: PhysicalAddress,
     supply: &'static PendPool<CellPermit>,
 ) {
-    use limen_server::basis::cell::grip;
+    use limen_server::basis::material::grip;
     static IMAGE: mapping::image::Image = mapping::image::Image::new();
     static mut ACCESSES: grip::Pool<2> = grip::Pool::new();
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
@@ -1457,7 +1457,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     let deck_funding =
         unsafe { (&mut *(&raw mut DECK_RECORDS)).install(boot, DECK_BASE, edge_pool) };
     let deck_supply = deck_funding.pend;
-    static mut CONTROL_RECORDS: record_supply::Storage<limen_server::basis::cell::direct::Permit> =
+    static mut CONTROL_RECORDS: record_supply::Storage<limen_server::basis::material::direct::Permit> =
         record_supply::Storage::new();
     let control_funding =
         unsafe { (&mut *(&raw mut CONTROL_RECORDS)).install(boot, CONTROL_BASE, edge_pool) };

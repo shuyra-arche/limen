@@ -10,7 +10,7 @@ use crate::{
     },
 };
 use crate::{
-    basis::{cell::CellPermit, nest::NestClose, pend::PendPool},
+    basis::{material::CellPermit, nest::NestClose, pend::PendPool},
     utils::allocator::treaty::RegionDescription,
 };
 use core::{marker::PhantomData, mem::MaybeUninit};

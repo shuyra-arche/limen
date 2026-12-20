@@ -7,7 +7,7 @@ use {
     crate::{
         basis::{
             cage::Published,
-            cell::table::CellPage,
+            material::table::CellPage,
             nest::{
                 DeckId, DeckPermit, DeckPublication, Error, NestDestination, NestId, NestOwner,
                 NestStorage, Phase, Qualification,
@@ -397,7 +397,7 @@ impl NestStorage {
     }
 }
 
-use crate::basis::cell::table::TableError;
+use crate::basis::material::table::TableError;
 use crate::basis::nest::SpanId;
 use metal::memory::mmu::internal::{OwnedTable, PAGE_BYTES};
 use metal::memory::mmu::table::TableId;

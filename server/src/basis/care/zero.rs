@@ -4,7 +4,7 @@ use super::{CareControl, CareOutcome, CareReceiver, CareSlice, receiver::Operati
 use crate::basis::flat::{Error, Flat, HeldAt};
 use crate::{
     basis::{
-        cell::{CareId, CellLocator, CellPermit, Rights, grip},
+        material::{CareId, CellLocator, CellPermit, Rights, grip},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     utils::sync::treaty::{TurnAccess, TurnMode},
@@ -59,7 +59,7 @@ impl CareZero {
                 control.plan(plan)?;
                 authority
                     .plan(plan)
-                    .map_err(crate::basis::cell::Error::from)?;
+                    .map_err(crate::basis::material::Error::from)?;
                 self.plan(plan);
                 Ok(())
             },

@@ -2281,7 +2281,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
 fn compact_pend_and_relationship_material_have_independent_real_supply() {
     use crate::basis::{
         cage::{CageId, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
-        cell::CellPermit,
+        material::CellPermit,
         pend::{
             self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
             RootSupply,

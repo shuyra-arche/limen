@@ -17,7 +17,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-            cell::{self, CellId, CellObject, CellPermit, CellReturn, Rights, grip},
+            cell::{CellId}, material::{self, CellObject, CellPermit, CellReturn, Rights, grip},
             unit::End,
         },
         utils::allocator::treaty::AllocationId,
@@ -373,7 +373,7 @@ pub(super) fn check(
     };
     let physical = extent(start, start + 2 * PAGE);
     let (home, object, cell, allocation) = publish_cell(tree, slot, physical);
-    let request = cell::grip::Spec::for_admitted(
+    let request = material::grip::Spec::for_admitted(
         owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,

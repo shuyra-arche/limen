@@ -11,13 +11,13 @@ use crate::{
             Published,
         },
         care::{CareRequest, CareRequestState, CareResult},
-        cell::{
-            CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
-            Error as CellError, PrivateCell, Rights, direct::ByteRequest, grip,
-        },
         flat::{
             self, ConversionReceipt, ConversionSource, Flat, FlatConversion, FlatDelete,
             FlatIssuer, FlatObject, FlatPermit, FlatRight, HeldAt, SlotOperation,
+        },
+        material::{
+            CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
+            Error as CellError, PrivateCell, Rights, direct::ByteRequest, grip,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },

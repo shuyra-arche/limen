@@ -1,7 +1,7 @@
 //! Joint Map and Project acceptance with exact native preparation handoff.
 use crate::{
     basis::{
-        cell::{Audience, grip},
+        material::{Audience, grip},
         nest::{
             CustodyPosition, DeckId, DeckPermit, Error, MemoObservation, ProjectRequest,
             Qualification, SpanId, State, ViewId, view::View,

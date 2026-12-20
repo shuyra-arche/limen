@@ -5,7 +5,7 @@ use core::{fmt::Write, mem::MaybeUninit};
 use {
     limen_server::{
         basis::{
-            cell::{CellStorage, grip},
+            material::{CellStorage, grip},
             care::{CareCopy, CareRequest, CareZero}, flat::{self, ContentStorage, ConversionReceipt, ConversionSource, FlatConversion, FlatPermit, FlatRetirement, FlatRight, FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage},
             pend::{HoldingSlot, initial::InitialSpend},
         },

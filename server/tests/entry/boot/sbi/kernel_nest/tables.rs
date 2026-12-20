@@ -7,7 +7,7 @@ use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 use metal_riscv64::mmu::format::Descriptors;
 use {
     limen_server::{
-        basis::{cell::table::CellPage, pend::initial::Handle},
+        basis::{material::table::CellPage, pend::initial::Handle},
         entry::boot::{Condition, Retirement},
         utils::{
             allocator::treaty::{Allocator, Allowance, RegionDescription},

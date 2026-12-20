@@ -75,7 +75,7 @@ pub fn expire_before_start<const N: usize>(
     result
 }
 
-use {crate::basis::cell::table::CellPage, metal::memory::mmu::internal::{QualifiedRoot, SharedInstallation}};
+use {crate::basis::material::table::CellPage, metal::memory::mmu::internal::{QualifiedRoot, SharedInstallation}};
 
 // Witness one exact native target for the charged preparation. No Unit is
 // admitted to execute on that target, and SIE stays masked while it is held.

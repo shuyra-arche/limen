@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::CareObservation,
         copy::{Permit, QueueId},
+        material::CareObservation,
         nest::{DeckOperation, DeckPermit, view::ViewAdmission},
         pend::{HoldingAccess, PreparedUse, ShutPermit, UseTarget},
         sign::{SignPermit, WaitOutcome},

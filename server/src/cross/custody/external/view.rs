@@ -2,7 +2,7 @@
 use super::{Custody, RequesterSlot};
 
 use crate::basis::{
-    cell::{Audience, Rights, grip},
+    material::{Audience, Rights, grip},
     nest::{
         CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, NestId, PierId, ProjectRequest,
         Qualification, State, ViewId, ViewPhase, ViewProgress, view::ProjectPosition,

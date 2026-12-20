@@ -616,7 +616,7 @@ fn bind_root(
     original: Context,
     current: Context,
     tree: &mut tables::Owner,
-) -> metal::memory::mmu::internal::Usage<'static, 'static, limen_server::basis::cell::table::CellPage>
+) -> metal::memory::mmu::internal::Usage<'static, 'static, limen_server::basis::material::table::CellPage>
 {
     let mut ordinary = unsafe { admit_context(description) }.unwrap();
     let root = tree.retained.take().unwrap();

@@ -10,7 +10,7 @@ use core::{
 use guest::LocalStorage;
 use {
     limen_server::{
-        basis::{cage, care, cell, copy, flat, nest, pend, sign, unit},
+        basis::{cage, care, material, copy, flat, nest, pend, sign, unit},
         cross::custody::{external, fixed, internal},
         utils::{
             allocator::treaty as allocator,
@@ -122,19 +122,19 @@ pub fn report() {
         "RequesterPeer" => external::RequesterPeer,
         "FixedCustody" => fixed::Custody<'static, 'static>,
         "LocalContext" => mmu::treaty::LocalContext<'static>,
-        "Usage" => mmu::internal::Usage<'static, 'static, cell::table::CellPage>,
-        "QualifiedRoot" => mmu::internal::QualifiedRoot<cell::table::CellPage>,
-        "Translation" => mmu::internal::Translation<cell::table::CellPage>,
+        "Usage" => mmu::internal::Usage<'static, 'static, material::table::CellPage>,
+        "QualifiedRoot" => mmu::internal::QualifiedRoot<material::table::CellPage>,
+        "Translation" => mmu::internal::Translation<material::table::CellPage>,
         "InternalPeer" => mmu::internal::Peer,
-        "OwnedTable" => mmu::internal::OwnedTable<cell::table::CellPage>,
-        "OwnedBranch" => mmu::internal::OwnedBranch<cell::table::CellPage>,
+        "OwnedTable" => mmu::internal::OwnedTable<material::table::CellPage>,
+        "OwnedBranch" => mmu::internal::OwnedBranch<material::table::CellPage>,
     }
     #[cfg(target_arch = "x86_64")]
     rows! {
-        "VtdTable" => mmu::table::TableStore<cell::table::CellPage, metal_x86_64::mmu::vtd::translation::Format>,
-        "VtdBranch" => mmu::table::TableBranch<cell::table::CellPage, metal_x86_64::mmu::vtd::translation::Format>,
-        "AmdViTable" => mmu::table::TableStore<cell::table::CellPage, metal_x86_64::mmu::amdvi::translation::Format>,
-        "AmdViBranch" => mmu::table::TableBranch<cell::table::CellPage, metal_x86_64::mmu::amdvi::translation::Format>,
+        "VtdTable" => mmu::table::TableStore<material::table::CellPage, metal_x86_64::mmu::vtd::translation::Format>,
+        "VtdBranch" => mmu::table::TableBranch<material::table::CellPage, metal_x86_64::mmu::vtd::translation::Format>,
+        "AmdViTable" => mmu::table::TableStore<material::table::CellPage, metal_x86_64::mmu::amdvi::translation::Format>,
+        "AmdViBranch" => mmu::table::TableBranch<material::table::CellPage, metal_x86_64::mmu::amdvi::translation::Format>,
         "VtdDirectory" => metal_x86_64::mmu::vtd::directory::Table,
         "VtdBinding" => Option<metal_x86_64::mmu::vtd::binding::Binding>,
         "VtdSequence" => metal_x86_64::mmu::vtd::binding::Sequence,
@@ -146,31 +146,31 @@ pub fn report() {
     }
     #[cfg(target_arch = "aarch64")]
     rows! {
-        "SmmuTable" => mmu::table::TableStore<cell::table::CellPage, metal_aarch64::mmu::smmu::translation::Format>,
-        "SmmuBranch" => mmu::table::TableBranch<cell::table::CellPage, metal_aarch64::mmu::smmu::translation::Format>,
+        "SmmuTable" => mmu::table::TableStore<material::table::CellPage, metal_aarch64::mmu::smmu::translation::Format>,
+        "SmmuBranch" => mmu::table::TableBranch<material::table::CellPage, metal_aarch64::mmu::smmu::translation::Format>,
         "SmmuEntry" => metal_aarch64::mmu::smmu::directory::Entry,
         "SmmuQueue" => metal_aarch64::mmu::smmu::queue::Ring,
         "SmmuBinding" => Option<metal_aarch64::mmu::smmu::Binding>,
         "SmmuSequence" => metal_aarch64::mmu::smmu::Sequence,
     }
     rows! {
-        "CellPage" => cell::table::CellPage,
-        "CellStorage" => cell::CellStorage,
-        "PrivateCell" => cell::PrivateCell,
-        "CellObject" => cell::CellObject,
-        "ObjectSlot<CellObject>" => cage::ObjectSlot<cell::CellObject>,
+        "CellPage" => material::table::CellPage,
+        "CellStorage" => material::CellStorage,
+        "PrivateCell" => material::PrivateCell,
+        "CellObject" => material::CellObject,
+        "ObjectSlot<CellObject>" => cage::ObjectSlot<material::CellObject>,
         "CageStorage" => cage::CageStorage,
-        "CellPermit" => cell::CellPermit,
-        "HoldingSlot<CellPermit>" => pend::HoldingSlot<cell::CellPermit>,
-        "HoldingAccess<CellPermit>" => pend::HoldingAccess<cell::CellPermit>,
-        "grip::Spec" => cell::grip::Spec,
-        "grip::Pool<0>" => cell::grip::Pool<0>,
-        "grip::Pool<1>" => cell::grip::Pool<1>,
-        "grip::Pool<2>" => cell::grip::Pool<2>,
-        "grip::Pool<3>" => cell::grip::Pool<3>,
-        "grip::Palm" => cell::grip::Palm,
-        "CellReturn" => cell::CellReturn,
-        "ByteRequest" => cell::direct::ByteRequest,
+        "CellPermit" => material::CellPermit,
+        "HoldingSlot<CellPermit>" => pend::HoldingSlot<material::CellPermit>,
+        "HoldingAccess<CellPermit>" => pend::HoldingAccess<material::CellPermit>,
+        "grip::Spec" => material::grip::Spec,
+        "grip::Pool<0>" => material::grip::Pool<0>,
+        "grip::Pool<1>" => material::grip::Pool<1>,
+        "grip::Pool<2>" => material::grip::Pool<2>,
+        "grip::Pool<3>" => material::grip::Pool<3>,
+        "grip::Palm" => material::grip::Palm,
+        "CellReturn" => material::CellReturn,
+        "ByteRequest" => material::direct::ByteRequest,
         "InitialSpend" => pend::initial::InitialSpend,
         "AllocationConstruction" => allocator::AllocationConstruction,
         "Allowance" => allocator::Allowance,
@@ -199,13 +199,13 @@ pub fn report() {
         "HoldingSlot<FlatPermit>" => pend::HoldingSlot<flat::FlatPermit>,
         "PendId" => pend::PendId,
         "EdgeMaterial" => pend::EdgeMaterial,
-        "HoldingAccess<CellPermit, Observe>" => pend::HoldingAccess<cell::CellPermit,pend::Observe>,
+        "HoldingAccess<CellPermit, Observe>" => pend::HoldingAccess<material::CellPermit,pend::Observe>,
         "StorageBorrow" => pend::StorageBorrow,
         "BranchRevoker" => pend::BranchRevoker,
         "Sweep" => pend::Sweep,
         "RootIndex<1>" => pend::RootIndex<1>,
         "RootIndex<4>" => pend::RootIndex<4>,
-        "PoolReference<Pend<CellPermit>>" => allocator::pool::Reference<'static, pend::Pend<cell::CellPermit>>,
+        "PoolReference<Pend<CellPermit>>" => allocator::pool::Reference<'static, pend::Pend<material::CellPermit>>,
         "ProjectedReference<()>" => allocator::pool::ProjectedReference<'static, ()>,
         "TurnWorkspace<3>" => TurnWorkspace<'static, 3>,
         "TurnWorkspace<14>" => TurnWorkspace<'static, 14>,
@@ -237,7 +237,7 @@ pub fn report() {
     .unwrap();
     authority::<()>(&mut output, "Unitless");
     authority::<cage::CageId>(&mut output, "CageId");
-    authority::<cell::CellPermit>(&mut output, "CellPermit");
+    authority::<material::CellPermit>(&mut output, "CellPermit");
     authority::<flat::FlatPermit>(&mut output, "FlatPermit");
     authority::<nest::NestId>(&mut output, "NestId");
     authority::<nest::NestReserve>(&mut output, "NestReserve");

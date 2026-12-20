@@ -9,11 +9,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
-            cell::{
-                CellId, CellObject, CellPermit, CellReturn, CellStorage, Error, Rights,
-                direct::{ByteRequest, ControlOwner, Operation, Outcome as CpuOutcome, Permit},
-                grip,
-            },
+            cell::{CellId}, material::{CellObject, CellPermit, CellReturn, CellStorage, Error, Rights, direct::{ByteRequest, ControlOwner, Operation, Outcome as CpuOutcome, Permit}, grip},
             flat::{
                 Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
                 RetirementProgress, SlotOperation, SlotRequest, SlotRequestId, SlotResult,

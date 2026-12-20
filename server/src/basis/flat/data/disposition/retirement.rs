@@ -11,7 +11,8 @@ use crate::basis::flat::{
 };
 use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
-    cell::{CellId, CellLocator, CellReturn},
+    cell::CellId,
+    material::{CellLocator, CellReturn},
 };
 
 /// The exact content obligation discharged in this Turn. Neither absence

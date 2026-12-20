@@ -15,7 +15,8 @@ use super::{
 };
 use crate::basis::{
     cage::Published,
-    cell::{Cell, CellId, CellLocator, CellObject, CellPermit, CellReturn, PrivateCell, grip},
+    cell::CellId,
+    material::{CellLocator, CellObject, CellPermit, CellReturn, Disposition, PrivateCell, grip},
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 
@@ -77,7 +78,7 @@ impl HeldAt {
 // Idle ordinary Slots and new Candidates both start without a publication.
 pub struct SlotRecord {
     pub(super) range: PageRange,
-    pub(super) cell: Cell,
+    pub(super) cell: Disposition,
     care: Option<CareBinding>,
     data: Data,
 }
@@ -124,7 +125,7 @@ impl super::State {
         &mut self,
         turn: super::TurnScope<'_>,
         range: PageRange,
-        cell: Cell,
+        cell: Disposition,
     ) -> SlotObservation<Key<()>> {
         let insertion = self
             .prepare(turn, range)

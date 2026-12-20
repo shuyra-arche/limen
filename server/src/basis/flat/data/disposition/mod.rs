@@ -6,8 +6,8 @@ mod retirement;
 pub(in crate::basis::flat) use retirement::SettledContent;
 
 use super::{Boundary, CareResult, DecisionId, Evidence, RecoveryHolding, decision::ContentCommit};
-use crate::basis::cell::CellLocator;
 use crate::basis::flat::{CareControl, Error, Flat, TurnAccess};
+use crate::basis::material::CellLocator;
 
 impl Flat {
     /// Resolve the actual evidence and the original content record under

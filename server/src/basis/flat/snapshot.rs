@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        cell::{CellPermit, CellStorage, InitializedCell},
+        material::{CellPermit, CellStorage, InitializedCell},
         pend::initial::Handle,
     },
     utils::{

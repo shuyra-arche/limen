@@ -17,9 +17,9 @@ pub use tick::TickSource;
 use crate::{
     basis::{
         care::CareRequestId,
-        cell::CareObservation,
         copy::{Permit, QueueId, Rights},
         flat::SlotRequestId,
+        material::CareObservation,
         nest::{DeckPermit, view::ViewAdmission},
         pend::{self, ShutPermit},
         sign::{SignPermit, WaitOutcome},

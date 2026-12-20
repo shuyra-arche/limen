@@ -3,9 +3,8 @@
 use crate::{
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
-        cell::{
-            CellId, CellObject, CellPermit, CellReturn, CellStorage, PreparedCell, Rights, grip,
-        },
+        cell::CellId,
+        material::{CellObject, CellPermit, CellReturn, CellStorage, PreparedCell, Rights, grip},
         nest::{SpanId, ViewId, ViewProgress},
         pend::{
             BranchRevoker, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor,
@@ -333,7 +332,7 @@ impl Pages {
     }
 }
 
-use crate::basis::cell::table::CellPage;
+use crate::basis::material::table::CellPage;
 use crate::utils::allocator::treaty::{CellBudget, Plot};
 use metal::memory::mmu::internal::{Translation, TranslationPhase};
 
@@ -341,7 +340,7 @@ use metal::memory::mmu::internal::{Translation, TranslationPhase};
 pub enum Failure {
     Allocation(crate::utils::allocator::treaty::Error),
     Nest(crate::basis::nest::Error),
-    Cell(crate::basis::cell::Error),
+    Cell(crate::basis::material::Error),
     State,
 }
 

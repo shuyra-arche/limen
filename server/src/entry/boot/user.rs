@@ -4,7 +4,7 @@ use super::{KernelCandidate, KernelRoot, KernelStorage};
 use crate::{
     basis::{
         cage::{CageOwner, CageStorage},
-        cell::table::CellPage,
+        material::table::CellPage,
         nest::{DeckPermit, Error, NestClose, Qualification},
         pend::PendPool,
     },

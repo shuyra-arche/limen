@@ -3,7 +3,7 @@ use super::*;
 use core::sync::atomic::Ordering;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
-    cell::{CellObject, CellPermit, CellReturn},
+    material::{CellObject, CellPermit, CellReturn},
 };
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]

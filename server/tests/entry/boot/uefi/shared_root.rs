@@ -12,7 +12,7 @@ use metal::memory::mmu::{
 };
 #[cfg(target_arch = "x86_64")]
 use {
-    limen_server::{basis::cell::table::CellPage, utils::sync::treaty::TurnMode::Fast},
+    limen_server::{basis::material::table::CellPage, utils::sync::treaty::TurnMode::Fast},
     metal::memory::mmu::{
         internal::{
             OwnedTable,

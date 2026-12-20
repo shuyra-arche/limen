@@ -14,7 +14,7 @@ use crate::{
             Directory, ObjectSlot, Published,
             consent::{RECEIPT_PINS, RECEIPT_TURNS},
         },
-        cell::{CareId, Cell, CellObject, CellReturn, CellStorage, InitializedCell},
+        material::{CareId, CellObject, CellReturn, CellStorage, Disposition, InitializedCell},
         pend::{HoldingIdentity, initial::Handle},
     },
     utils::allocator::treaty::MappedStorage,
@@ -148,7 +148,7 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'turn>,
         placement: SlotInsertion<'turn>,
-        cell: Cell,
+        cell: Disposition,
         round: CareId,
         ticket: CareRequestId,
     ) -> (HeldAt, CareId, CareRequestId) {

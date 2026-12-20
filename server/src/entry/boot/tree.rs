@@ -2,7 +2,7 @@
 //! occupy positions. A hole has no charge unless a private path is prepaid.
 use super::Node;
 use crate::{
-    basis::cell::table::{CellPage, TableError},
+    basis::material::table::{CellPage, TableError},
     utils::sync::treaty::TurnMode::Fast,
 };
 use metal::{

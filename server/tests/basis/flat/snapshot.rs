@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::grip,
         flat::{RetirementProgress, SlotStorage},
+        material::grip,
     },
     utils::{
         allocator::{

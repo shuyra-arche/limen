@@ -5,7 +5,7 @@ use limen_treaty::model::{ByteLength, NestAddress};
 use {
     crate::{
         basis::{
-            cell::Rights,
+            material::Rights,
             nest::{DeckId, Error},
             unit::UnitId,
         },

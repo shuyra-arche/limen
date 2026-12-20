@@ -4,7 +4,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectSlot, Published},
-            cell::{self, CellId, CellObject, CellReturn, CellStorage},
+            cell::{CellId}, material::{self, CellObject, CellReturn, CellStorage},
             pend::initial::InitialSpend,
         },
         utils::{
@@ -39,7 +39,7 @@ pub(crate) unsafe fn publish_shared(
     let private = match image {
         Some(image) => {
             let (material, error) = slot.create_private(spending, material, Fast).err().unwrap();
-            assert_eq!(error, cell::Error::Scope);
+            assert_eq!(error, material::Error::Scope);
             slot.create_private_image(spending, material, image, Fast)
         }
         None => slot.create_private(spending, material, Fast),

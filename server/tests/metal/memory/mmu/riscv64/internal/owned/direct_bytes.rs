@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
-    cell::{
+    material::{
         CellObject, CellPermit, CellReturn, Error, Rights, derive_access,
         direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit},
         grip,

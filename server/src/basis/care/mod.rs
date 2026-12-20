@@ -6,8 +6,8 @@ mod receiver;
 mod zero;
 
 use crate::basis::{
-    cell::{CareId, CellPermit, care::usage::AccessSpec, grip},
     flat::{FlatPermit, HeldAt},
+    material::{CareId, CellPermit, care::usage::AccessSpec, grip},
     pend::HoldingAccess,
 };
 use metal::model::ByteRange;

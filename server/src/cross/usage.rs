@@ -1,6 +1,6 @@
 //! One local, exclusive PCI source with a retained coherent DMA aperture.
 use crate::basis::{
-    cell::{
+    material::{
         Error, Rights,
         direct::{Control, ControlOwner, Permit, PublishedControl},
         grip,

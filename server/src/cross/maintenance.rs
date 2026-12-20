@@ -4,8 +4,8 @@ use crate::{
     basis::{
         cage::{self, CageOwner, LocalHandle, LocalReceive},
         care::{CareRequest, CareRequestId},
-        cell::{CareId, CareMode},
         flat::{self, Flat, FlatIssuer, FlatPermit, HeldAt, PAIR_MAINTENANCE_TURNS},
+        material::{CareId, CareMode},
         pend::{self, DeliveryMode, HOLDING_PINS, HoldingAccess, Observe},
     },
     utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},

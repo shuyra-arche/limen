@@ -31,11 +31,7 @@ use {
             cage::{
                 self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
             },
-            cell::{
-                self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-                CellStorage, Rights, grip,
-                table::{CellPage, TableError},
-            },
+            cell::{CellId}, material::{self, CareId, CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Rights, grip, table::{CellPage, TableError}},
             care::{CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice, CareZero}, flat::{self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase as FlatPhase, SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage},
             nest::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress},
             pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
@@ -315,7 +311,7 @@ unsafe fn check_denied_audience(
     // A valid physical grant for the other Deck cannot reach it.
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) },
-        Err(nest::Error::Cell(cell::Error::Scope))
+        Err(nest::Error::Cell(material::Error::Scope))
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
     owner.cancel_preparation(Fast).unwrap();
@@ -325,7 +321,7 @@ unsafe fn check_denied_audience(
         .prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(
+            material::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -509,7 +505,7 @@ unsafe fn check_translations(
     assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
     metal::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
-    let request = cell::grip::Spec::for_admitted(
+    let request = material::grip::Spec::for_admitted(
         owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -519,7 +515,7 @@ unsafe fn check_translations(
             .issue_access(
                 RootSupply::new(supply, &TRANSLATION_PHYSICAL),
                 bytes,
-                cell::grip::Spec::for_admitted(
+                material::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_EXECUTE,
@@ -527,7 +523,7 @@ unsafe fn check_translations(
                 Fast,
             )
             .err(),
-        Some(cell::Error::Scope)
+        Some(material::Error::Scope)
     );
     let (authority, _) = object
         .issue_access(
@@ -575,7 +571,7 @@ unsafe fn check_translations(
     );
     let other = other_deck.map(|deck| {
         let request =
-            cell::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ_WRITE);
+            material::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ_WRITE);
         object
             .issue_access(
                 RootSupply::new(supply, &TRANSLATION_OTHER),
@@ -590,7 +586,7 @@ unsafe fn check_translations(
         .prepare(
             other.unwrap_or(authority),
             bytes,
-            cell::grip::Spec::for_admitted(
+            material::grip::Spec::for_admitted(
                 other_deck.unwrap_or(owner.deck()),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -602,7 +598,7 @@ unsafe fn check_translations(
         .prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -862,7 +858,7 @@ unsafe fn check_translations(
     assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
     assert_eq!(
         unsafe { TRANSLATION_RETURN.retire(cell, &mut cancelled, Fast) },
-        Err(cell::Error::Scope)
+        Err(material::Error::Scope)
     );
     assert!(cancelled.is_none());
     assert_eq!(
@@ -877,7 +873,7 @@ unsafe fn check_translations(
         .prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(
+            material::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -1031,7 +1027,7 @@ unsafe fn check_translations(
     assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
     assert_eq!(
         unsafe { TRANSLATION_RETURN.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Scope)
+        Err(material::Error::Scope)
     );
     assert!(retired.is_none());
     assert_eq!(
@@ -1046,7 +1042,7 @@ unsafe fn check_translations(
     assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
     assert_eq!(
         unsafe { TRANSLATION_RETURN.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Scope)
+        Err(material::Error::Scope)
     );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
@@ -1086,7 +1082,7 @@ unsafe fn check_translations(
         .prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(
+            material::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -1137,7 +1133,7 @@ unsafe fn check_translations(
     assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
     assert_eq!(
         unsafe { TRANSLATION_RETURN.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Scope)
+        Err(material::Error::Scope)
     );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
@@ -1217,7 +1213,7 @@ unsafe fn check_translations(
             Some((&FIRST_ACCESS, late)),
             Fast,
         ),
-        Err(nest::Error::Cell(cell::Error::Pend(pend::Error::Revoked)))
+        Err(nest::Error::Cell(material::Error::Pend(pend::Error::Revoked)))
     );
     assert_eq!(owner.nest().observe_view(projected_view), Ok(before));
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
@@ -1336,7 +1332,7 @@ unsafe fn check_translations(
     assert_ne!(next_span, span);
     assert_eq!(
         unsafe { owner.map(next_span, virtual_address, &FIRST_ACCESS, late, Fast) },
-        Err(nest::Error::Cell(cell::Error::Pend(pend::Error::Revoked)))
+        Err(nest::Error::Cell(material::Error::Pend(pend::Error::Revoked)))
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
     // The rejected accept must also have released the actual leaf claim.
@@ -1393,7 +1389,7 @@ unsafe fn retire_translation(
     let mut retired = None;
     assert_eq!(
         unsafe { TRANSLATION_RETURN.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Access)
+        Err(material::Error::Access)
     );
     assert!(retired.is_none());
     let mut cursor = TRANSLATION_RETURN.closed_accesses(cell).unwrap();
@@ -1478,18 +1474,18 @@ unsafe fn check_cell_closure(
         )
     };
     assert_ne!(cell, previous);
-    assert_eq!(stale.advance(Fast), Err(cell::Error::Scope));
+    assert_eq!(stale.advance(Fast), Err(material::Error::Scope));
     assert_eq!(DATA_RETURN.reservation(), Ok(Some(cell)));
     assert!(matches!(
         DATA_RETURN.closed_accesses(cell),
-        Err(cell::Error::Scope)
+        Err(material::Error::Scope)
     ));
     let interval = range(address, address + 2 * PAGE);
     let reserved = owner
         .reserve_span(limen_server::basis::nest::logical_range(interval))
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    let request = cell::grip::Spec::for_admitted(
+    let request = material::grip::Spec::for_admitted(
         owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -1672,19 +1668,19 @@ unsafe fn check_cell_closure(
     assert_eq!(left.inspect(PageOffset::new(0)), Ok(None));
     assert_eq!(
         hold(right, PageOffset::new(0), &object, cell, right_hold),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Cell(material::Error::Access))
     );
     assert_eq!(DATA_RETURN.reservation(), Ok(Some(cell)));
     assert_eq!(DATA_RETURN.observe(), Ok(None));
     let mut retired = None;
     assert_eq!(
         unsafe { DATA_RETURN.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Scope)
+        Err(material::Error::Scope)
     );
     assert!(retired.is_none());
     assert_eq!(
         release(&left, held_at, cell, left_grants.release, &WRONG_RETURN),
-        Err(flat::Error::Cell(cell::Error::Scope))
+        Err(flat::Error::Cell(material::Error::Scope))
     );
     assert_eq!(left.inspect(start).unwrap().unwrap().held, held_at);
     assert_eq!(
@@ -1882,10 +1878,10 @@ unsafe fn check_cell_closure(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast
         ),
-        Err(cell::Error::Shut)
+        Err(material::Error::Shut)
     );
     // Before any discovery handoff, closure wins over the remaining Make.
     assert_eq!(
@@ -1919,7 +1915,7 @@ unsafe fn check_cell_closure(
                 .nest()
                 .locate(owner.id())
                 .accept_closed_access(&mut cursor, found, other, Fast),
-            Err(nest::Error::Cell(cell::Error::Scope))
+            Err(nest::Error::Cell(material::Error::Scope))
         );
         assert_eq!(cursor.advance(Fast), Ok(discovery));
         owner
@@ -1939,7 +1935,7 @@ unsafe fn check_cell_closure(
     assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
     assert_eq!(
         unsafe { cell_return.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Access)
+        Err(material::Error::Access)
     );
     assert_eq!(
         allowance.balance().unwrap().occupied().get(),
@@ -1947,7 +1943,7 @@ unsafe fn check_cell_closure(
     );
     assert_eq!(
         unsafe { cell_return.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Access)
+        Err(material::Error::Access)
     );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
@@ -1977,7 +1973,7 @@ unsafe fn check_cell_closure(
     assert!(returned.retire(Fast).is_err());
     unsafe { cell_return.retire(cell, &mut retired, Fast) }.unwrap();
     assert_eq!(cell_return.observe(), Ok(None));
-    assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
+    assert_eq!(cursor.advance(Fast), Err(material::Error::Scope));
     authority.release().unwrap();
     cell_authority::root(supply, &object, authority.pend_id())
         .reclaim(Fast)
@@ -2191,10 +2187,10 @@ unsafe fn check_maintenance(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast
         ),
-        Err(cell::Error::Shut)
+        Err(material::Error::Shut)
     );
     assert_eq!(
         owner.begin_protect(
@@ -2204,7 +2200,7 @@ unsafe fn check_maintenance(
             Some((&SECOND_ACCESS, write)),
             Fast,
         ),
-        Err(nest::Error::Cell(cell::Error::Shut))
+        Err(nest::Error::Cell(material::Error::Shut))
     );
     assert_eq!(owner.nest().observe_view(projected_view), Ok(original));
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(write)));
@@ -2286,7 +2282,7 @@ unsafe fn check_maintenance(
     );
     assert_eq!(
         flat.open_maintained(held, round, None, ticket, successor, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Cell(material::Error::Access))
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
@@ -2323,13 +2319,13 @@ unsafe fn check_maintenance(
     assert_eq!(ticket.observe(), Ok(CareRequestState::Done(receipt)));
     ticket.acknowledge(receipt).unwrap();
     release_maintenance_chain(flat_supply, publication, successor_chain);
-    assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
-    assert_eq!(resumed.advance(Fast), Err(cell::Error::Scope));
+    assert_eq!(cursor.advance(Fast), Err(material::Error::Scope));
+    assert_eq!(resumed.advance(Fast), Err(material::Error::Scope));
     let read = FIRST_ACCESS
         .prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -2337,7 +2333,7 @@ unsafe fn check_maintenance(
         .prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(
+            material::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -2794,7 +2790,7 @@ unsafe fn check_effects(
     for wrong in [saved[1], canceled[0]] {
         assert_eq!(
             flat.maintenance_receiver(held, round, wrong, Fast).err(),
-            Some(flat::Error::Cell(cell::Error::Scope))
+            Some(flat::Error::Cell(material::Error::Scope))
         );
     }
     assert!(flat.maintenance_receiver(held, round, saved[0], Fast) == Ok(CareReceiver::Copy(copy)));
@@ -2854,7 +2850,7 @@ unsafe fn check_effects(
                 range: bytes,
                 ..zero_slice
             }, Fast),
-        Err(flat::Error::Cell(cell::Error::Scope))
+        Err(flat::Error::Cell(material::Error::Scope))
     );
     let cleared = zero.prepare(flat, zero_slice, Fast).unwrap();
     zero.accept(flat, held, round, cleared, control, Fast)
@@ -2865,7 +2861,7 @@ unsafe fn check_effects(
     zero.acknowledge(cleared).unwrap();
     assert_eq!(
         flat.open_maintained(held, round, Some(cleared), ticket, control, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Cell(material::Error::Access))
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
@@ -2875,7 +2871,7 @@ unsafe fn check_effects(
     );
     assert_eq!(
         flat.open_maintained(held, round, source.after, ticket, control, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Cell(material::Error::Access))
     );
 
     zero_authority.release().unwrap();
@@ -3234,7 +3230,7 @@ unsafe fn check_expansion(
         .prepare(
             authority,
             short,
-            cell::grip::Spec::for_admitted(
+            material::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -3250,7 +3246,7 @@ unsafe fn check_expansion(
             Some((&SECOND_ACCESS, wrong)),
             Fast,
         ),
-        Err(nest::Error::Cell(cell::Error::Scope))
+        Err(nest::Error::Cell(material::Error::Scope))
     );
     assert_eq!(owner.nest().observe_view(projected_view), Ok(before));
     SECOND_ACCESS.cancel(wrong, Fast).unwrap();
@@ -3259,7 +3255,7 @@ unsafe fn check_expansion(
         .prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(
+            material::grip::Spec::for_admitted(
                 owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
@@ -3294,14 +3290,14 @@ unsafe fn check_expansion(
             FIRST_ACCESS.prepare(
                 authority,
                 bytes,
-                cell::grip::Spec::for_admitted(
+                material::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ
                 ),
                 Fast
             ),
-            Err(cell::Error::Capacity)
+            Err(material::Error::Capacity)
         );
         let progress = unsafe { owner.advance_view(projected_view, Fast) }.unwrap();
         assert_eq!(
@@ -3333,7 +3329,7 @@ unsafe fn check_expansion(
         .prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -3342,10 +3338,10 @@ unsafe fn check_expansion(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast
         ),
-        Err(cell::Error::Capacity)
+        Err(material::Error::Capacity)
     );
     next
 }
@@ -3386,7 +3382,7 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 authority,
                 bytes,
-                cell::grip::Spec::for_admitted(
+                material::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -3439,20 +3435,20 @@ unsafe fn check_expansion_retirement(
             SECOND_ACCESS.prepare(
                 authority,
                 bytes,
-                cell::grip::Spec::for_admitted(
+                material::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ
                 ),
                 Fast
             ),
-            Err(cell::Error::Capacity)
+            Err(material::Error::Capacity)
         );
         assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
         assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
         assert_eq!(
             unsafe { TRANSLATION_RETURN.retire(cell, &mut retired, Fast) },
-            Err(cell::Error::Scope)
+            Err(material::Error::Scope)
         );
         assert_eq!(
             unsafe { owner.advance_view(projected_view, Fast) },
@@ -3483,7 +3479,7 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 authority,
                 bytes,
-                cell::grip::Spec::for_admitted(
+                material::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ,
@@ -3495,7 +3491,7 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 authority,
                 bytes,
-                cell::grip::Spec::for_admitted(
+                material::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,

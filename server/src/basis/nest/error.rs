@@ -3,11 +3,12 @@
 use {
     crate::{
         basis::{
-            cell::{
+            flat,
+            material::{
                 self,
                 table::{MaterialError, TableError},
             },
-            flat, pend,
+            pend,
         },
         utils::sync::treaty::TurnAcquireError,
     },
@@ -47,7 +48,7 @@ pub enum Error {
     Table(TableError),
     Switch(SwitchError),
     External(ExternalError),
-    Cell(cell::Error),
+    Cell(material::Error),
     Flat(flat::Error),
     Pend(pend::Error),
     Busy,

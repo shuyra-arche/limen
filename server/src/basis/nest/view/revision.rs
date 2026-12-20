@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{self, Rights, grip},
+        material::{self, Rights, grip},
         nest::{
             DeckId, DeckPermit, Error, NestLocator, NestStorage, Phase, ProtectCompletion,
             ProtectId, ProtectOutcome, Qualification, State,
@@ -215,7 +215,7 @@ impl NestLocator<'static> {
                     .admission_open(&cell)
                     .map_err(Error::Cell)?
                 {
-                    return Err(Error::Cell(cell::Error::Shut));
+                    return Err(Error::Cell(material::Error::Shut));
                 }
                 let placement = original.placement();
                 if original.range() != range {
@@ -242,7 +242,7 @@ impl NestLocator<'static> {
                     return Err(Error::State);
                 }
                 if original.view.rights != native_rights {
-                    return Err(Error::Cell(cell::Error::Access));
+                    return Err(Error::Cell(material::Error::Access));
                 }
                 check_change(original.view.rights, rights, input.is_some())?;
                 let next = successor(revision)?;
@@ -365,7 +365,7 @@ impl View {
     /// established matching physical rights and completed the old revision.
     pub(super) fn apply_protection(
         &mut self,
-        cell: &mut cell::CellTurn<'_>,
+        cell: &mut material::CellTurn<'_>,
         id: ViewId,
         physical: PhysicalRange,
         rights: Rights,
@@ -375,7 +375,7 @@ impl View {
         }
         let (next, target) = self.stage.protection(self.revision).ok_or(Error::State)?;
         if rights != target.rights() {
-            return Err(Error::Cell(cell::Error::Access));
+            return Err(Error::Cell(material::Error::Access));
         }
         match target.replacement() {
             None => self

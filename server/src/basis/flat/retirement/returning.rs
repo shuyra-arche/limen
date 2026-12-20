@@ -3,7 +3,7 @@
 use super::super::{Error, TurnMode, TurnWorkspace};
 use super::FlatDelete;
 use crate::{
-    basis::cell::{CellId, grip},
+    basis::{cell::CellId, material::grip},
     utils::allocator::treaty::Retired,
 };
 

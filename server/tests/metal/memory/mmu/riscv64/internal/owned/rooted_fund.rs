@@ -18,7 +18,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageStorage, CloseProgress},
-            cell::table::CellPage,
+            material::table::CellPage,
             room::{FundId, Occupancy, PeriodSettlement},
             sign::Sign,
             unit::{End, Lifecycle},
