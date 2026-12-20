@@ -45,10 +45,11 @@ compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format js
     --target "$target" -D warnings -C panic=abort --extern "limen_server=$artifact" --extern "metal=$metal"
     "${dependencies[@]}" --out-dir "$scratch")
 # A capacity check and a checked private request borrow their exact
-# positions until transfer. No second writer or repeated transfer is legal.
+# positions until transfer. Reject a second writer, a repeated transfer
+# or a handoff using another owner's operations.
 effects=("${compile[@]}" server/tests/custody/effect.rs)
 "${effects[@]}"
-for probe in alias:E0499 replay:E0382; do
+for probe in alias:E0499 replay:E0382 wrong_path:E0599; do
     if "${effects[@]}" --cfg "${probe%:*}" 2>"$scratch/effect.jsonl"; then
         printf 'Unexpected native effect access for %s\n' "$probe" >&2
         exit 1

@@ -22,7 +22,7 @@ mod basis {
 mod effect;
 
 use basis::{mapping::ViewId, material::grip};
-use effect::Effects;
+use effect::{EffectStorage, Effects};
 use identity::treaty::Slot;
 
 fn idle(owner: &mut Effects<'_, u64>, view: ViewId) {
@@ -48,4 +48,21 @@ fn staged(owner: &mut Effects<'static, u64, Option<Slot>>, id: grip::Id, view: V
     original.accept(view);
     #[cfg(replay)]
     original.accept(view);
+}
+
+fn single(owner: &EffectStorage<u64, 1>) -> Option<ViewId> {
+    owner.original()
+}
+
+#[cfg(wrong_path)]
+fn substitute(
+    cpu: &mut Effects<'static, u64, Option<Slot>>,
+    device: &mut Effects<'_, u64>,
+    pair: &EffectStorage<u64, 2>,
+    id: grip::Id,
+    view: ViewId,
+) {
+    cpu.free_effect().unwrap().publish(view, 1);
+    device.vacancy().unwrap().stage(id, 1);
+    let _ = pair.original();
 }
