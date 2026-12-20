@@ -11,11 +11,11 @@ use crate::{
     cross::{
         admission,
         continuation::{Current, KernelBinding, UnitPool, ending},
-        custody::internal::Binding,
         founding::create_with_deck_permit,
         occupancy::entry,
         participation,
     },
+    custody::internal::Binding,
     units::{dispatch::Dispatch, request::FirstUser},
     utils::sync::treaty::TurnMode::Fast,
 };

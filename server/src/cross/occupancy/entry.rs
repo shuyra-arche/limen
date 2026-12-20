@@ -3,7 +3,7 @@
 use crate::cross::continuation::{
     ExecutionEntry, KernelBinding, UnitPool, check_dispatchers, current::FundEntry, with_unit_room,
 };
-use crate::cross::custody::internal::Binding;
+use crate::custody::internal::Binding;
 use core::ops::Range;
 use {
     crate::{
@@ -62,7 +62,7 @@ fn confirm<T>(
     }
 }
 
-use crate::cross::custody::internal::Custody;
+use crate::custody::internal::Custody;
 pub(crate) fn enter_local<'a>(
     units: &'static UnitPool,
     room: &'static Room,

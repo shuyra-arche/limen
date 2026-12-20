@@ -286,7 +286,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         // an interrupted step. Identical physical addresses cannot stand
         // in for the original Cell and access generations.
         {
-            use crate::{basis::mapping, cross::custody::effect::EffectStorage};
+            use crate::{basis::mapping, custody::effect::EffectStorage};
             let mut owner = Box::leak(Box::new(EffectStorage::<u64, 1>::new())).bind();
             let local = {
                 let effects = &mut owner;
@@ -397,7 +397,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
 fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
     use crate::{
         basis::mapping::{self, DeckId, NestId, ViewId, view::EffectPosition},
-        cross::custody::effect::EffectStorage,
+        custody::effect::EffectStorage,
         utils::identity::treaty::Key,
     };
     crate::utils::sync::local::supply::<8>();

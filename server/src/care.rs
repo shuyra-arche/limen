@@ -11,7 +11,7 @@ use crate::{
     utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
-use super::{
+use crate::cross::{
     holding::CAGE_AUTHORITY_TURNS,
     holding::HoldingSource,
     holding::{CageSource, SourceError},
@@ -127,5 +127,5 @@ pub fn share_maintenance_to_cage<'a>(
 }
 
 #[cfg(test)]
-#[path = "../../tests/basis/hold/cage_maintenance.rs"]
+#[path = "../tests/care/cage.rs"]
 mod tests;

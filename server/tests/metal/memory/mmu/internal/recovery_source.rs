@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::cage::{CageStorage, ObjectRoots, ObjectSlot};
 use limen_server::basis::mapping::{Error as NestError, SpanPhase};
-use limen_server::cross::custody::internal::{Custody, settle_flat_recovery_source};
+use limen_server::custody::internal::{Custody, settle_flat_recovery_source};
 
 struct Funding {
     home: CageStorage,

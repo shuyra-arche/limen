@@ -12,16 +12,16 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::custody::internal::Custody;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::custody::internal::Custody;
 use limen_server::{
     basis::{
         mapping::{self, DeckId, DeckOperation, DeckPermit, DeckRights, NestReserve, NestStorage},
         pager::{RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, delivery},
         sign::WaitOutcome,
     },
-    cross::fault,
+    cross::continuation::fault,
     utils::sync::treaty::TurnLock,
 };
 use metal::model::InternalRange;

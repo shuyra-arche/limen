@@ -844,7 +844,7 @@ pub(super) fn map_sender(tree: &mut Tree<'_>) {
 }
 
 pub(super) fn appoint_sender(
-    slot: &limen_server::cross::custody::internal::DeckSlot,
+    slot: &limen_server::custody::internal::DeckSlot,
     id: limen_server::basis::mapping::DeckId,
 ) {
     use core::mem::MaybeUninit;
@@ -1382,7 +1382,7 @@ pub(super) fn pager_load() -> u64 {
 pub(super) fn check_unit(
     execution: &'static guest::execution::Resident,
     deck: limen_server::basis::mapping::DeckId,
-    binding: limen_server::cross::custody::internal::Binding,
+    binding: limen_server::custody::internal::Binding,
     permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::mapping::DeckPermit>,
 ) {
     use {
@@ -1394,7 +1394,7 @@ pub(super) fn check_unit(
             cross::{
                 admission,
                 continuation::ending,
-                fault,
+                continuation::fault,
                 founding::{Error, create_user_local},
                 occupancy::{entry, leave},
             },

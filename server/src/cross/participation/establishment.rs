@@ -1,12 +1,14 @@
 //! Establish independent resident supplies on the original native major.
-use crate::cross::{
-    continuation::settlement_nodes,
-    continuation::{KernelBinding, UnitPool},
-    custody::internal::Binding,
-};
 use crate::{
     basis::room::{Occupancy, Room},
     cross::occupancy::entry::start,
+};
+use crate::{
+    cross::{
+        continuation::settlement_nodes,
+        continuation::{KernelBinding, UnitPool},
+    },
+    custody::internal::Binding,
 };
 use {
     crate::basis::{

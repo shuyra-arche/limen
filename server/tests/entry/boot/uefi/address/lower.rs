@@ -14,7 +14,7 @@ use {
             },
             pend::{HoldingSlot, RootSupply},
         },
-        cross::custody::internal::{Custody, Effects, Source},
+        custody::internal::{Custody, Effects, Source},
         utils::sync::treaty::TurnMode::Fast,
     },
     metal::{

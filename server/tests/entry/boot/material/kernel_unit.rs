@@ -18,11 +18,11 @@ use {
         cross::{
             admission,
             continuation::{Current, KernelBinding, UnitPool, ending},
-            custody::internal::{Binding, Custody},
             founding::create_with_deck_permit,
             occupancy::{self, entry, leave, prepared},
             participation::{self, establishment::establish_in},
         },
+        custody::internal::{Binding, Custody},
         utils::sync::treaty::TurnMode::Fast,
     },
     metal::{

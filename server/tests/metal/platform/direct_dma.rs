@@ -22,7 +22,7 @@ use {
             },
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
-        cross::usage::{CoherentWindow, Command, Outcome, Owner},
+        custody::dma::{CoherentWindow, Command, Outcome, Owner},
         entry::boot::Boot,
         utils::{
             allocator::treaty::{AllocationConstruction, Config},

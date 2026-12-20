@@ -5,7 +5,7 @@ use core::sync::atomic::{
     Ordering::{Acquire, Release},
 };
 use guest::LocalStorage;
-use limen_server::cross::custody::internal::{
+use limen_server::custody::internal::{
     Binding, Custody, DeckSlot, Effects, Progress as CpuProgress,
 };
 use {

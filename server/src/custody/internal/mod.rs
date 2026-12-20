@@ -1,5 +1,6 @@
 //! Concrete native Internal usage, custody and execution-source contracts.
 mod custody;
+pub(crate) mod fault;
 mod issuer;
 pub(crate) mod link;
 mod retirement;

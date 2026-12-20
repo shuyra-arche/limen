@@ -1,7 +1,7 @@
 //! Follow the address relation across a partial installation, removal and slot reuse.
 use super::*;
 use limen_server::basis::cell;
-use limen_server::cross::custody::internal::Custody;
+use limen_server::custody::internal::Custody;
 
 #[inline(never)]
 pub(super) unsafe fn check(

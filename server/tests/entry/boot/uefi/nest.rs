@@ -5,11 +5,11 @@ use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::custody::internal::Custody;
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
+use limen_server::custody::internal::Custody;
 #[cfg(target_arch = "aarch64")]
 use metal_aarch64::mmu::format::Descriptors;
 #[cfg(target_arch = "x86_64")]
@@ -27,7 +27,7 @@ use limen_server::basis::mapping::{DeckClose, DeckPermit, DeckPublication};
 use limen_server::basis::mapping::{DeckStorage, ViewStorage};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::holding::{CageSource, SourceError};
-use limen_server::cross::span::{
+use limen_server::span::{
     Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
 use metal::memory::mmu::internal::{Usage, map_leaf, read_private};
@@ -597,7 +597,7 @@ fn continuation(current: &mut Current) -> u64 {
     let pc = (load_witness as *const ()).addr();
     assert_eq!(
         unsafe { current.allow_page_fault_in(pc..pc + 1) },
-        Err(limen_server::cross::fault::Error::Unsupported)
+        Err(limen_server::cross::continuation::fault::Error::Unsupported)
     );
     assert_eq!(unsafe { load_witness(alias) }, WITNESS.0[0]);
     let local = core::hint::black_box(42u64);
@@ -716,11 +716,11 @@ fn construct(boot: &Boot<'_>) -> Installed {
     }
     static PAGER: HoldingSlot<DeckPermit> = HoldingSlot::new();
     static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
-    static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
-        limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
+    static PROCESSOR_SOURCE: limen_server::custody::internal::Source =
+        limen_server::custody::internal::Source::new(&QUALIFICATION);
     // A prepared root is not a real installed Nest.
-    static mut EFFECTS: limen_server::cross::custody::internal::Effects<1> =
-        limen_server::cross::custody::internal::Effects::new();
+    static mut EFFECTS: limen_server::custody::internal::Effects<1> =
+        limen_server::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     use limen_server::basis::{
         cage::{CageStorage, ObjectRoots},

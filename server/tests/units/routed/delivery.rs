@@ -19,10 +19,10 @@ use limen_server::{
     cross::{
         admission,
         continuation::ending,
-        custody::internal::Binding,
         founding::create_user_local,
         occupancy::{entry, leave},
     },
+    custody::internal::Binding,
     units::{
         delivery::{Domain, Messages, Provider, Roles},
         request::{ReceiptRights, RouteSlot, RouteTarget},

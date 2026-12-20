@@ -8,7 +8,7 @@ use metal::memory::mmu::external::usage::controller::source::Route;
 use {
     limen_server::{
         basis::mapping::Error,
-        cross::custody::external::{RequesterControl, RequesterSlot},
+        custody::external::{RequesterControl, RequesterSlot},
         entry::boot::Boot,
     },
     metal::boot::treaty as diagnostic,
@@ -30,7 +30,7 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
     let ecam = function.physical();
     let driver = unsafe { &mut *(&raw mut DRIVER) }.write(external_context::Endpoint(endpoint));
     let original_driver = ptr::from_mut(driver).cast::<()>();
-    use limen_server::cross::custody::external::{Provided, RootSlot};
+    use limen_server::custody::external::{Provided, RootSlot};
     static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
     static mut ROOT: RootSlot<limen_server::basis::material::table::CellPage, Controller<'static>> =
         RootSlot::new();

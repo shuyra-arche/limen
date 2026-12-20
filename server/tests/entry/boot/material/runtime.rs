@@ -514,7 +514,7 @@ fn loaded(unit: UnitId) -> Option<&'static mut Loaded> {
 
 use limen_server::{
     basis::{mapping::SpanId, material::CellPermit, pend::PendPool},
-    cross::custody::internal::Custody,
+    custody::internal::Custody,
     units::arguments,
 };
 pub(crate) struct Arguments {

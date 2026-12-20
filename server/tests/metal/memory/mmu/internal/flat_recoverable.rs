@@ -1,7 +1,7 @@
 //! Recoverable contents restored, accessed, preserved and returned by the native owner.
 #[path = "../../../../basis/hold/native_destination.rs"]
 mod flat_home;
-use limen_server::cross::custody::internal::Custody;
+use limen_server::custody::internal::Custody;
 
 use core::{mem::MaybeUninit, num::NonZeroU64};
 use {

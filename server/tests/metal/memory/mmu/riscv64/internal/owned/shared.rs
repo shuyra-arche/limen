@@ -8,10 +8,10 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::custody::internal::{Custody, SharedPeers};
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::custody::internal::{Custody, SharedPeers};
 use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
 use {
     limen_server::{
@@ -135,7 +135,7 @@ static FUND_PEER_RETURN: limen_server::utils::sync::treaty::TurnLock<
 > = limen_server::utils::sync::treaty::TurnLock::new(None);
 pub(super) struct Peer {
     deck: mapping::DeckId,
-    pub(super) binding: limen_server::cross::custody::internal::Binding,
+    pub(super) binding: limen_server::custody::internal::Binding,
     pub(super) original: &'static HartPeer,
     firmware: core::ops::Range<usize>,
     pub(super) permit: Grant,

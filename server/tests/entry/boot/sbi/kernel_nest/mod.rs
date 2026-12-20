@@ -579,7 +579,7 @@ fn publish_root(
     let mut active = Some(bind_root(description, original, current, tree));
     static mut STORAGE: boot::KernelStorage<2, 2, 2, 2> = boot::KernelStorage::new();
     static mut ROOT: MaybeUninit<boot::KernelRoot> = MaybeUninit::uninit();
-    use limen_server::cross::custody::internal::Source;
+    use limen_server::custody::internal::Source;
     static CLOSED: mapping::Qualification = mapping::Qualification::new();
     static REJECT: Source = Source::new(&CLOSED);
     static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();

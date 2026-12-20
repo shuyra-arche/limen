@@ -10,7 +10,7 @@ use crate::{
         material::table::CellPage,
         pend::{BranchRevoker, HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
-    cross::custody::internal::{Custody, Effects, Source},
+    custody::internal::{Custody, Effects, Source},
     utils::sync::treaty::TurnMode,
 };
 use core::mem::MaybeUninit;

@@ -16,7 +16,7 @@ use {
             material::table::CellPage,
             pend::{HoldingSlot, RootSupply},
         },
-        cross::custody::internal::{Effects, Source},
+        custody::internal::{Effects, Source},
         entry::boot::{Condition, Retirement},
         utils::sync::treaty::TurnMode::Fast,
     },
@@ -379,7 +379,7 @@ pub(super) unsafe extern "C" fn replace(plan: *mut Plan) -> ! {
 fn publish(
     plan: &Plan,
 ) -> (
-    &'static mut limen_server::cross::custody::internal::Custody<'static, 'static>,
+    &'static mut limen_server::custody::internal::Custody<'static, 'static>,
     limen_server::basis::pend::HoldingAccess<DeckPermit>,
 ) {
     let root = plan.tree.nodes[3];
@@ -442,9 +442,8 @@ fn publish(
     assert_eq!(observation.root, Some(root.id));
     assert_eq!(observation.phase, mapping::Phase::Living);
 
-    static mut CUSTODY: MaybeUninit<
-        limen_server::cross::custody::internal::Custody<'static, 'static>,
-    > = MaybeUninit::uninit();
+    static mut CUSTODY: MaybeUninit<limen_server::custody::internal::Custody<'static, 'static>> =
+        MaybeUninit::uninit();
     (unsafe { (&mut *(&raw mut CUSTODY)).write(custody) }, permit)
 }
 

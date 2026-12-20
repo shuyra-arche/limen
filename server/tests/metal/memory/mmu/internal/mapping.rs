@@ -9,15 +9,15 @@ mod flat_authority;
 mod flat_home;
 #[path = "../../../../basis/mapping/reserve_authority.rs"]
 pub(crate) mod reserve_authority;
-use limen_server::cross::custody::internal::Custody;
+use limen_server::custody::internal::Custody;
 
 use core::mem::MaybeUninit;
 use limen_server::cross::holding::{CageSource, SourceError};
 use metal::memory::mmu::internal::read_private;
 use metal::memory::mmu::table::{TableId, TableProgress};
 
-use limen_server::cross::{
-    maintenance::{
+use limen_server::{
+    care::{
         Error as MaintenanceError, begin_flat_maintenance, prepare_flat_maintenance,
         share_maintenance_to_cage,
     },

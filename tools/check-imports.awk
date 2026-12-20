@@ -3,7 +3,11 @@
 function check(path) {
     sub(/^::/, "", path)
     sub(/::self$/, "", path)
-    if (file ~ /^server\/src\/cross\//) {
+    if (file ~ /^server\/src\/basis\//) {
+        if (path !~ /^crate::(care|cross|custody|entry|span|units)(::|$)/) return
+    } else if (file ~ /^server\/src\/custody\//) {
+        if (path !~ /^crate::(care|cross|entry|span|units)(::|$)/ && path !~ /^units::/) return
+    } else if (file ~ /^server\/src\/(cross\/|care\.rs$|span\.rs$)/) {
         if (path !~ /^crate::(entry|units)(::|$)/ && path !~ /^units::/) return
     } else {
         if (path !~ /^limen_treaty::units(::|$)/ &&

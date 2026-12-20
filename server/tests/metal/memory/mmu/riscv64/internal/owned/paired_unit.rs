@@ -20,11 +20,11 @@ use {
         cross::{
             admission,
             continuation::{Current, KernelBinding, ending},
-            custody::internal::{Binding, SharedPeers},
             founding::{self, create_migratable_in_deck, create_with_deck_permit},
             occupancy::{self, entry, leave, peer, prepared},
             participation::{self, establishment::establish_in},
         },
+        custody::internal::{Binding, SharedPeers},
         utils::sync::treaty::{Supply, TurnLock},
     },
     metal::{

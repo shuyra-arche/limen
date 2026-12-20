@@ -8,11 +8,22 @@ artifact=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "li
     | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
 metal=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "metal")
     | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
+treaty=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "limen_treaty")
+    | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
 mapfile -t dependencies < <(jq -r '
     select(.reason == "compiler-artifact") | .filenames[] | select(endswith(".rmeta"))
     | "-Ldependency=" + sub("/[^/]+$"; "")' <<<"$build" | sort -u)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
+
+# Only the common value crates and the owner's local helpers are visible.
+# Each compilation omits the other two coordinate modules entirely.
+for coordinate in cell flat nest; do
+    rustc --edition 2024 --crate-type lib --emit metadata --target "$target" \
+        -D warnings -C panic=abort --cfg "coordinate=\"$coordinate\"" \
+        --extern "metal=$metal" --extern "limen_treaty=$treaty" \
+        "${dependencies[@]}" --out-dir "$scratch" server/tests/basis/coordinates.rs
+done
 
 compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format json
     --target "$target" -D warnings -C panic=abort --extern "limen_server=$artifact" --extern "metal=$metal"

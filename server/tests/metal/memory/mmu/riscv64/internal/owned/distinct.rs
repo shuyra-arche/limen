@@ -10,7 +10,7 @@ use limen_server::basis::{
     material::{CellObject, CellPermit, CellReturn, Rights, grip},
     pend::HoldingAccess,
 };
-use limen_server::cross::custody::internal::{Custody, SharedPeers};
+use limen_server::custody::internal::{Custody, SharedPeers};
 use limen_server::utils::sync::treaty::TurnLock;
 use metal::model::{ByteOffset, ByteRange};
 
@@ -436,16 +436,16 @@ pub(super) fn start(
         )
         .unwrap();
     static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
-    static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
-        limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
+    static PROCESSOR_SOURCE: limen_server::custody::internal::Source =
+        limen_server::custody::internal::Source::new(&QUALIFICATION);
     let installed = Context::current();
     let domain = nest.locate(next).observe().unwrap();
-    static mut EFFECTS: limen_server::cross::custody::internal::Effects<3> =
-        limen_server::cross::custody::internal::Effects::new();
+    static mut EFFECTS: limen_server::custody::internal::Effects<3> =
+        limen_server::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     static CLOSED_QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
-    static CLOSED_SOURCE: limen_server::cross::custody::internal::Source =
-        limen_server::cross::custody::internal::Source::new(&CLOSED_QUALIFICATION);
+    static CLOSED_SOURCE: limen_server::custody::internal::Source =
+        limen_server::custody::internal::Source::new(&CLOSED_QUALIFICATION);
     CLOSED_QUALIFICATION.close().unwrap();
     // Reuse one rejected material position on the peer's resident dispatcher.
     // Each failure must leave both the installed tree and its effect supply intact.

@@ -12,12 +12,12 @@ use crate::{
 };
 use limen_treaty::model::NestRange;
 
-use super::{
-    custody::internal::ReserveIssuer,
+use crate::cross::{
     holding::HoldingSource,
     holding::{Admission, CAGE_AUTHORITY_TURNS, CAGE_HOLDING_TURNS},
     holding::{CageSource, SourceError},
 };
+use crate::custody::internal::ReserveIssuer;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -170,7 +170,7 @@ pub fn derive_reserve_to_cage(
 
 pub fn reserve_nest_span(
     source: (CageSource<'_>, LocalHandle),
-    nest: &mut crate::cross::custody::internal::Custody<'_, '_>,
+    nest: &mut crate::custody::internal::Custody<'_, '_>,
     range: NestRange,
     mode: TurnMode,
 ) -> Result<SpanId, Error> {

@@ -13,12 +13,12 @@ use {
         },
         cross::{
             continuation::{KernelBinding, UnitPool},
-            custody::internal::Binding,
             participation::{
                 self,
                 establishment::{EstablishError, EstablishFailure, establish_in},
             },
         },
+        custody::internal::Binding,
     },
     metal::processor::treaty::{self, DispatchSet, Dispatchers, InitialEntry, ProcessorId},
 };

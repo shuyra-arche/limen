@@ -12,10 +12,16 @@ macro_rules! native_fixture {
 
 #[path = "../../server/src/basis/mod.rs"]
 pub mod basis;
+#[path = "../../server/src/care.rs"]
+pub mod care;
 #[path = "../../server/src/cross/mod.rs"]
 pub mod cross;
+#[path = "../../server/src/custody/mod.rs"]
+pub mod custody;
 #[path = "../../server/src/entry/mod.rs"]
 pub mod entry;
+#[path = "../../server/src/span.rs"]
+pub mod span;
 #[path = "../../server/src/units/mod.rs"]
 pub mod units;
 #[path = "../../server/src/utils/mod.rs"]

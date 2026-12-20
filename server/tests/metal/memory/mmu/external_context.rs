@@ -7,7 +7,7 @@ use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use limen_server::basis::cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot};
 use limen_server::basis::mapping::{DeckClose, DeckPublication};
 use limen_server::basis::mapping::{DeckOperation, DeckRights, ViewStorage};
-use limen_server::cross::custody::external::{
+use limen_server::custody::external::{
     self, Custody, RequesterAssociation, RequesterProgress, RequesterSlot,
 };
 use limen_server::{

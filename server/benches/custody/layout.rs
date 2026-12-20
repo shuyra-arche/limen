@@ -11,7 +11,7 @@ use guest::LocalStorage;
 use {
     limen_server::{
         basis::{cage, care, copy, hold, mapping, material, pend, sign, unit},
-        cross::custody::{external, fixed, internal},
+        custody::{external, fixed, internal},
         utils::{
             allocator::treaty as allocator,
             sync::treaty::{Supply, TurnAccess, TurnPlan, TurnWorkspace},

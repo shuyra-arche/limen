@@ -463,7 +463,7 @@ impl NestStorage {
 }
 
 impl View {
-    pub(crate) fn adopt<'turn>(
+    pub(in crate::basis::mapping) fn adopt<'turn>(
         input: &grip::Hint,
         id: ViewId,
         audience: material::Audience,

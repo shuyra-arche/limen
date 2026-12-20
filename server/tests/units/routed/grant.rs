@@ -19,9 +19,9 @@ use limen_server::{
     },
     cross::{
         admission,
-        custody::internal::Binding,
         holding::{CageSource, SourceError},
     },
+    custody::internal::Binding,
     units::{
         delivery::{Domain, Provider, Roles, Subject},
         request::RouteSlot,

@@ -2,8 +2,8 @@
 mod ending;
 mod error;
 mod parked;
-mod qualification;
-use crate::cross::custody::internal::{Binding, Custody, DeckSlot};
+use crate::custody::internal::fault;
+use crate::custody::internal::{Binding, Custody, DeckSlot};
 pub use ending::end_page_fault;
 pub use parked::Parked;
 
@@ -146,7 +146,7 @@ impl<'a> Stopped<'a> {
         }
         self.deliver(sign, mode, || {
             owner.with_fault_usage(|binding, root| {
-                qualification::target(
+                fault::target(
                     binding,
                     self.native.qualification(),
                     root,
@@ -165,7 +165,7 @@ impl<'a> Stopped<'a> {
     ) -> Result<RecoveryAttempt, Error> {
         self.deliver(sign, mode, || {
             owner.with_fault_usage(self.native.deck(), |binding, root| {
-                qualification::target(
+                fault::target(
                     binding,
                     self.native.qualification(),
                     root,
@@ -375,7 +375,7 @@ impl From<crate::basis::mapping::Error> for RetirementError {
     }
 }
 
-pub(in crate::cross) fn settle_ending(
+pub(super) fn settle_ending(
     units: &UnitPool,
     room: &Room,
     unit: crate::basis::unit::UnitId,

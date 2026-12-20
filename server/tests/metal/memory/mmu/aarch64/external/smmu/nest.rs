@@ -5,7 +5,7 @@ use metal::memory::access::treaty::command::CommandControl;
 use metal::memory::mmu::external::usage::controller::source::Route;
 use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 use {
-    limen_server::{basis::mapping, cross::custody::external, entry::boot::Boot},
+    limen_server::{basis::mapping, custody::external, entry::boot::Boot},
     metal::{
         boot::treaty as diagnostic, description::treaty::devicetree::Node,
         memory::access::treaty::register::RegisterWindow, pci::EcamBusMaster,
@@ -232,7 +232,7 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
             "PASS provided-smmuv3 wrong-provider=1 pending-effect=1 root-slot-returned=1 original-control=1\n",
         );
     } else {
-        use limen_server::cross::custody::external::{Provided, RootSlot};
+        use limen_server::custody::external::{Provided, RootSlot};
         static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
         static mut ROOT: RootSlot<
             limen_server::basis::material::table::CellPage,

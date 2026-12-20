@@ -1,8 +1,10 @@
 //! External Rust boundary of the opaque supplies and typed requests.
 //! Compiled by the existing boot and resource compiler fixture.
+#[cfg(contract = "basis-grip-identity")]
+use limen_server::basis::cell;
 #[cfg(contract = "basis-room-roles")]
 use limen_server::basis::room;
-use limen_server::basis::{cage, care, cell, copy, hold, mapping, material, pager, sign, unit};
+use limen_server::basis::{cage, care, copy, hold, mapping, material, pager, sign, unit};
 pub fn declaration(
     offer: hold::ContentEvidenceOffer,
 ) -> Result<(hold::FlatId, hold::data::Spec), limen_server::basis::pend::Error> {
@@ -513,14 +515,14 @@ pub fn duplicate_fault_custody(owner: pager::delivery::Owner, close: pager::deli
 }
 
 #[cfg(contract = "basis-native-source")]
-pub fn rebind_source(binding: limen_server::cross::custody::internal::Binding) {
+pub fn rebind_source(binding: limen_server::custody::internal::Binding) {
     let _ = binding.logical;
     let _ = binding.source;
 }
 
 #[cfg(contract = "basis-native-issuer")]
-pub fn issue_source(binding: limen_server::cross::custody::internal::Binding) {
-    use limen_server::cross::custody::internal::Binding;
+pub fn issue_source(binding: limen_server::custody::internal::Binding) {
+    use limen_server::custody::internal::Binding;
     let _ = Binding::at;
     let _ = Binding::new;
     let _ = binding.position();
@@ -528,18 +530,18 @@ pub fn issue_source(binding: limen_server::cross::custody::internal::Binding) {
 
 #[cfg(contract = "basis-native-position")]
 pub fn exchange_source(
-    binding: limen_server::cross::custody::internal::Binding,
-    position: limen_server::cross::custody::internal::Binding<()>,
+    binding: limen_server::custody::internal::Binding,
+    position: limen_server::custody::internal::Binding<()>,
 ) {
-    use limen_server::cross::custody::internal::Binding;
+    use limen_server::custody::internal::Binding;
     let _: Binding = position;
     let _: Binding<()> = binding;
 }
 
 #[cfg(contract = "basis-peer-fields")]
 pub fn rewrite_peers(
-    peers: &mut limen_server::cross::custody::internal::SharedPeers<1>,
-    observations: &mut limen_server::cross::custody::internal::SharedAssociations,
+    peers: &mut limen_server::custody::internal::SharedPeers<1>,
+    observations: &mut limen_server::custody::internal::SharedAssociations,
 ) {
     peers[0].entries[0] = None;
     let entry = observations[0].as_mut().unwrap();
@@ -559,5 +561,5 @@ pub fn uneven_pair(
     a: metal::memory::mmu::internal::PeerSlots<1>,
     b: metal::memory::mmu::internal::PeerSlots<2>,
 ) {
-    let _: limen_server::cross::custody::internal::SharedPeers<1> = [a, b];
+    let _: limen_server::custody::internal::SharedPeers<1> = [a, b];
 }

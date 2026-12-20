@@ -21,7 +21,7 @@ grep -q 'api/src/memory.rs' errors
 git rm -q --cached api/src/memory.rs
 bash "$checker"
 # ISA selection and direct provider calls stay in the Metal implementation.
-mkdir -p server/src/{basis/room,cross/custody,entry/hook,metal/processor}
+mkdir -p server/src/{basis/room,cross,custody,entry/hook,metal/processor}
 printf '%s\n' '#[cfg(target_arch = "riscv64")]' > server/src/metal/processor/native.rs
 git add server/src/metal
 if bash "$checker" 2>errors; then
@@ -51,6 +51,13 @@ printf '%s\n' 'use super::{Error, entry::OrdinaryEntry};' \
 printf '%s\n' 'use {limen_treaty::routing::Selector, crate::units::{request::Grant, contract::Input}};' > server/src/entry/generic.rs
 git add server/src
 bash "$checker"
+printf '%s\n' 'use crate::{basis::{care, mapping}, utils::index};' > server/src/custody/local.rs
+git add server/src/custody/local.rs
+bash "$checker"
+printf '%s\n' 'use crate::{' '    custody as native,' '};' > server/src/basis/room/reverse.rs
+printf '%s\n' 'use crate::{basis::unit, cross::continuation};' > server/src/custody/execution.rs
+printf '%s\n' 'use crate::{entry::boot};' > server/src/care.rs
+printf '%s\n' 'use crate::{units as service};' > server/src/span.rs
 printf '%s\n' 'use crate::{units::request::Routes};' > server/src/cross/group.rs
 printf '%s\n' 'pub(crate) use crate::{' '    basis::unit,' '    entry as hooks,' '};' > server/src/cross/layers.rs
 printf '%s\n' 'use crate::units::execution::ExecutionProvider;' > server/src/entry/submit.rs
@@ -65,13 +72,14 @@ printf '%s\n' 'use crate::units::request::Routes;' > server/src/entry/submit.rs
 if bash "$checker" >errors 2>&1; then
     echo 'missed service or reverse-layer dependency' >&2; exit 1
 fi
-for path in cross/{group,layers} entry/{submit,wait,group,treaty,special,variant}; do
+for path in basis/room/reverse custody/execution care span cross/{group,layers} entry/{submit,wait,group,treaty,special,variant}; do
     grep -Fq "server/src/$path.rs" errors || { echo "missed $path" >&2; exit 1; }
 done
-git rm -qf server/src/cross/{group,layers}.rs server/src/entry/{submit,wait,group,treaty,special,variant}.rs
+git rm -qf server/src/{basis/room/reverse,custody/execution,care,span}.rs server/src/cross/{group,layers}.rs server/src/entry/{submit,wait,group,treaty,special,variant}.rs
+mkdir -p server/src/basis/room
 bash "$checker"
 printf '%s\n' '#[cfg(all(' '    target_arch = "aarch64",' '    limen_image = "elf"' '))]' > server/src/basis/room/park.rs
-printf '%s\n' 'use metal::memory::{riscv64::context::Context};' > server/src/cross/custody/fault.rs
+printf '%s\n' 'use metal::memory::{riscv64::context::Context};' > server/src/custody/fault.rs
 printf '%s\n' '#[cfg(any(limen_image = "elf", test))]' > server/src/basis/room/model.rs
 printf '%s\n' 'use metal::processor::x86_64;' > server/src/entry/hook/mod.rs
 mkdir -p server/src/utils/allocator
@@ -84,7 +92,7 @@ if bash "$checker" >errors 2>&1; then
 fi
 grep -q 'server/src/basis/room/model.rs' errors
 grep -q 'server/src/basis/room/park.rs' errors
-grep -q 'server/src/cross/custody/fault.rs' errors
+grep -q 'server/src/custody/fault.rs' errors
 grep -q 'server/src/entry/hook/mod.rs' errors
 grep -q 'server/src/utils/allocator/native.rs' errors
 grep -q 'server/src/cross/reverse.rs' errors

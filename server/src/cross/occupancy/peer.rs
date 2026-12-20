@@ -7,10 +7,8 @@ use {
             material::table::CellPage,
             room::{Occupancy, Room},
         },
-        cross::{
-            continuation::{UnitPool, with_unit_room},
-            custody::internal::{Binding, Custody},
-        },
+        cross::continuation::{UnitPool, with_unit_room},
+        custody::internal::{Binding, Custody},
         utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{

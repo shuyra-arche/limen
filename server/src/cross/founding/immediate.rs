@@ -16,7 +16,7 @@ use {
             sign::{Sign, SignId},
             unit::{KernelProfile, Origin, UnitId, fault::FaultSlot},
         },
-        cross::custody::internal::{Binding, Custody, DeckSlot},
+        custody::internal::{Binding, Custody, DeckSlot},
         utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::{

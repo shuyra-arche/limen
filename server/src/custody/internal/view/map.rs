@@ -1,18 +1,14 @@
 //! One first-View admission for ordinary, resident and recovered mappings.
-use super::{Custody, Editor, MAP_PINS, MAP_TURNS, Resolution, view_leaf};
+use super::{Custody, Editor, MAP_PINS, MAP_TURNS, view_leaf};
 use crate::{
     basis::{
-        cell,
         hold::{RecoveryWindow, ResidentPage},
-        mapping::{Error, SpanId, ViewId},
+        mapping::{Error, Placement, SpanId, ViewId},
         material::{self, grip, table::TableError},
     },
     utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
-use metal::{
-    memory::mmu::{internal::TranslationPhase, treaty::Privilege},
-    model::InternalAddress,
-};
+use metal::{memory::mmu::internal::TranslationPhase, model::InternalAddress};
 
 impl Custody<'_, '_> {
     /// Consume a Prepared access only if the selected placement, Cell authority,
@@ -35,7 +31,7 @@ impl Custody<'_, '_> {
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
         unsafe {
             self.view_editor().map_checked::<MAP_TURNS, MAP_PINS>(
-                Source::Ordinary(placement.into()),
+                Placement::Ordinary(placement.into()),
                 address,
                 &input,
                 mode,
@@ -63,17 +59,9 @@ impl Custody<'_, '_> {
             self.view_editor().map_checked::<
                 { MAP_TURNS + RecoveryWindow::TURNS },
                 { MAP_PINS + RecoveryWindow::PINS },
-            >(Source::Resident(span, page), address, &input, mode)
+            >(Placement::Resident(span, page), address, &input, mode)
         }
     }
-}
-
-// Only a Recovery can select the original request's user translation and
-// commit its decision. A resident source must name an ordinary Span.
-pub(super) enum Source<'a> {
-    Ordinary(Option<SpanId>),
-    Resident(SpanId, &'a ResidentPage<'a>),
-    Recovery(&'a Resolution),
 }
 
 impl Editor<'_, '_, '_> {
@@ -82,16 +70,12 @@ impl Editor<'_, '_, '_> {
     #[inline(never)]
     pub(super) unsafe fn map_checked<const TURNS: usize, const PINS: usize>(
         &mut self,
-        source: Source<'_>,
+        source: Placement<'_>,
         address: InternalAddress,
         input: &grip::Hint,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
-        let (placement, privilege, resolution) = match source {
-            Source::Ordinary(placement) => (placement, Privilege::Kernel, None),
-            Source::Resident(span, _) => (Some(span), Privilege::Kernel, None),
-            Source::Recovery(request) => (Some(request.span()), request.privilege(), Some(request)),
-        };
+        let privilege = source.privilege();
         let leaf = view_leaf(input).map_err(Error::Cell)?;
         let physical = input.physical();
         let range = crate::basis::nest::logical_range(
@@ -100,19 +84,12 @@ impl Editor<'_, '_, '_> {
         let binding = self.binding;
         let qualification = self.qualification;
         let (authorization, custody) = binding.state().acquire(|state| {
-            state.memo_position(binding, placement, range, resolution)?;
-            // Existing address ownership keeps its Conflict result. A distinct
-            // address cannot enter this custody's unfinished native wave.
-            if self.work.has_preparation() || self.work.is_editing() {
-                return Err(Error::Busy);
-            }
-            state.prepare_memo(binding)?;
-            let authorization = match placement {
-                Some(span) => state.span_authorization(span)?,
-                None => None,
-            };
-            let custody = state.custody_position(binding)?.ok_or(Error::Scope)?;
-            Ok::<_, Error>((authorization, custody))
+            state.prepare_map(
+                binding,
+                &source,
+                range,
+                self.work.has_preparation() || self.work.is_editing(),
+            )
         })??;
         if self.root.has_pending_edit() {
             return Err(Error::Table(TableError::State));
@@ -131,11 +108,7 @@ impl Editor<'_, '_, '_> {
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         input.plan_access(&mut plan).map_err(Error::Cell)?;
-        match source {
-            Source::Ordinary(_) => {}
-            Source::Resident(_, page) => page.plan(&mut plan).map_err(Error::Flat)?,
-            Source::Recovery(request) => request.plan(&mut plan)?,
-        }
+        source.plan(&mut plan)?;
         if let Some(grant) = authorization {
             grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
@@ -147,32 +120,17 @@ impl Editor<'_, '_, '_> {
             .acquire(mode, |held| {
                 let root = &*self.root;
                 let work = &mut *self.work;
-                let view = crate::cross::custody::view::publish_map(
-                    binding,
-                    placement,
+                binding.map(
+                    source,
                     range,
                     input,
                     qualification,
                     None,
-                    resolution.map(Resolution::permit),
                     authorization,
                     custody,
-                    resolution,
                     held,
-                    |held| {
+                    |_| {
                         root.installed().ok_or(Error::Scope)?;
-                        match source {
-                            Source::Ordinary(_) => {}
-                            Source::Resident(span, page) => {
-                                let interval = held
-                                    .access(binding.state())
-                                    .expect("original Nest")
-                                    .span_observation(span)?
-                                    .range;
-                                check_resident(page, held, interval, range, input.slice())?;
-                            }
-                            Source::Recovery(request) => request.validate(held, range, input)?,
-                        }
                         let translation = work.staged(input.id())?;
                         if translation.phase() != TranslationPhase::Prepared
                             || translation.physical() != physical
@@ -185,11 +143,7 @@ impl Editor<'_, '_, '_> {
                         Ok(work)
                     },
                     |work, id, _| core::ops::ControlFlow::Break(work.accept(input.id(), id)),
-                )?;
-                if let Source::Recovery(request) = source {
-                    request.record(held, view, 1);
-                }
-                Ok(view)
+                )
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);
@@ -198,27 +152,4 @@ impl Editor<'_, '_, '_> {
         }
         result
     }
-}
-
-fn check_resident(
-    page: &ResidentPage<'_>,
-    held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
-    span: limen_treaty::model::NestRange,
-    target: limen_treaty::model::NestRange,
-    region: cell::Slice,
-) -> Result<(), Error> {
-    let coordinates = page.coordinates();
-    let size = coordinates.granule.get();
-    if size != metal::memory::mmu::internal::PAGE_BYTES
-        || !span.covers(target)
-        || !span.start().get().is_multiple_of(size)
-    {
-        return Err(Error::Scope);
-    }
-    let selected = coordinates
-        .locate(span, target.start())
-        .filter(|page| page.range == target)
-        .ok_or(Error::Flat(crate::basis::hold::Error::Scope))?;
-    page.validate_page(held, selected.offset, region)
-        .map_err(Error::Flat)
 }

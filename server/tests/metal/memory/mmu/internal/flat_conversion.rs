@@ -1,7 +1,7 @@
 //! Physical conversion of a natively used ordinary Flat Holding.
 #[path = "../../../../basis/hold/native_destination.rs"]
 mod flat_home;
-use limen_server::cross::custody::internal::Custody;
+use limen_server::custody::internal::Custody;
 
 use core::mem::MaybeUninit;
 

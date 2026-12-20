@@ -8,7 +8,8 @@ use crate::{
         mapping::PreparedSeat,
         unit::{Origin, UnitId, UnitReservation},
     },
-    cross::{continuation::KernelBinding, custody::internal::Binding},
+    cross::continuation::KernelBinding,
+    custody::internal::Binding,
     utils::sync::treaty::TurnAccess,
 };
 

@@ -8,8 +8,11 @@ macro_rules! native_fixture {
 }
 
 pub mod basis;
+pub mod care;
 pub mod cross;
+pub mod custody;
 pub mod entry;
+pub mod span;
 pub mod units;
 pub mod utils;
 

@@ -290,7 +290,7 @@ fn revocation_needs_no_memo_supply_for_an_unmapped_span() {
 
 #[test]
 fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
-    use crate::{basis::mapping::view::EffectPosition, cross::custody::effect::EffectStorage};
+    use crate::{basis::mapping::view::EffectPosition, custody::effect::EffectStorage};
 
     let first = view();
     let deck = first.deck();

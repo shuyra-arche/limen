@@ -9,7 +9,7 @@ mod binding;
 use super::edu::{self, Endpoint, REQUESTER};
 use core::{arch::x86_64::_mm_mfence, mem::MaybeUninit};
 use limen_server::{
-    cross::custody::external::{RequesterControl, RequesterSlot},
+    custody::external::{RequesterControl, RequesterSlot},
     entry::boot::Boot,
 };
 use metal::model::{InternalAddress, PhysicalAddress};
@@ -177,7 +177,7 @@ fn nest(
     let (function, driver) = endpoint.into_stopped(boot, REQUESTER);
     let acpi = boot.acpi().unwrap();
     let ecam = acpi.pci_ecam_function(0, REQUESTER).unwrap().unwrap();
-    use limen_server::cross::custody::external::{Provided, RootSlot};
+    use limen_server::custody::external::{Provided, RootSlot};
     static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
     static mut ROOT: RootSlot<limen_server::basis::material::table::CellPage, Controller<'static>> =
         RootSlot::new();

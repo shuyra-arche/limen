@@ -6,7 +6,7 @@ use super::{
 #[inline(never)]
 pub(in super::super) fn check_submit(
     execution: &'static guest::execution::Resident,
-    binding: limen_server::cross::custody::internal::Binding,
+    binding: limen_server::custody::internal::Binding,
     permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::mapping::DeckPermit>,
     supplies: (&'static PendPool<RouteGrant>, &'static PendPool<UnitPermit>),
 ) {

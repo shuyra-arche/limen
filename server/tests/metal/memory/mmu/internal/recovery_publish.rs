@@ -4,7 +4,7 @@ use limen_server::basis::{
     mapping::{self, DeckPermit, NestReserve, NestStorage},
     pager::{RecoveryAddress, RecoveryDecision as Decision, RecoveryInput, delivery},
 };
-use limen_server::cross::custody::internal::Custody;
+use limen_server::custody::internal::Custody;
 
 #[inline(never)]
 pub(super) fn check(

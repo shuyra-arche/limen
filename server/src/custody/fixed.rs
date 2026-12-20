@@ -317,17 +317,14 @@ impl Custody<'_, '_> {
             if current.view_count() >= crate::basis::mapping::view::UNIT_VIEW_LIMIT {
                 return Err(Error::Capacity);
             }
-            super::view::publish_map(
-                self.deck(),
-                None,
+            self.deck().map(
+                crate::basis::mapping::Placement::Direct(permit),
                 range,
                 &input,
                 qualification,
                 None,
-                Some(permit),
                 None,
                 CustodyPosition::new(deck, self.position()),
-                None,
                 held,
                 |held| self.native_held(held),
                 |_, _, _| core::ops::ControlFlow::Continue(None),

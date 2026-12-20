@@ -6,7 +6,7 @@ use super::{
 #[inline(never)]
 pub(in super::super) fn check_recall_wait(
     execution: &'static guest::execution::Resident,
-    binding: limen_server::cross::custody::internal::Binding,
+    binding: limen_server::custody::internal::Binding,
     permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::mapping::DeckPermit>,
     records: &'static PendPool<RouteGrant>,
 ) {

@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::settlement_nodes;
-use crate::cross::fault::{RetirementError, settle_ending};
+use crate::cross::continuation::fault::{RetirementError, settle_ending};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -100,7 +100,7 @@ pub fn stop_dormant(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), E
 pub unsafe fn stop_ready_fixed(
     units: &UnitPool,
     room: &Room,
-    fixed: &crate::cross::custody::fixed::Custody<'_, '_>,
+    fixed: &crate::custody::fixed::Custody<'_, '_>,
     unit: UnitId,
 ) -> Result<(), Error> {
     room.check_scope(units.scope)?;

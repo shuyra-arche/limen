@@ -6,10 +6,10 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::custody::internal::DeckSlot;
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::custody::internal::DeckSlot;
 use {
     limen_server::{
         basis::{
@@ -20,7 +20,7 @@ use {
                 fault::FaultSlot,
             },
         },
-        cross::fault::{self as fault_protocol, Stopped},
+        cross::continuation::fault::{self as fault_protocol, Stopped},
         utils::sync::treaty::TurnLock,
     },
     metal::processor::treaty::{PageFaultCause, PageFaultOrigin},

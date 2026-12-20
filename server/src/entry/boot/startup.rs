@@ -7,10 +7,8 @@ use {
             room::{AdmissionId, Occupancy, Room, RoomState},
             unit::{UnitId, UnitPermit, UnitRights},
         },
-        cross::{
-            continuation::{ExecutionEntry, UnitPool, check_dispatchers},
-            custody::internal::Binding,
-        },
+        cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers},
+        custody::internal::Binding,
         units::request::StartupRoute,
         utils::sync::treaty::{TurnMode, TurnWorkspace},
     },

@@ -1,18 +1,18 @@
 //! Build an owned Sv39 successor of the real Bare boot environment.
 //! The guest maps only its retained image, qualified RAM, original DTB and the major's IOMMU control window.
 use limen_server::basis::pager;
-use limen_server::cross::custody::internal::{Custody, PreparedSharedOffer, RootCustody, Use};
+use limen_server::custody::internal::{Custody, PreparedSharedOffer, RootCustody, Use};
 use metal_riscv64::mmu::format::Descriptors;
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::mapping::ViewStorage;
 use limen_server::basis::mapping::{DeckClose, DeckPublication};
-use limen_server::cross::custody::external;
 use limen_server::cross::holding::{CageSource, SourceError};
+use limen_server::custody::external;
 use metal::memory::mmu::internal::{QualifiedRoot, Usage, map_leaf, read_private};
 use metal::memory::mmu::table::TableId;
 
-use limen_server::cross::span::{
+use limen_server::span::{
     Error as DeliveryError, derive_reserve_to_cage, reserve_nest_span, transfer_reserve_to_cage,
 };
 use metal::model::{
@@ -179,10 +179,10 @@ static WITNESS: Witness = Witness([0x51ab_0dcd_1234_abcd; 512]);
 static REPLACEMENT: Witness = Witness([0x8c11_772e_3210_6543; 512]);
 static mut WRITABLE: u64 = 0x1234;
 static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
-static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
-    limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
-static PEER_SOURCE: limen_server::cross::custody::internal::Source =
-    limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
+static PROCESSOR_SOURCE: limen_server::custody::internal::Source =
+    limen_server::custody::internal::Source::new(&QUALIFICATION);
+static PEER_SOURCE: limen_server::custody::internal::Source =
+    limen_server::custody::internal::Source::new(&QUALIFICATION);
 static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static ADMIN: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
 static INSPECT: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
@@ -1703,14 +1703,14 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         .unwrap();
     static BOOTSTRAP: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
     static CLOSE: DeckClose = DeckClose::new();
-    static mut EFFECTS: limen_server::cross::custody::internal::Effects<SHARE_VIEWS> =
-        limen_server::cross::custody::internal::Effects::new();
+    static mut EFFECTS: limen_server::custody::internal::Effects<SHARE_VIEWS> =
+        limen_server::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     // A closed original source rejects adoption without consuming the real
     // installed Usage or its prepaid effect positions.
     static CLOSED_QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
-    static CLOSED_SOURCE: limen_server::cross::custody::internal::Source =
-        limen_server::cross::custody::internal::Source::new(&CLOSED_QUALIFICATION);
+    static CLOSED_SOURCE: limen_server::custody::internal::Source =
+        limen_server::custody::internal::Source::new(&CLOSED_QUALIFICATION);
     CLOSED_QUALIFICATION.close().unwrap();
     use limen_server::basis::{
         cage::{CageStorage, ObjectRoots},

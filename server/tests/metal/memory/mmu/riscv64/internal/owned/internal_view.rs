@@ -1,8 +1,8 @@
 //! Two independently authorized internal Views of one Memo at the same address.
 use super::*;
 use limen_server::basis::pager;
-use limen_server::cross::custody::internal::Custody;
-use limen_server::cross::custody::internal::DeckSlot;
+use limen_server::custody::internal::Custody;
+use limen_server::custody::internal::DeckSlot;
 use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},

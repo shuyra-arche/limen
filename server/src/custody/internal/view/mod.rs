@@ -20,7 +20,7 @@ use {
             pager::{RecoveryAttempt, RecoveryInput, Resolution},
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
-        cross::custody::effect::{EffectStorage, Effects as BorrowedEffects},
+        custody::effect::{EffectStorage, Effects as BorrowedEffects},
         utils::{
             identity::treaty::Slot,
             sync::treaty::{TurnMode, TurnWorkspace},
@@ -387,8 +387,7 @@ impl Editor<'_, '_, '_> {
             .acquire(mode, |held| {
                 let root = &*self.root;
                 let work = &mut *self.work;
-                let id = crate::cross::custody::view::publish_project(
-                    binding,
+                binding.project(
                     request,
                     relation,
                     input,
@@ -396,8 +395,9 @@ impl Editor<'_, '_, '_> {
                     None,
                     span,
                     custody,
+                    publish,
                     held,
-                    |held| {
+                    |_| {
                         root.installed().ok_or(Error::Scope)?;
                         let translation = work.staged(input.id())?;
                         if crate::basis::nest::logical_range(translation.range()) != relation.range
@@ -408,17 +408,10 @@ impl Editor<'_, '_, '_> {
                         {
                             return Err(Error::Scope);
                         }
-                        if let Some(publish) = publish {
-                            publish.validate(held, relation.range, input)?;
-                        }
                         Ok(work)
                     },
                     |work, id, _| core::ops::ControlFlow::Break(work.accept(input.id(), id)),
-                )?;
-                if let Some(publish) = publish {
-                    publish.record(held, id, 1);
-                }
-                Ok(id)
+                )
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);
@@ -660,7 +653,7 @@ impl Editor<'_, '_, '_> {
 
                 unsafe {
                     self.map_checked::<RECOVERY_TURNS, RECOVERY_PINS>(
-                        map::Source::Recovery(work),
+                        crate::basis::mapping::Placement::Recovery(work),
                         InternalAddress::new(address.get()),
                         prepared,
                         mode,

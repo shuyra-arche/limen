@@ -15,12 +15,12 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
-use limen_server::cross::custody::internal::{Binding, DeckSlot, Progress as CpuProgress};
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
+use limen_server::custody::internal::{Binding, DeckSlot, Progress as CpuProgress};
 use metal::processor::treaty::RuntimeEntry;
 
 use metal::model::InternalRange;
@@ -36,8 +36,8 @@ use {
             room::{Admissions, Occupancy, Participants},
             unit::{End, Lifecycle, Stacks, UnitRecord},
         },
-        cross::span::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
         entry::boot::Boot,
+        span::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
         utils::{
             allocator::treaty::pool::{self, GroupSlot, Pool, Retirement},
             sync::treaty::{
@@ -456,8 +456,8 @@ fn install_deck(
     let cpu = cpus.cpu(peer() as u64).unwrap();
     let control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
     let control = unsafe { (&mut *(&raw mut PEER_CONTROL)).write(control) };
-    static mut PEER_EFFECTS: limen_server::cross::custody::internal::Effects<1> =
-        limen_server::cross::custody::internal::Effects::new();
+    static mut PEER_EFFECTS: limen_server::custody::internal::Effects<1> =
+        limen_server::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut PEER_EFFECTS) };
     let slot = unsafe { (&mut *(&raw mut PEER_DECK)).write(DeckSlot::new(control, effects)) };
     slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
@@ -484,7 +484,7 @@ type DeckGrant = limen_server::basis::pend::HoldingAccess<limen_server::basis::m
 #[derive(Clone, Copy)]
 pub(super) struct UnitGrants {
     pub id: DeckId,
-    pub other: limen_server::cross::custody::internal::Binding,
+    pub other: limen_server::custody::internal::Binding,
     pub bind: DeckGrant,
     pub inspect: DeckGrant,
     pub revoked: DeckGrant,

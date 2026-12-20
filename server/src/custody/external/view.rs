@@ -179,8 +179,7 @@ impl Custody {
             span.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
         plan.acquire(mode, |held| {
-            crate::cross::custody::view::publish_project(
-                deck,
+            deck.project(
                 request,
                 relation,
                 &input,
@@ -188,6 +187,7 @@ impl Custody {
                 Some(audience),
                 span,
                 custody_position,
+                None,
                 held,
                 |held| prepared.check(held).map_err(Error::Table),
                 |checked, id, held| {
@@ -354,17 +354,14 @@ impl Custody {
             plan.acquire(mode, |held| {
                 source.qualification().check_open(held)?;
                 management.check_management(held, deck.nest())?;
-                crate::cross::custody::view::publish_map(
-                    deck,
-                    None,
+                deck.map(
+                    crate::basis::mapping::Placement::Direct(permit),
                     range,
                     &input,
                     source.qualification(),
                     Some(Audience::reserved_source(reservation)),
-                    Some(permit),
                     None,
                     custody_position,
-                    None,
                     held,
                     |held| prepared.check(held).map_err(Error::Table),
                     |checked, id, held| {

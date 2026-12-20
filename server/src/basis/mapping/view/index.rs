@@ -144,7 +144,7 @@ impl State {
             .filter(|id| id.deck() == deck))
     }
 
-    pub(crate) fn link_view(&mut self, id: ViewId, mut view: View) {
+    pub(in crate::basis::mapping) fn link_view(&mut self, id: ViewId, mut view: View) {
         assert!(view.connects(id));
         let at = id.position.slot();
         let memo = self.memo_mut(id.memo()).expect("retained address");

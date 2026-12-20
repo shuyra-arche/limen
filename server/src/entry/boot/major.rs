@@ -3,7 +3,8 @@
 use super::{Boot, Departure, Payload, Supply, founding, minor, seal::Seal, startup::Startup};
 use crate::{
     basis::{cage::CageOwner, mapping::DeckPermit, pend::HoldingAccess},
-    cross::{custody::internal::Binding, participation},
+    cross::participation,
+    custody::internal::Binding,
     units::{
         dispatch::Dispatch,
         request::{self, FirstUser},
@@ -229,9 +230,9 @@ impl<P: Platform<B>, const B: usize> Successor<P, B> {
     pub unsafe fn activate(
         &mut self,
         usage: super::Resident,
-    ) -> &'static mut crate::cross::custody::internal::Custody<'static, 'static> {
+    ) -> &'static mut crate::custody::internal::Custody<'static, 'static> {
         use crate::{
-            basis::mapping::Qualification, cross::custody::internal::Source,
+            basis::mapping::Qualification, custody::internal::Source,
             utils::sync::treaty::TurnMode::Fast,
         };
         static QUALIFICATION: Qualification = Qualification::new();

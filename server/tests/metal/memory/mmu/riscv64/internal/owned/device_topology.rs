@@ -1,6 +1,6 @@
 //! Revalidate a proposed expansion while the original EDU command is draining.
 use super::{Controls, DeviceTree, RID, mapping};
-use limen_server::cross::custody::external;
+use limen_server::custody::external;
 
 fn put_word(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_be_bytes());

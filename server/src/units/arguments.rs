@@ -12,7 +12,7 @@ use crate::{
             initial::{Handle, Initial, InitialSpend, Revoker},
         },
     },
-    cross::custody::internal::Custody,
+    custody::internal::Custody,
     utils::{
         allocator::treaty::{
             AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,

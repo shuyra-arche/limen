@@ -10,6 +10,8 @@ pub(crate) mod deck;
 mod error;
 mod exclusion;
 pub(crate) mod identity;
+mod map;
+pub(crate) use map::Placement;
 mod memo;
 pub mod pager;
 mod qualification;

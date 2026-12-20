@@ -1,8 +1,8 @@
 //! Internal and external Views of one Memo with independent CPU and PCI EDU grants.
 use super::*;
 use limen_server::basis::mapping::{DeckClose, DeckPublication};
-use limen_server::cross::custody::external;
-use limen_server::cross::custody::internal::Custody;
+use limen_server::custody::external;
+use limen_server::custody::internal::Custody;
 use {
     limen_server::utils::sync::treaty::TurnAcquireError,
     metal::memory::access::treaty::command::Direction,

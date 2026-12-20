@@ -1,6 +1,6 @@
 //! Device Package supplying the original hardware through the open contract.
 
-use limen_server::cross::custody::external::RequesterProvider;
+use limen_server::custody::external::RequesterProvider;
 use metal::model::PhysicalRange;
 use {
     metal::memory::mmu::{

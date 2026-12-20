@@ -12,7 +12,7 @@ use {
             material::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
-        cross::custody::internal::Custody,
+        custody::internal::Custody,
         utils::{
             allocator::treaty::{AllocationConstruction, Allowance},
             sync::treaty::TurnMode::Fast,

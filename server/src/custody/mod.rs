@@ -1,9 +1,9 @@
 //! Joint native custody at the actual owner boundary.
+pub mod dma;
 pub(crate) mod effect;
 pub mod external;
 pub mod fixed;
 pub mod internal;
-pub(crate) mod view;
 
 use {
     crate::{

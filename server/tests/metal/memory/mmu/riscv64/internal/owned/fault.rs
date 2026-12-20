@@ -10,7 +10,7 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use {
     limen_server::{
         basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
-        cross::fault::end_page_fault,
+        cross::continuation::fault::end_page_fault,
     },
     metal::processor::treaty::PageFaultCause,
 };
@@ -61,7 +61,7 @@ fn denied(current: &mut Current) -> u64 {
 }
 pub(super) fn check(
     exec: &'static Resident,
-    slot: &limen_server::cross::custody::internal::DeckSlot,
+    slot: &limen_server::custody::internal::DeckSlot,
     deck: mapping::DeckId,
     permit: pend::HoldingAccess<mapping::DeckPermit>,
 ) {

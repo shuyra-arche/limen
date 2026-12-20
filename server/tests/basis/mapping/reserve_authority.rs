@@ -4,7 +4,7 @@ use limen_server::{
         mapping::NestReserve,
         pend::{PendId, PendPool, PooledRecord},
     },
-    cross::custody::internal::Custody,
+    custody::internal::Custody,
 };
 
 #[path = "../pend/find.rs"]

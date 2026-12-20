@@ -14,11 +14,11 @@ use limen_server::{
         unit::UnitId,
     },
     cross::{
-        custody::internal::{DeckSlot, Progress as CpuProgress, Source},
         founding::create_user_local,
         occupancy::{entry, leave},
         participation,
     },
+    custody::internal::{DeckSlot, Progress as CpuProgress, Source},
     units::{
         delivery::{Domain, Provider},
         request::RouteAccess,

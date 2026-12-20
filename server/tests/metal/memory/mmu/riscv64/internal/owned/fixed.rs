@@ -23,7 +23,7 @@ use {
             },
             unit::End,
         },
-        cross::custody::{fixed as fixed_path, internal::Source},
+        custody::{fixed as fixed_path, internal::Source},
     },
     metal::{description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus},
 };

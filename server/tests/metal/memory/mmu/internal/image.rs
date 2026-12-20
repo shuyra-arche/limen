@@ -5,7 +5,7 @@ use limen_server::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
         material::{CellObject, CellPermit},
     },
-    cross::custody::internal::Custody,
+    custody::internal::Custody,
 };
 
 #[path = "../../../../basis/ordinary_ram/allocation.rs"]

@@ -8,7 +8,7 @@ use crate::basis::{
     material::table::CellPage,
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
-use crate::cross::custody::{RootObservation, effect::EffectStorage, internal};
+use crate::custody::{RootObservation, effect::EffectStorage, internal};
 use {
     crate::utils::{
         identity::treaty::Slot,

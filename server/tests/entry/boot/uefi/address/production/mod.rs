@@ -612,7 +612,7 @@ fn prepare_control(
     usage.unwrap()
 }
 
-type Home = limen_server::cross::custody::internal::Custody<'static, 'static>;
+type Home = limen_server::custody::internal::Custody<'static, 'static>;
 #[inline(never)]
 fn user_root(
     tree: &mut boot::Tables<4>,

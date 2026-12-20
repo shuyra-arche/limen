@@ -15,11 +15,11 @@ use {
         cross::{
             admission,
             continuation::{Current, ending},
-            custody::internal::{Binding, SharedPeers},
             founding::create_with_deck_permit,
             occupancy::{self, leave, peer, prepared},
             participation,
         },
+        custody::internal::{Binding, SharedPeers},
         utils::sync::treaty::TurnLock,
     },
     metal::{
@@ -525,7 +525,7 @@ fn publish_home(
             cage::ObjectRoots,
             mapping::{LinkStorage, NestClose, NestDestination},
         },
-        cross::custody::internal::{Effects, Source},
+        custody::internal::{Effects, Source},
     };
     static HOME: CageStorage = CageStorage::new();
     static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();

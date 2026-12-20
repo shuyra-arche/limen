@@ -15,10 +15,8 @@ use limen_server::{
         sign::{WaitOutcome, WaitResult},
         unit::{End, Lifecycle},
     },
-    cross::{
-        custody::internal::DeckSlot,
-        park::{self as execution, NestCondition, WaitProgress, WaitSet, WaitSource},
-    },
+    cross::park::{self as execution, NestCondition, WaitProgress, WaitSet, WaitSource},
+    custody::internal::DeckSlot,
     utils::sync::treaty::TurnLock,
 };
 

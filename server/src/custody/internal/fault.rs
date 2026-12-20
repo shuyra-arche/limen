@@ -1,5 +1,6 @@
 //! Check the captured processor and its original installed translation.
 
+use super::range;
 use {
     crate::{
         basis::{
@@ -7,7 +8,6 @@ use {
             material::table::CellPage,
             pager::fault::{FaultTarget, access},
         },
-        cross::custody::internal::range,
         utils::sync::treaty::TurnMode,
     },
     metal::{
@@ -16,7 +16,7 @@ use {
     },
 };
 
-pub(super) fn target(
+pub(crate) fn target(
     binding: DeckId,
     qualification: &'static Qualification,
     root: &Usage<'_, '_, CellPage>,

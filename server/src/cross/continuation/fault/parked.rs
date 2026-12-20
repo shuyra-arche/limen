@@ -10,8 +10,7 @@ use crate::basis::{
     unit::{End, FaultReason, fault::WaitPhase},
 };
 use crate::{
-    cross::{continuation::KernelBinding, custody::internal::Binding},
-    utils::sync::treaty::TurnAccess,
+    cross::continuation::KernelBinding, custody::internal::Binding, utils::sync::treaty::TurnAccess,
 };
 
 #[derive(Clone, Copy)]

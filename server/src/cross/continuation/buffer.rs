@@ -7,7 +7,7 @@ use {
             mapping::{LinkId, view::BufferPosition},
             unit::UnitId,
         },
-        cross::custody::internal::Binding,
+        custody::internal::Binding,
         utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::memory::mmu::{internal::BootWords, treaty::Context},

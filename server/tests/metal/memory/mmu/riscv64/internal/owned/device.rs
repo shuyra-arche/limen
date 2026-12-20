@@ -2,8 +2,8 @@
 use super::*;
 use limen_server::basis::mapping::Qualification;
 use limen_server::basis::mapping::{DeckClose, DeckPublication};
-use limen_server::cross::custody::external;
-use limen_server::cross::custody::internal::Custody;
+use limen_server::custody::external;
+use limen_server::custody::internal::Custody;
 use metal::memory::access::treaty::command::{CommandControl, Direction};
 use metal::memory::mmu::external::usage::controller::source::Route;
 use metal::{

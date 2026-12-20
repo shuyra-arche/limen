@@ -21,8 +21,8 @@ use limen_treaty::model::{NestAddress, NestRange};
 pub type MemoId = super::identity::EntryId<Memo>;
 
 impl super::State {
-    pub(crate) fn memo_position(
-        &mut self,
+    pub(in crate::basis::mapping) fn memo_position(
+        &self,
         deck: super::DeckId,
         placement: Option<SpanId>,
         range: NestRange,
@@ -39,13 +39,16 @@ impl super::State {
         self.memos.position(range).map_err(|_| Error::Conflict)
     }
 
-    pub(crate) fn prepare_memo(&self, deck: super::DeckId) -> Result<ViewId, Error> {
+    pub(in crate::basis::mapping) fn prepare_memo(
+        &self,
+        deck: super::DeckId,
+    ) -> Result<ViewId, Error> {
         let memo = self.next_region(deck.nest(), self.memos.records())?;
         ViewId::prepare(&self.views, memo, deck)
     }
 
     /// Publish the address and the first independently issued View under the same Nest Turn.
-    pub(crate) fn publish_memo(
+    pub(in crate::basis::mapping) fn publish_memo(
         &mut self,
         position: Insertion<NestAddress>,
         placement: Option<SpanId>,

@@ -86,7 +86,7 @@ pub struct Source {
 
 /// A custody already identifies its Deck. Only its original source and
 /// issuance must survive independently of that Deck.
-pub(in crate::cross::custody) type SourcePosition = Binding<()>;
+pub(in crate::custody) type SourcePosition = Binding<()>;
 
 impl Source {
     pub const fn new(qualification: &'static Qualification) -> Self {
@@ -107,7 +107,7 @@ impl Source {
         plan.insert(&self.state).map_err(|_| Error::Capacity)?;
         Ok(())
     }
-    pub(in crate::cross::custody) fn prepare(
+    pub(in crate::custody) fn prepare(
         &'static self,
         held: &mut TurnAccess<'_>,
         logical: DeckId,
@@ -149,13 +149,13 @@ impl Binding {
             },
         }
     }
-    pub(in crate::cross::custody) fn new(logical: DeckId, position: SourcePosition) -> Self {
+    pub(in crate::custody) fn new(logical: DeckId, position: SourcePosition) -> Self {
         Self {
             logical,
             source: position.source,
         }
     }
-    pub(in crate::cross::custody) fn position(self) -> SourcePosition {
+    pub(in crate::custody) fn position(self) -> SourcePosition {
         Binding {
             logical: (),
             source: self.source,
@@ -223,7 +223,7 @@ impl Binding {
                 .expect("original source"),
         )
     }
-    pub(in crate::cross::custody) fn install(self, held: &mut TurnAccess<'_>, native: Context) {
+    pub(in crate::custody) fn install(self, held: &mut TurnAccess<'_>, native: Context) {
         self.publish(held, Residence::Installed(native));
     }
     pub(super) fn take(self, held: &mut TurnAccess<'_>) -> Residence {
@@ -236,7 +236,7 @@ impl Binding {
         assert!(state.peers.iter().all(Option::is_none));
         slot.state.take().expect("occupied source").residence
     }
-    pub(in crate::cross::custody) fn release(self, held: &mut TurnAccess<'_>) {
+    pub(in crate::custody) fn release(self, held: &mut TurnAccess<'_>) {
         assert!(matches!(self.take(held), Residence::Installed(_)));
     }
     pub(super) fn reap(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -1114,11 +1114,11 @@ impl DeckSlot {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/cross/custody/source.rs"]
+#[path = "../../../tests/custody/source.rs"]
 mod tests;
 
 native_fixture! {
-    #[path = "../../../../tests/basis/mapping/installation.rs"]
+    #[path = "../../../tests/basis/mapping/installation.rs"]
     pub(crate) mod verification;
 }
 

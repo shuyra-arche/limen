@@ -38,7 +38,7 @@ use {
                 founding::{ISSUE_TURNS, UnitIssues},
             },
         },
-        cross::custody::internal::Binding,
+        custody::internal::Binding,
         utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::processor::treaty::ProcessorId,
