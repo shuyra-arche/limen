@@ -1,5 +1,5 @@
 //! One first-View admission for ordinary, resident and recovered mappings.
-use super::{Custody, Editor, MAP_PINS, MAP_TURNS, Publish, view_leaf};
+use super::{Custody, Editor, MAP_PINS, MAP_TURNS, Resolution, view_leaf};
 use crate::{
     basis::{
         cell,
@@ -73,7 +73,7 @@ impl Custody<'_, '_> {
 pub(super) enum Source<'a> {
     Ordinary(Option<SpanId>),
     Resident(SpanId, &'a ResidentPage<'a>),
-    Recovery(&'a Publish),
+    Recovery(&'a Resolution),
 }
 
 impl Editor<'_, '_, '_> {
@@ -87,12 +87,10 @@ impl Editor<'_, '_, '_> {
         input: &grip::Hint,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
-        let (placement, privilege, permit) = match source {
+        let (placement, privilege, resolution) = match source {
             Source::Ordinary(placement) => (placement, Privilege::Kernel, None),
             Source::Resident(span, _) => (Some(span), Privilege::Kernel, None),
-            Source::Recovery(request) => {
-                (Some(request.span), request.privilege, Some(request.permit))
-            }
+            Source::Recovery(request) => (Some(request.span()), request.privilege(), Some(request)),
         };
         let leaf = view_leaf(input).map_err(Error::Cell)?;
         let physical = input.physical();
@@ -102,7 +100,7 @@ impl Editor<'_, '_, '_> {
         let binding = self.binding;
         let qualification = self.qualification;
         let (authorization, custody) = binding.state().acquire(|state| {
-            state.memo_position(binding, placement, range, permit.is_some())?;
+            state.memo_position(binding, placement, range, resolution)?;
             // Existing address ownership keeps its Conflict result. A distinct
             // address cannot enter this custody's unfinished native wave.
             if self.work.has_preparation() || self.work.is_editing() {
@@ -156,10 +154,10 @@ impl Editor<'_, '_, '_> {
                     input,
                     qualification,
                     None,
-                    permit,
+                    resolution.map(Resolution::permit),
                     authorization,
                     custody,
-                    permit.is_some(),
+                    resolution,
                     held,
                     |held| {
                         root.installed().ok_or(Error::Scope)?;

@@ -3,11 +3,9 @@
 use {
     crate::{
         basis::{
-            mapping::{
-                DeckId, Error, Qualification,
-                recovery::fault::{FaultTarget, access},
-            },
+            mapping::{DeckId, Error, Qualification},
             material::table::CellPage,
+            pager::fault::{FaultTarget, access},
         },
         cross::custody::internal::range,
         utils::sync::treaty::TurnMode,

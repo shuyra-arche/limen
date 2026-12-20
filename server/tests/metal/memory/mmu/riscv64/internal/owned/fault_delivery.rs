@@ -13,7 +13,7 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use {
     limen_server::{
         basis::{
-            mapping::delivery,
+            pager::{self, delivery},
             room::Occupancy,
             unit::{
                 End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle, UnitId,
@@ -33,7 +33,7 @@ static EXPECTED_TAIL: TurnLock<Option<u64>> = TurnLock::new(None);
 static WRITE_BEFORE_FAULT: TurnLock<Option<(u64, u64)>> = TurnLock::new(None);
 static INPUT: TurnLock<Option<(Permit, mapping::SpanId, u64)>> = TurnLock::new(None);
 static LEAVE: TurnLock<Option<Occupancy>> = TurnLock::new(None);
-static RESULT: TurnLock<Option<Result<mapping::RecoveryAttempt, fault_protocol::Error>>> =
+static RESULT: TurnLock<Option<Result<pager::RecoveryAttempt, fault_protocol::Error>>> =
     TurnLock::new(None);
 static SHORT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static LIMIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -738,7 +738,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
         }
     }
 }
-pub(crate) fn deliver() -> Result<mapping::RecoveryAttempt, fault_protocol::Error> {
+pub(crate) fn deliver() -> Result<pager::RecoveryAttempt, fault_protocol::Error> {
     smp::fault_work(Step::Deliver);
     RESULT.acquire(|s| s.take().unwrap()).unwrap()
 }
@@ -757,7 +757,7 @@ pub(super) fn check_user(
     mut publish_and_resume: impl FnMut(
         UserAccess,
         mapping::SpanId,
-        mapping::RecoveryAttempt,
+        pager::RecoveryAttempt,
         &mut dyn FnMut(),
     ),
 ) -> mapping::SpanId {
@@ -866,7 +866,7 @@ pub(super) fn check(
     source: pend::HoldingAccess<NestReserve>,
     peer: (mapping::DeckId, Permit),
     page: u64,
-    mut publication: impl FnMut(Option<mapping::RecoveryAttempt>, &mut dyn FnMut(bool)),
+    mut publication: impl FnMut(Option<pager::RecoveryAttempt>, &mut dyn FnMut(bool)),
     expected: u64,
     supplies: (
         &'static PendPool<delivery::Push>,
@@ -916,7 +916,7 @@ pub(super) fn check(
     smp::fault_work(Step::ParkAndCancel);
     assert_eq!(
         nest.recovery_decision(first),
-        Ok(mapping::RecoveryDecision::Cancelled)
+        Ok(pager::RecoveryDecision::Cancelled)
     );
     smp::fault_work(start);
     assert_eq!(
@@ -958,7 +958,7 @@ pub(super) fn check(
     assert_eq!(notice.attempt(), other);
     queue.receive(claim).unwrap();
     for r in [first, other] {
-        nest.acknowledge_recovery(r, mapping::RecoveryDecision::Cancelled)
+        nest.acknowledge_recovery(r, pager::RecoveryDecision::Cancelled)
             .unwrap();
     }
     SHORT.store(true, core::sync::atomic::Ordering::Relaxed);
@@ -979,7 +979,7 @@ pub(super) fn check(
     let (claim, expired_notice) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_eq!(queue.receive(claim), Ok(expired_notice));
     smp::fault_work(Step::Expire);
-    nest.acknowledge_recovery(expired, mapping::RecoveryDecision::Cancelled)
+    nest.acknowledge_recovery(expired, pager::RecoveryDecision::Cancelled)
         .unwrap();
     SHORT.store(false, core::sync::atomic::Ordering::Relaxed);
     // A Pager may publish before the fault dispatcher has armed its Tock.

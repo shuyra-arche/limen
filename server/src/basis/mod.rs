@@ -6,6 +6,8 @@ pub(crate) mod correspondence;
 pub mod flat;
 pub mod hold;
 pub mod mapping;
+// The Pager shares the address owner's Turn and private local identities.
+pub use mapping::pager;
 pub mod material;
 pub mod nest;
 pub mod pend;

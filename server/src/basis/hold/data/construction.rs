@@ -217,7 +217,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                                 .table(self.flat.id)
                                 .expect("private preflighted content storage");
                             let source = Source {
-                                span: None,
+                                binding: None,
                                 origin,
                                 issue,
                                 decisions,

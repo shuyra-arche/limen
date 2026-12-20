@@ -3,6 +3,7 @@
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::mapping::{DeckClose, DeckPublication, Qualification};
 use limen_server::basis::mapping::{DeckStorage, ViewStorage};
+use limen_server::basis::pager;
 use metal::memory::mmu::internal::{Usage, map_leaf};
 use metal_aarch64::mmu::format::Descriptors;
 
@@ -40,10 +41,8 @@ use limen_server::basis::hold::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
 static mut DECK_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
-static mut PUSH_SUPPLY: records::Storage<limen_server::basis::mapping::delivery::Push> =
-    records::Storage::new();
-static mut PULL_SUPPLY: records::Storage<limen_server::basis::mapping::delivery::Pull> =
-    records::Storage::new();
+static mut PUSH_SUPPLY: records::Storage<pager::delivery::Push> = records::Storage::new();
+static mut PULL_SUPPLY: records::Storage<pager::delivery::Pull> = records::Storage::new();
 
 const PAGE: u64 = 4096;
 const UPPER: u64 = 0xffff_0000_0000_0000;
@@ -285,12 +284,10 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             .unwrap(),
         )
     };
-    static mut REQUESTS: limen_server::basis::mapping::RecoveryRequests<3> =
-        limen_server::basis::mapping::RecoveryRequests::new();
+    static mut REQUESTS: pager::RecoveryRequests<3> = pager::RecoveryRequests::new();
     nest.track_recovery_requests(unsafe { &mut *(&raw mut REQUESTS) })
         .unwrap();
-    static mut RECOVERY_SOURCES: limen_server::basis::mapping::RecoveryStorage<1> =
-        limen_server::basis::mapping::RecoveryStorage::new();
+    static mut RECOVERY_SOURCES: pager::RecoveryStorage<1> = pager::RecoveryStorage::new();
     nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
         .unwrap();
     static PAGER: HoldingSlot<DeckPermit> = HoldingSlot::new();

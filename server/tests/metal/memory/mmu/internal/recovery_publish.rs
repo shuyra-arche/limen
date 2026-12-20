@@ -1,8 +1,8 @@
 //! Two independent original requests share the same exact Resident page.
 use super::*;
-use limen_server::basis::mapping::{
-    self, DeckPermit, NestReserve, NestStorage, RecoveryAddress, RecoveryDecision as Decision,
-    RecoveryInput, delivery,
+use limen_server::basis::{
+    mapping::{self, DeckPermit, NestReserve, NestStorage},
+    pager::{RecoveryAddress, RecoveryDecision as Decision, RecoveryInput, delivery},
 };
 use limen_server::cross::custody::internal::Custody;
 

@@ -1,5 +1,6 @@
 //! Two independently authorized internal Views of one Memo at the same address.
 use super::*;
+use limen_server::basis::pager;
 use limen_server::cross::custody::internal::Custody;
 use limen_server::cross::custody::internal::DeckSlot;
 use limen_server::{
@@ -108,8 +109,8 @@ enum Command {
     Project(ProjectRequest, grip::Id, &'static grip::Palm),
     Publish(
         mapping::DeckId,
-        mapping::RecoveryAttempt,
-        mapping::RecoveryInput,
+        pager::RecoveryAttempt,
+        pager::RecoveryInput,
         &'static grip::Palm,
         HoldingAccess<mapping::DeckPermit>,
     ),
@@ -149,8 +150,8 @@ pub(super) fn project_from(
 
 pub(super) fn publish(
     deck: mapping::DeckId,
-    attempt: mapping::RecoveryAttempt,
-    input: mapping::RecoveryInput,
+    attempt: pager::RecoveryAttempt,
+    input: pager::RecoveryInput,
     receiver: &'static grip::Palm,
     permit: HoldingAccess<mapping::DeckPermit>,
 ) -> Result<mapping::ViewId, mapping::Error> {

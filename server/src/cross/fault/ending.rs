@@ -4,12 +4,11 @@ use crate::cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers};
 use {
     crate::{
         basis::{
-            mapping::{self, DeckId, RecoveryAddress, SpanId, SpanPhase},
             room::LeaveDestination,
             sign::{Sign, SignId},
             unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
         },
-        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{
         chrono::treaty::Clock,
@@ -26,25 +25,6 @@ pub(super) fn fault_end(report: PageFaultReport, reason: FaultReason) -> End {
             reason,
         },
     })
-}
-
-pub(super) fn source_shut(
-    held: &mut TurnAccess<'_>,
-    binding: DeckId,
-    span: SpanId,
-) -> Result<bool, Error> {
-    if span.nest() != binding.nest() {
-        return Ok(false);
-    }
-    match held
-        .access(binding.state())
-        .expect("original Nest")
-        .span_observation(span)
-    {
-        Ok(original) => Ok(original.phase == SpanPhase::Shutting),
-        Err(mapping::Error::Gone) => Ok(true),
-        Err(error) => Err(error.into()),
-    }
 }
 
 /// End the exact stopped fault. A Unit without a recovery binding has no path
@@ -151,21 +131,13 @@ fn end_stopped(
                 let request = state.notice().map(|notice| notice.attempt().request);
                 let end = if phase != Lifecycle::Living {
                     End::Cancelled
-                } else if source_shut(held, binding, span)? {
+                } else if binding.fault_source_shut(held, span)? {
                     fault_end(report, FaultReason::SourceShut)
                 } else if let Some(last) = rejected {
                     // Delivery may have failed before the final Turn. A
                     // concurrent View or replacement cannot be omitted
                     // when selecting a permanent reason for this access.
-                    let terms = RecoveryAddress {
-                        deck: binding,
-                        span,
-                        address: limen_treaty::model::NestAddress::new(report.address.get()),
-                        access: mapping::recovery::fault::access(report.cause),
-                    };
-                    let nest = held.access(binding.state()).expect("original Nest");
-                    let (_, extent, _) = nest.checked_recovery_extent(terms)?;
-                    nest.check_fault_position(terms, extent.range)?;
+                    binding.check_rejected_fault(held, span, report)?;
                     let reason = if last.clock.sample().ok_or(Error::Timing)?.count() >= deadline {
                         FaultReason::TimedOut
                     } else if last.error == Error::Timing {

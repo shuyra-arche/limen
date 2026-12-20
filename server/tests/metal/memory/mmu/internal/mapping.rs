@@ -361,8 +361,8 @@ pub(super) unsafe fn check(
     reserve_supply: &'static PendPool<NestReserve>,
     #[cfg(not(target_arch = "riscv64"))] deck_supply: &'static PendPool<mapping::DeckPermit>,
     #[cfg(not(target_arch = "riscv64"))] delivery_supplies: (
-        &'static PendPool<mapping::delivery::Push>,
-        &'static PendPool<mapping::delivery::Pull>,
+        &'static PendPool<limen_server::basis::pager::delivery::Push>,
+        &'static PendPool<limen_server::basis::pager::delivery::Pull>,
     ),
     address: u64,
     roots: &[Table],

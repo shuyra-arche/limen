@@ -17,10 +17,8 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
-        mapping::{
-            self, DeckId, DeckOperation, DeckPermit, DeckRights, NestReserve, NestStorage,
-            RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, delivery,
-        },
+        mapping::{self, DeckId, DeckOperation, DeckPermit, DeckRights, NestReserve, NestStorage},
+        pager::{RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, delivery},
         sign::WaitOutcome,
     },
     cross::fault,

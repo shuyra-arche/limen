@@ -16,10 +16,8 @@ use {
         basis::{
             cage::{CageStorage, ObjectProgress, ObjectSlot},
             hold::RecoveryWindow,
-            mapping::{
-                self, DeckPermit, FaultNotice, NestReserve, NestStorage, RecoveryAddress,
-                RecoveryDecision, RevocationProgress, delivery,
-            },
+            mapping::{self, DeckPermit, NestReserve, NestStorage, RevocationProgress},
+            pager::{FaultNotice, RecoveryAddress, RecoveryDecision, delivery},
             pend::{
                 self, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor, RecordDiscovery,
                 RootSupply,
@@ -134,7 +132,7 @@ fn publish(
 
 fn submit(
     binding: Binding,
-    admission: &mapping::recovery::fault::FaultAdmission<'_>,
+    admission: &mapping::pager::fault::FaultAdmission<'_>,
     occupancy: Occupancy,
 ) -> Result<FaultNotice, mapping::Error> {
     let mut space = TurnWorkspace::<TURNS>::new();
@@ -167,7 +165,10 @@ fn retry(binding: Binding, original: &FaultNotice) -> Result<FaultNotice, mappin
     })?
 }
 
-fn requests(nest: &NestStorage, deck: mapping::DeckId) -> [Option<mapping::RecoveryAttempt>; 3] {
+fn requests(
+    nest: &NestStorage,
+    deck: mapping::DeckId,
+) -> [Option<crate::basis::pager::RecoveryAttempt>; 3] {
     core::array::from_fn(|i| {
         nest.locate(deck.nest())
             .recovery_request_at(i)

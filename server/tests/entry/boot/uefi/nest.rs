@@ -1,4 +1,5 @@
 //! Local Internal Nest lifetime joined to actual Unit/Room/native continuation.
+use limen_server::basis::pager;
 use limen_server::cross::admission;
 use limen_server::cross::admission::Error as AdmissionError;
 use limen_server::cross::continuation::ending;
@@ -70,8 +71,8 @@ use limen_server::basis::hold::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
 static mut DECK_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
-static mut PUSH_SUPPLY: records::Storage<mapping::delivery::Push> = records::Storage::new();
-static mut PULL_SUPPLY: records::Storage<mapping::delivery::Pull> = records::Storage::new();
+static mut PUSH_SUPPLY: records::Storage<pager::delivery::Push> = records::Storage::new();
+static mut PULL_SUPPLY: records::Storage<pager::delivery::Pull> = records::Storage::new();
 #[path = "../../../metal/memory/mmu/internal/mapping.rs"]
 mod mapping_tests;
 #[path = "../material/memory.rs"]
@@ -703,13 +704,11 @@ fn construct(boot: &Boot<'_>) -> Installed {
             )
             .unwrap(),
         );
-        static mut REQUESTS: limen_server::basis::mapping::RecoveryRequests<3> =
-            limen_server::basis::mapping::RecoveryRequests::new();
+        static mut REQUESTS: pager::RecoveryRequests<3> = pager::RecoveryRequests::new();
         first
             .track_recovery_requests(&mut *(&raw mut REQUESTS))
             .unwrap();
-        static mut RECOVERY_SOURCES: limen_server::basis::mapping::RecoveryStorage<1> =
-            limen_server::basis::mapping::RecoveryStorage::new();
+        static mut RECOVERY_SOURCES: pager::RecoveryStorage<1> = pager::RecoveryStorage::new();
         first
             .track_recovery_sources(&mut *(&raw mut RECOVERY_SOURCES))
             .unwrap();

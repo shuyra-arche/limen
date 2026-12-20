@@ -1,9 +1,19 @@
-//! Independent prepaid source and request records, delivery and fault resolution.
+//! Bind a logical source window to an exact reservation. Requests, routes,
+//! recovered mappings and the two ends of a binding settle independently.
+//! This module lives inside mapping to share its private Turn and keys.
+//! The address layout and the logical layout never see either endpoint.
+mod binding;
+pub(in crate::basis) use binding::Binding;
+pub(super) use binding::Source;
+mod bond;
+use bond::Bond;
 pub mod delivery;
 pub(crate) mod fault;
 mod request;
+mod resolution;
+pub(crate) use resolution::Resolution;
 mod view;
-use super::{Error, NestStorage, Phase, SpanId, SpanPhase, bond::Bond};
+use super::{Error, NestStorage, Phase, SpanId, SpanPhase};
 use crate::basis::{correspondence::MappedPage, hold::FlatId, material::Rights};
 use crate::utils::{
     identity::treaty::{GenerationTable, Slot},
@@ -19,15 +29,15 @@ pub use request::{
 
 /// Fixed source bindings and request/result records occupy independent
 /// prepaid storage. Neither is an address reservation or a native effect.
-pub(crate) struct RecoveryState {
-    pub(super) sources: Slots<Bond>,
+pub(super) struct Pager {
+    sources: Slots<Bond>,
     requests: GenerationTable<'static, (), request::Request>,
     // The supplier limits concurrent recovered Memos independently of
     // request reuse. Each Memo is charged once through its last View.
     recovered_memos: usize,
 }
 
-impl RecoveryState {
+impl Pager {
     pub(super) fn new() -> Self {
         Self {
             sources: Slots::embedded(),
@@ -36,7 +46,7 @@ impl RecoveryState {
         }
     }
 
-    pub(crate) fn has_memo_capacity(&self) -> bool {
+    fn has_memo_capacity(&self) -> bool {
         self.recovered_memos < self.requests.capacity()
     }
 
@@ -72,10 +82,10 @@ impl NestStorage {
             return Err(Error::Capacity);
         }
         let state = self.state.get_mut();
-        if state.entry.generation.is_some() || state.recovery.sources.capacity() != 0 {
+        if state.entry.generation.is_some() || state.pager.sources.capacity() != 0 {
             return Err(Error::State);
         }
-        state.recovery.sources = storage.slots();
+        state.pager.sources = storage.slots();
         Ok(())
     }
 }
@@ -86,7 +96,7 @@ impl super::State {
             .map(|(source, _, _)| source)
     }
 
-    pub(crate) fn checked_recovery_extent(
+    fn checked_recovery_extent(
         &self,
         terms: RecoveryAddress,
     ) -> Result<(&Bond, MappedPage, Privilege), Error> {
@@ -124,7 +134,7 @@ impl crate::basis::mapping::NestLocator<'_> {
         let nest = self.id();
         self.slot.state.acquire(|state| {
             state.nest(nest)?;
-            let sources = &state.recovery.sources;
+            let sources = &state.pager.sources;
             if position >= sources.capacity() {
                 return Err(Error::Capacity);
             }

@@ -2,7 +2,7 @@
 //! Compiled by the existing boot and resource compiler fixture.
 #[cfg(contract = "basis-room-roles")]
 use limen_server::basis::room;
-use limen_server::basis::{cage, care, cell, copy, hold, mapping, material, sign, unit};
+use limen_server::basis::{cage, care, cell, copy, hold, mapping, material, pager, sign, unit};
 pub fn declaration(
     offer: hold::ContentEvidenceOffer,
 ) -> Result<(hold::FlatId, hold::data::Spec), limen_server::basis::pend::Error> {
@@ -67,12 +67,12 @@ pub fn read(slot: hold::SlotRequestId, care: care::CareRequestId) {
 pub fn manage_issuers(
     unit: &unit::PublishedUnit,
     queue: &copy::PublishedQueue<2>,
-    fault: &mapping::delivery::PublishedQueue,
+    fault: &pager::delivery::PublishedQueue,
     control: &material::direct::PublishedControl,
 ) {
     let _: &cage::Published<unit::UnitCustody> = unit.publication();
     let _: &cage::Published<copy::QueueOwner<2>> = queue.publication();
-    let _: &cage::Published<mapping::delivery::Owner> = fault.publication();
+    let _: &cage::Published<pager::delivery::Owner> = fault.publication();
     let _: &cage::Published<material::direct::ControlOwner> = control.publication();
 }
 
@@ -80,13 +80,13 @@ pub fn manage_issuers(
 pub fn manage_as_issuer(
     unit: cage::Published<unit::UnitCustody>,
     queue: cage::Published<copy::QueueOwner<2>>,
-    fault: cage::Published<mapping::delivery::Owner>,
+    fault: cage::Published<pager::delivery::Owner>,
     control: cage::Published<material::direct::ControlOwner>,
     flat: cage::Published<hold::FlatObject>,
 ) {
     let _: unit::PublishedUnit = unit;
     let _: copy::PublishedQueue<2> = queue;
-    let _: mapping::delivery::PublishedQueue = fault;
+    let _: pager::delivery::PublishedQueue = fault;
     let _: material::direct::PublishedControl = control;
     let _: hold::FlatIssuer = flat;
 }
@@ -156,7 +156,7 @@ pub fn directory_entries(
     deck: mapping::DeckId,
     memo: mapping::MemoId,
     span: mapping::SpanId,
-    request: mapping::RecoveryRequestId,
+    request: pager::RecoveryRequestId,
     observation: mapping::ViewObservation,
 ) -> [mapping::NestId; 4] {
     let _ = (
@@ -173,7 +173,7 @@ pub fn exchange_entries(
     deck: mapping::DeckId,
     memo: mapping::MemoId,
     span: mapping::SpanId,
-    request: mapping::RecoveryRequestId,
+    request: pager::RecoveryRequestId,
 ) {
     let _: mapping::DeckId = memo;
     let _: mapping::DeckId = span;
@@ -184,9 +184,9 @@ pub fn exchange_entries(
     let _: mapping::SpanId = deck;
     let _: mapping::SpanId = memo;
     let _: mapping::SpanId = request;
-    let _: mapping::RecoveryRequestId = deck;
-    let _: mapping::RecoveryRequestId = memo;
-    let _: mapping::RecoveryRequestId = span;
+    let _: pager::RecoveryRequestId = deck;
+    let _: pager::RecoveryRequestId = memo;
+    let _: pager::RecoveryRequestId = span;
 }
 
 #[cfg(contract = "basis-entry-keys")]
@@ -194,7 +194,7 @@ pub fn detach_keys(
     deck: mapping::DeckId,
     memo: mapping::MemoId,
     span: mapping::SpanId,
-    request: mapping::RecoveryRequestId,
+    request: pager::RecoveryRequestId,
 ) {
     let _ = deck.local();
     let _ = memo.local();
@@ -303,11 +303,11 @@ pub const VIEWS: mapping::ViewStorage<1> = mapping::ViewStorage::new();
 pub const DECKS: mapping::DeckStorage<1> = mapping::DeckStorage::new();
 pub const MEMBERS: mapping::MemberStorage<1> = mapping::MemberStorage::new();
 pub const LINKS: mapping::LinkStorage<1> = mapping::LinkStorage::new();
-pub const SOURCES: mapping::RecoveryStorage<1> = mapping::RecoveryStorage::new();
-pub const REQUESTS: mapping::RecoveryRequests<1> = mapping::RecoveryRequests::new();
-pub const WAITING: mapping::RecoveryDecision = mapping::RecoveryDecision::Waiting;
+pub const SOURCES: pager::RecoveryStorage<1> = pager::RecoveryStorage::new();
+pub const REQUESTS: pager::RecoveryRequests<1> = pager::RecoveryRequests::new();
+pub const WAITING: pager::RecoveryDecision = pager::RecoveryDecision::Waiting;
 pub fn default_result() {
-    let _decision = mapping::RecoveryDecision::Cancelled;
+    let _decision = pager::RecoveryDecision::Cancelled;
 }
 pub const QUEUE: copy::QueueGrants<1> = copy::QueueGrants::new();
 pub const TICK: sign::TickGrants<1> = sign::TickGrants::new();
@@ -328,8 +328,8 @@ pub fn mixed_storage() {
     let _: mapping::MemberStorage<1> = DECKS;
     let _: material::grip::Pool<1> = DECISIONS;
     let _: mapping::ViewStorage<1> = MEMBERS;
-    let _: mapping::RecoveryStorage<1> = LINKS;
-    let _: mapping::RecoveryRequests<1> = SOURCES;
+    let _: pager::RecoveryStorage<1> = LINKS;
+    let _: pager::RecoveryRequests<1> = SOURCES;
     let _: mapping::ViewStorage<1> = REQUESTS;
     let _: unit::InspectionStorage<1> = OBSERVERS;
     let _: sign::TickGrants<1> = SUPERVISOR;
@@ -378,13 +378,13 @@ pub fn bypass_group() {
 }
 
 pub fn original_fault(
-    notice: &mapping::FaultNotice,
-) -> (mapping::RecoveryAttempt, mapping::RecoveryAddress) {
+    notice: &pager::FaultNotice,
+) -> (pager::RecoveryAttempt, pager::RecoveryAddress) {
     (notice.attempt(), notice.target())
 }
 
 #[cfg(contract = "basis-notice")]
-pub fn change_nest(mut notice: mapping::FaultNotice, replacement: mapping::RecoveryAttempt) {
+pub fn change_nest(mut notice: pager::FaultNotice, replacement: pager::RecoveryAttempt) {
     notice.attempt = replacement;
     let _ = notice.span;
     let _ = notice.deck;
@@ -495,19 +495,19 @@ pub fn exchange_group_roles(
 
 #[cfg(contract = "basis-fault-roles")]
 pub fn exchange_fault_roles(
-    push: mapping::delivery::Push,
-    pull: mapping::delivery::Pull,
-    owner: mapping::delivery::Owner,
-    close: mapping::delivery::Close,
+    push: pager::delivery::Push,
+    pull: pager::delivery::Pull,
+    owner: pager::delivery::Owner,
+    close: pager::delivery::Close,
 ) {
-    let _: mapping::delivery::Pull = push;
-    let _: mapping::delivery::Push = pull;
-    let _: mapping::delivery::Owner = close;
-    let _: mapping::delivery::Close = owner;
+    let _: pager::delivery::Pull = push;
+    let _: pager::delivery::Push = pull;
+    let _: pager::delivery::Owner = close;
+    let _: pager::delivery::Close = owner;
 }
 
 #[cfg(contract = "basis-fault-move")]
-pub fn duplicate_fault_custody(owner: mapping::delivery::Owner, close: mapping::delivery::Close) {
+pub fn duplicate_fault_custody(owner: pager::delivery::Owner, close: pager::delivery::Close) {
     let _pair = (owner, close);
     let _again = (owner, close);
 }

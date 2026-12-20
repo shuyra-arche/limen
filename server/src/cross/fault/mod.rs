@@ -18,7 +18,9 @@ use {
     crate::{
         basis::{
             hold::RecoveryWindow,
-            mapping::{DeckPermit, RecoveryAttempt, recovery::fault::FaultTarget},
+            mapping::DeckPermit,
+            pager::RecoveryAttempt,
+            pager::fault::FaultTarget,
             pend::{self, HoldingAccess},
             room::{LeaveDestination, Occupancy, Room},
             sign::Sign,
@@ -200,7 +202,7 @@ impl<'a> Stopped<'a> {
         result: Result<RecoveryAttempt, Error>,
         sign: &Sign<'_, N, Occupancy>,
     ) -> Result<Option<RecoveryAttempt>, Error> {
-        use crate::basis::mapping::{Error as NestError, delivery::Error as DeliveryError};
+        use crate::basis::{mapping::Error as NestError, pager::delivery::Error as DeliveryError};
 
         match result {
             Ok(attempt) => Ok(Some(attempt)),

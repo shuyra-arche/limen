@@ -110,12 +110,12 @@ pub(in crate::basis::hold) struct Source {
     pub(super) origin: RootRef,
     pub(super) issue: IssueId,
     pub(super) decisions: ContentIndex,
-    pub(super) span: Option<crate::basis::mapping::SpanId>,
+    pub(super) binding: Option<crate::basis::pager::Binding>,
 }
 
 impl Source {
     pub(in crate::basis::hold) fn settled(&self) -> bool {
-        self.span.is_none() && self.decisions.is_empty()
+        self.binding.is_none() && self.decisions.is_empty()
     }
 }
 

@@ -1,6 +1,6 @@
 //! Exact recoverable source of a Span, from binding to final return.
-use super::recovery::{RecoveryAttempt, delivery};
-use super::{DeckId, Error, NestId, NestReserve, Phase, SpanId, SpanPhase};
+use super::super::{DeckId, Error, NestId, NestReserve, Phase, SpanId, SpanPhase};
+use super::{RecoveryAttempt, delivery};
 use crate::{
     basis::{
         hold::{FlatId, RecoveryWindow},
@@ -72,7 +72,7 @@ impl DeckId {
         let at = held
             .access(self.state())
             .expect("original Nest")
-            .recovery
+            .pager
             .sources
             .vacant()
             .ok_or(Error::Capacity)?;
@@ -81,7 +81,7 @@ impl DeckId {
         })?;
         let state = held.access(self.state()).expect("reserved Nest");
         state.bind_source(id, at);
-        state.recovery.sources.insert(
+        state.pager.sources.insert(
             at,
             Bond {
                 span: id.local().slot(),
@@ -118,7 +118,7 @@ impl SpanId {
         let binding = owner.storage().locate(owner);
         let (at, original) = binding.state().acquire(|state| {
             let at = state.recovery_position(id).map_err(|_| Error::Gone)?;
-            let source = state.recovery.sources[at].source;
+            let source = state.pager.sources[at].source;
             if expected_flat.is_some_and(|flat| flat != source.flat_id()) {
                 return Err(Error::Gone);
             }
@@ -137,7 +137,7 @@ impl SpanId {
             let span = state.span_observation(id)?;
             let open =
                 span.phase == SpanPhase::Open && state.nest(binding.id())?.phase == Phase::Living;
-            let draining = state.recovery.sources[at].draining;
+            let draining = state.pager.sources[at].draining;
             original
                 .check_bound(held, binding.slot, id)
                 .map_err(Error::Flat)?;
@@ -145,14 +145,14 @@ impl SpanId {
                 return Err(Error::Busy);
             }
             let state = held.access(binding.state()).expect("original Nest");
-            if let Some(attempt) = state.recovery.waiting_on(id) {
+            if let Some(attempt) = state.pager.waiting_on(id) {
                 return Ok(SourceExit::Cancel(attempt));
             }
             if let Some(memo) = state.next_span_memo(id)? {
                 state.close_memo(memo)?;
                 return Err(Error::Busy);
             }
-            let source = &state.recovery.sources[at];
+            let source = &state.pager.sources[at];
             if source.route.is_some() {
                 return Ok(SourceExit::DetachRoute);
             }
@@ -162,7 +162,7 @@ impl SpanId {
                 .map_err(Error::Flat)?;
             let state = held.access(binding.state()).expect("original Nest");
             state.withdraw_source(id, at);
-            state.recovery.sources.remove(at);
+            state.pager.sources.remove(at);
             Ok(SourceExit::Released)
         })??;
         match pending {
@@ -179,14 +179,14 @@ impl SpanId {
     }
 }
 
-impl super::State {
-    pub(super) fn drain_recovery_source(
+impl super::super::State {
+    pub(in crate::basis::mapping) fn drain_recovery_source(
         &mut self,
         span: SpanId,
         grant: pend::Registration,
     ) -> Result<(), Error> {
         let at = self.recovery_position(span).map_err(|_| Error::Scope)?;
-        let source = &mut self.recovery.sources[at];
+        let source = &mut self.pager.sources[at];
         if !source
             .grants
             .iter()
@@ -230,7 +230,7 @@ impl super::State {
         Ok(Some((source.source, privilege)))
     }
 
-    pub(super) fn source_for_deck(
+    pub(in crate::basis::mapping) fn source_for_deck(
         &self,
         span: SpanId,
         deck: DeckId,
@@ -242,7 +242,7 @@ impl super::State {
 
     pub(super) fn recovery_position(&self, id: SpanId) -> Result<Slot, Error> {
         let at = self.bound_source(id)?;
-        self.recovery
+        self.pager
             .sources
             .at(at)
             .filter(|source| source.span == id.local().slot())
@@ -256,15 +256,15 @@ impl super::State {
 
     pub(super) fn recovery_mut(&mut self, id: SpanId) -> Result<&mut Bond, Error> {
         let at = self.recovery_position(id).map_err(|_| Error::Gone)?;
-        Ok(&mut self.recovery.sources[at])
+        Ok(&mut self.pager.sources[at])
     }
 
     pub(super) fn recovery_for(&self, id: SpanId) -> Result<&Bond, Error> {
         let at = self.recovery_position(id).map_err(|_| Error::Shut)?;
-        Ok(&self.recovery.sources[at])
+        Ok(&self.pager.sources[at])
     }
 }
 
 #[cfg(test)]
-#[path = "../../../tests/basis/mapping/bond.rs"]
+#[path = "../../../../tests/basis/mapping/pager/bond.rs"]
 mod tests;

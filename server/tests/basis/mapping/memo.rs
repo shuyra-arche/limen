@@ -14,7 +14,10 @@ use std::boxed::Box;
 
 #[test]
 fn equal_directory_keys_cannot_exchange_use_targets_or_parents() {
-    use crate::basis::mapping::{LinkId, RecoveryRequestId, SpanId};
+    use crate::basis::{
+        mapping::{LinkId, SpanId},
+        pager::RecoveryRequestId,
+    };
     let nest = NestId::unused();
     let key = Key::new((), Slot::new(0).unwrap(), Generation::FIRST);
     let span = SpanId::at(nest, key);

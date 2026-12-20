@@ -4,7 +4,6 @@
 
 mod address;
 mod authority;
-pub(crate) mod bond;
 mod completion;
 mod construction;
 pub(crate) mod deck;
@@ -12,8 +11,8 @@ mod error;
 mod exclusion;
 pub(crate) mod identity;
 mod memo;
+pub mod pager;
 mod qualification;
-pub(crate) mod recovery;
 mod span;
 pub(crate) mod view;
 
@@ -42,17 +41,13 @@ pub use deck::{
     LinkStorage, MemberStorage,
 };
 pub(crate) use deck::{PreparedSeat, Seat};
-pub use error::{DeliveryError, Error};
+pub use error::Error;
 pub use exclusion::Exclusion;
 pub use identity::NestLocator;
 pub use identity::{DeckId, LinkId, NestId, PierId, QualificationId};
 pub use memo::{MemoId, MemoObservation, MemoStorage};
+use pager::Pager;
 pub use qualification::Qualification;
-use recovery::RecoveryState;
-pub use recovery::{
-    FaultNotice, RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput,
-    RecoveryObservation, RecoveryRequestId, RecoveryRequests, RecoveryStorage, delivery,
-};
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 use view::Views;
 pub use view::{
@@ -130,7 +125,7 @@ pub(crate) struct State {
     span_after: NestAddress,
     memo_after: NestAddress,
     exclusions: &'static mut [Option<Exclusion>],
-    recovery: RecoveryState,
+    pager: Pager,
     decks: Decks,
     views: Views,
 }
@@ -160,10 +155,6 @@ impl Nest {
     }
 }
 impl State {
-    pub(crate) fn recovery(&self) -> &RecoveryState {
-        &self.recovery
-    }
-
     fn matches_nest(&self, id: NestId) -> bool {
         self.entry.generation == Some(id.generation()) && id.storage().protects(self)
     }
@@ -226,7 +217,7 @@ impl NestStorage {
                 span_after: NestAddress::new(0),
                 memo_after: NestAddress::new(0),
                 exclusions: &mut [],
-                recovery: RecoveryState::new(),
+                pager: Pager::new(),
                 entry: LocalPosition {
                     generation: None,
                     audience: (),

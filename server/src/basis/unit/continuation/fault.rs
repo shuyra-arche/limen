@@ -5,7 +5,8 @@ use core::ops::ControlFlow::{self, Break, Continue};
 use {
     crate::{
         basis::{
-            mapping::{DeckPermit, FaultNotice, RecoveryAttempt, SpanId},
+            mapping::{DeckPermit, SpanId},
+            pager::{FaultNotice, RecoveryAttempt},
             pend::HoldingAccess,
             room::Occupancy,
             sign::{DeadlineId, SignId},

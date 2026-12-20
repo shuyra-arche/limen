@@ -2,7 +2,8 @@
 
 use crate::{
     basis::{
-        mapping::{self, DeckId, RecoveryAttempt, RecoveryDecision, ViewId, view::ViewAdmission},
+        mapping::{self, DeckId, ViewId, view::ViewAdmission},
+        pager::{RecoveryAttempt, RecoveryDecision},
         pend,
         sign::WaitOutcome,
     },

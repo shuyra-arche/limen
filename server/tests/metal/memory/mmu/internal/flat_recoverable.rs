@@ -23,11 +23,12 @@ use {
                 RecoveryReceiver, SlotOperation, SlotRequest, SlotResult, SlotStorage,
                 data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec},
             },
-            mapping::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
+            mapping::{NestReserve, SpanId, ViewId, ViewProgress},
             material::{
                 self, CareId, CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
                 Rights, grip,
             },
+            pager::delivery,
             pend::{
                 self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
                 initial::{Handle, Initial, InitialSpend, Revoker},
@@ -1195,7 +1196,7 @@ pub(crate) unsafe fn check(
                     Fast,
                 )
                 .unwrap();
-            use limen_server::basis::mapping::{RecoveryAddress, RecoveryDecision, RecoveryInput};
+            use limen_server::basis::pager::{RecoveryAddress, RecoveryDecision, RecoveryInput};
             static ACTIVE: grip::Palm = grip::Palm::new();
             let terms = RecoveryAddress {
                 deck: owner.deck(),

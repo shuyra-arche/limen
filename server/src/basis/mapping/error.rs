@@ -18,32 +18,9 @@ use {
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DeliveryError {
-    Cage(crate::basis::cage::Error),
-    Acquire(TurnAcquireError),
-    Pend(pend::Error),
-    Shut,
-    Scope,
-    Capacity,
-    Busy,
-    Gone,
-    Exhausted,
-}
-impl From<crate::basis::cage::Error> for DeliveryError {
-    fn from(error: crate::basis::cage::Error) -> Self {
-        Self::Cage(error)
-    }
-}
-impl From<TurnAcquireError> for DeliveryError {
-    fn from(e: TurnAcquireError) -> Self {
-        Self::Acquire(e)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Cage(crate::basis::cage::Error),
-    Delivery(DeliveryError),
+    Delivery(super::pager::delivery::Error),
     Acquire(TurnAcquireError),
     Table(TableError),
     Switch(SwitchError),

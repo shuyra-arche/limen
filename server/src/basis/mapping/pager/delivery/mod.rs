@@ -37,7 +37,29 @@ impl FaultNotice {
     }
 }
 
-pub use super::super::DeliveryError as Error;
+use crate::{basis::pend, utils::sync::treaty::TurnAcquireError};
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Cage(crate::basis::cage::Error),
+    Acquire(TurnAcquireError),
+    Pend(pend::Error),
+    Shut,
+    Scope,
+    Capacity,
+    Busy,
+    Gone,
+    Exhausted,
+}
+impl From<crate::basis::cage::Error> for Error {
+    fn from(error: crate::basis::cage::Error) -> Self {
+        Self::Cage(error)
+    }
+}
+impl From<TurnAcquireError> for Error {
+    fn from(e: TurnAcquireError) -> Self {
+        Self::Acquire(e)
+    }
+}
 
 /// A Queue never reopens. The original endpoint and its direction fix
 /// the permit. Only a live holding can use it under the joint Turn.
@@ -365,10 +387,10 @@ impl Close {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/basis/mapping/delivery_publication.rs"]
+#[path = "../../../../../tests/basis/mapping/pager/delivery_publication.rs"]
 mod tests;
 
 native_fixture! {
-    #[path = "../../../../../tests/basis/mapping/delivery.rs"]
+    #[path = "../../../../../tests/basis/mapping/pager/delivery.rs"]
     pub mod verification;
 }

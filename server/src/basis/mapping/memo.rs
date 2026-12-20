@@ -26,7 +26,7 @@ impl super::State {
         deck: super::DeckId,
         placement: Option<SpanId>,
         range: NestRange,
-        recoverable: bool,
+        resolution: Option<&super::pager::Resolution>,
     ) -> Result<Insertion<NestAddress>, Error> {
         if self.nest(deck.nest())?.phase == Phase::Draining
             || self.deck(deck)?.phase() != Phase::Living
@@ -35,11 +35,7 @@ impl super::State {
         }
         self.allows_new_effect(range)?;
         self.check_placement(deck.nest(), placement, range)?;
-        if let Some(span) = placement
-            && self.recoverable_span(span)? != recoverable
-        {
-            return Err(Error::Scope);
-        }
+        self.check_mapping_source(deck, placement, resolution)?;
         self.memos.position(range).map_err(|_| Error::Conflict)
     }
 
@@ -58,7 +54,7 @@ impl super::State {
         view: View,
     ) {
         if self.recovered_placement(placement) {
-            self.recovery.charge_memo();
+            self.pager.charge_memo();
         }
         let range = position.range();
         let key = self.local_region(id.memo()).expect("original Nest");
@@ -85,7 +81,7 @@ impl super::State {
         self.memos
             .remove(self.local_region(id).expect("original Nest"));
         if self.recovered_placement(placement) {
-            self.recovery.release_memo();
+            self.pager.release_memo();
         }
     }
 }

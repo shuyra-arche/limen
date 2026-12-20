@@ -327,11 +327,10 @@ impl<'a> Parked<'a> {
                 match decision {
                     Decision::Stop => End::Cancelled,
                     Decision::SourceShut => {
-                        if !super::ending::source_shut(
-                            held,
-                            binding.deck(),
-                            self.wait.notice.target().span,
-                        )? {
+                        if !binding
+                            .deck()
+                            .fault_source_shut(held, self.wait.notice.target().span)?
+                        {
                             return Err(Error::Busy);
                         }
                         super::ending::fault_end(self.wait.report, FaultReason::SourceShut)

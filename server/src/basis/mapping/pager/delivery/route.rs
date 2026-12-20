@@ -1,9 +1,8 @@
 //! The original fault route and both discoverable sides of its registration.
+use super::super::Bond;
 use super::{Close, Push, Queue};
 use crate::basis::hold::RecoveryWindow;
-use crate::basis::mapping::{
-    Error, NestId, NestReserve, NestStorage, Phase, SpanId, SpanPhase, bond::Bond,
-};
+use crate::basis::mapping::{Error, NestId, NestReserve, NestStorage, Phase, SpanId, SpanPhase};
 use crate::basis::pend::{self, HOLDING_TURNS};
 use crate::basis::pend::{HoldingAccess, Registration, UseTarget};
 use crate::utils::sync::treaty::{TurnAccess, TurnPlan};
@@ -46,7 +45,7 @@ pub(crate) struct FaultRoute<G = Registration> {
 impl Bond {
     /// Only the original Bond owns the linear use. Discovery can copy
     /// its exact locator for planning and recheck it under the joint Turn.
-    pub(in crate::basis::mapping::recovery) fn fault_route(&self) -> Option<FaultRoute> {
+    pub(in crate::basis::mapping::pager) fn fault_route(&self) -> Option<FaultRoute> {
         self.route.as_ref().map(|route| FaultRoute {
             queue: route.queue,
             grant: route.grant.locator(),
@@ -273,7 +272,7 @@ impl super::super::super::State {
     }
 }
 impl FaultRoute {
-    pub(in crate::basis::mapping::recovery) fn plan(
+    pub(in crate::basis::mapping::pager) fn plan(
         &self,
         plan: &mut TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
@@ -283,7 +282,7 @@ impl FaultRoute {
 
     /// Preflight the tail before the first request write. The callback
     /// commits only the request or retry under this same joint Turn.
-    pub(in crate::basis::mapping::recovery) fn deliver<'held>(
+    pub(in crate::basis::mapping::pager) fn deliver<'held>(
         self,
         held: &mut TurnAccess<'held>,
         commit: impl FnOnce(&mut TurnAccess<'held>) -> Result<super::FaultNotice, Error>,

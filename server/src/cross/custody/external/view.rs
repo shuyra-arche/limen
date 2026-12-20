@@ -364,7 +364,7 @@ impl Custody {
                     Some(permit),
                     None,
                     custody_position,
-                    false,
+                    None,
                     held,
                     |held| prepared.check(held).map_err(Error::Table),
                     |checked, id, held| {

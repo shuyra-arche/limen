@@ -327,7 +327,7 @@ impl Custody<'_, '_> {
                 Some(permit),
                 None,
                 CustodyPosition::new(deck, self.position()),
-                false,
+                None,
                 held,
                 |held| self.native_held(held),
                 |_, _, _| core::ops::ControlFlow::Continue(None),

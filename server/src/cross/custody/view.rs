@@ -41,7 +41,7 @@ pub(crate) fn publish_map<'turn, Native>(
     permit: Option<HoldingAccess<DeckPermit>>,
     original_span: Option<Registration>,
     custody: CustodyPosition,
-    recoverable: bool,
+    resolution: Option<&crate::basis::pager::Resolution>,
     held: &mut TurnAccess<'turn>,
     check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
     transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> ControlFlow<Slot, Option<Slot>>,
@@ -56,7 +56,7 @@ pub(crate) fn publish_map<'turn, Native>(
         return Err(Error::Scope);
     }
     let state = held.access(binding.state()).expect("original Nest");
-    let position = state.memo_position(binding, placement, range, recoverable)?;
+    let position = state.memo_position(binding, placement, range, resolution)?;
     let bytes = input.slice().bytes;
     if bytes.length().get() != range.length().get() {
         return Err(Error::Scope);

@@ -2,11 +2,9 @@
 use super::*;
 use limen_server::basis::{
     cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-    mapping::{
-        self, DeckPermit, NestReserve, NestStorage, RecoveryAddress, RecoveryDecision,
-        RecoveryInput,
-    },
+    mapping::{self, DeckPermit, NestReserve, NestStorage},
     material::{CellObject, CellPermit, CellReturn, grip},
+    pager::{RecoveryAddress, RecoveryDecision, RecoveryInput},
 };
 
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();

@@ -49,8 +49,8 @@ impl sealed::Issue<super::mapping::DeckPermit> for super::mapping::DeckIssueSeal
 impl sealed::Issue<super::pend::ShutPermit> for super::pend::IssueSeal {}
 impl sealed::Issue<super::unit::UnitPermit> for super::unit::IssueSeal {}
 
-impl sealed::Issue<super::mapping::delivery::Push> for super::mapping::delivery::IssueSeal {}
-impl sealed::Issue<super::mapping::delivery::Pull> for super::mapping::delivery::IssueSeal {}
+impl sealed::Issue<super::pager::delivery::Push> for super::pager::delivery::IssueSeal {}
+impl sealed::Issue<super::pager::delivery::Pull> for super::pager::delivery::IssueSeal {}
 
 // Only Cage creates the lexical founding scope of its exact Origin.
 pub(super) trait Publication: sealed::Publication {}

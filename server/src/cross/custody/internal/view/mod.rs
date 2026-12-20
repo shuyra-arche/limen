@@ -1,9 +1,7 @@
 //! Actual Internal leaf preparation, editing, synchronization and completion.
 mod advance;
 mod map;
-mod recovery;
 
-use self::recovery::Publish;
 use super::Custody;
 use metal::model::{InternalAddress, PhysicalRange};
 use {
@@ -12,14 +10,14 @@ use {
             hold::RecoveryWindow,
             mapping::{
                 DeckId, DeckPermit, Error, Progress, ProjectRequest, ProtectCompletion, ProtectId,
-                ProtectRequest, Qualification, RecoveryAttempt, RecoveryDecision, RecoveryInput,
-                SpanId, ViewId, ViewPhase, ViewProgress,
+                ProtectRequest, Qualification, SpanId, ViewId, ViewPhase, ViewProgress,
                 view::{EffectPosition, VIEW_PINS, VIEW_TURNS},
             },
             material::{
                 self, Rights, grip,
                 table::{CellPage, TableError},
             },
+            pager::{RecoveryAttempt, RecoveryInput, Resolution},
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
         cross::custody::effect::{EffectStorage, Effects as BorrowedEffects},
@@ -317,7 +315,7 @@ impl Editor<'_, '_, '_> {
         &mut self,
         request: ProjectRequest,
         input: &grip::Hint,
-        publish: Option<&Publish>,
+        publish: Option<&Resolution>,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let binding = self.binding;
@@ -343,9 +341,9 @@ impl Editor<'_, '_, '_> {
             let source = state.projection_source(relation.placement, request.deck())?;
             match (source, publish) {
                 (Some((window, privilege)), Some(publish))
-                    if relation.placement == Some(publish.span)
-                        && request.permit == publish.permit
-                        && privilege == publish.privilege =>
+                    if relation.placement == Some(publish.span())
+                        && request.permit == publish.permit()
+                        && privilege == publish.privilege() =>
                 {
                     Ok((Some(window), privilege))
                 }
@@ -370,10 +368,7 @@ impl Editor<'_, '_, '_> {
             window.plan(&mut plan).map_err(Error::Flat)?;
         }
         if let Some(publish) = publish {
-            publish
-                .grant
-                .plan_admission(&mut plan)
-                .map_err(Error::Pend)?;
+            publish.plan_grant(&mut plan)?;
         }
         if let Some(span) = span {
             span.plan_admission(&mut plan).map_err(Error::Pend)?;
@@ -568,7 +563,7 @@ impl Editor<'_, '_, '_> {
     fn observe_recovery_memo(
         &self,
         id: ViewId,
-        publish: &Publish,
+        publish: &Resolution,
         input: &grip::Hint,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
@@ -590,7 +585,7 @@ impl Editor<'_, '_, '_> {
             qualification.check_open(held)?;
             let state = held.access(binding.state()).expect("original Nest");
             let target = input.slice();
-            let range = state.recovery_memo_target(memo, publish.span, target)?;
+            let range = state.recovery_memo_target(memo, publish.span(), target)?;
             let audience = state.source_audience(self.binding, qualification, input.audience)?;
             input.check_prepared(held, audience).map_err(Error::Cell)?;
             publish.validate(held, range, input)?;
@@ -601,7 +596,7 @@ impl Editor<'_, '_, '_> {
                     if edit.view().phase() != ViewPhase::Active
                         || !edit.view().rights().covers(input.rights())
                         || native.phase() != TranslationPhase::Active
-                        || native.privilege() != publish.privilege
+                        || native.privilege() != publish.privilege()
                     {
                         return Err(Error::Shut);
                     }
@@ -643,61 +638,36 @@ impl Editor<'_, '_, '_> {
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let binding = self.binding;
-        let (terms, decision, grant) = binding
-            .state()
-            .acquire(|s| s.recovery().request_snapshot(attempt))??;
-        if terms.deck != binding {
-            return Err(Error::Scope);
-        }
-        match decision {
-            RecoveryDecision::Published {
-                input: prior, view, ..
-            } if prior == input => return Ok(view),
-            RecoveryDecision::Published { .. } => return Err(Error::Conflict),
-            RecoveryDecision::Cancelled => return Err(Error::Shut),
-            RecoveryDecision::Waiting => {}
-        }
-        let (source, extent, privilege) = binding.state().acquire(|state| {
-            let (source, extent, privilege) = state.checked_recovery_extent(terms)?;
-            Ok::<_, Error>((source.source, extent, privilege))
-        })??;
-        let prepared = receiver
-            .discover_access(input.access)
-            .map_err(Error::Cell)?;
-        let existing = binding
-            .state()
-            .acquire(|state| state.memo_at(binding.nest(), extent.range.start()))?;
-        let work = Publish {
+        Resolution::resolve(
             binding,
-            existing,
-            source,
             attempt,
-            span: terms.span,
-            grant: grant.ok_or(Error::Shut)?,
             input,
-            privilege,
+            receiver,
             permit,
-        };
-        if let Some(existing) = existing {
-            let view = binding
-                .state()
-                .acquire(|state| state.at_endpoints(existing, binding))??;
-            if let Some(view) = view {
-                return self.observe_recovery_memo(view, &work, &prepared, mode);
-            }
-            let project = ProjectRequest::new(existing, binding, permit, prepared.rights())?;
-            self.check_project(project)?;
-            return unsafe { self.project_checked(project, &prepared, Some(&work), mode) };
-        }
+            |work, prepared, address| {
+                if let Some(existing) = work.existing() {
+                    let view = binding
+                        .state()
+                        .acquire(|state| state.at_endpoints(existing, binding))??;
+                    if let Some(view) = view {
+                        return self.observe_recovery_memo(view, work, prepared, mode);
+                    }
+                    let project =
+                        ProjectRequest::new(existing, binding, permit, prepared.rights())?;
+                    self.check_project(project)?;
+                    return unsafe { self.project_checked(project, prepared, Some(work), mode) };
+                }
 
-        unsafe {
-            self.map_checked::<RECOVERY_TURNS, RECOVERY_PINS>(
-                map::Source::Recovery(&work),
-                InternalAddress::new(extent.range.start().get()),
-                &prepared,
-                mode,
-            )
-        }
+                unsafe {
+                    self.map_checked::<RECOVERY_TURNS, RECOVERY_PINS>(
+                        map::Source::Recovery(work),
+                        InternalAddress::new(address.get()),
+                        prepared,
+                        mode,
+                    )
+                }
+            },
+        )
     }
 }
 

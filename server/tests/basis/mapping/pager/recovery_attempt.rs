@@ -49,7 +49,7 @@ fn publish(
         assert_eq!(
             held.access(&nest.state)
                 .unwrap()
-                .recovery
+                .pager
                 .next_request(deck.nest()),
             Ok(attempt.request)
         );
@@ -57,7 +57,7 @@ fn publish(
         let edge = grant.prepare_use(held, target).unwrap().publish(held);
         held.access(&nest.state)
             .unwrap()
-            .recovery
+            .pager
             .requests
             .publish_next(key.local(), request(deck, Use::Pending((edge, None))));
     })
@@ -96,7 +96,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
         publish(nest, deck, grant, first);
         nest.state
             .acquire(|state| {
-                let recovery = &mut state.recovery;
+                let recovery = &mut state.pager;
                 assert_eq!(recovery.next_request(parent), Err(Error::Capacity));
                 // Request and Memo limits are independent even at capacity one.
                 assert!(recovery.has_memo_capacity());
@@ -137,16 +137,13 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
         plan.acquire(TurnMode::Slow, |held| {
             first.retain_observation(held).unwrap();
             let state = held.access(&nest.state).unwrap();
-            state.recovery.request_mut(first).unwrap().attempt = second.generation;
+            state.pager.request_mut(first).unwrap().attempt = second.generation;
             assert!(matches!(
-                state.recovery().request_snapshot(first),
+                state.pager.request_snapshot(first),
                 Err(Error::Gone)
             ));
-            assert!(matches!(
-                state.recovery.request_mut(first),
-                Err(Error::Gone)
-            ));
-            assert_eq!(state.recovery.request(second).unwrap().readers, 1);
+            assert!(matches!(state.pager.request_mut(first), Err(Error::Gone)));
+            assert_eq!(state.pager.request(second).unwrap().readers, 1);
         })
         .unwrap();
 
@@ -170,7 +167,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
             assert_eq!(second.observe(held).unwrap().1, RecoveryDecision::Cancelled);
             first.release_observation(held);
             let state = held.access(&nest.state).unwrap();
-            assert_eq!(state.recovery.request(second).unwrap().readers, 0);
+            assert_eq!(state.pager.request(second).unwrap().readers, 0);
         })
         .unwrap();
         nest.acknowledge_recovery(second, RecoveryDecision::Cancelled)
@@ -184,7 +181,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
         };
         nest.state
             .acquire(|state| {
-                let recovery = &mut state.recovery;
+                let recovery = &mut state.pager;
                 assert_eq!(recovery.next_request(parent), Ok(replacement.request));
                 assert!(!recovery.has_memo_capacity());
                 recovery.release_memo();
@@ -206,7 +203,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
         // A trusted cancellation keeps its registration until the real exit.
         nest.state
             .acquire(|state| {
-                let r = state.recovery.request_mut(replacement).unwrap();
+                let r = state.pager.request_mut(replacement).unwrap();
                 let registered = r.grant_locator().unwrap();
                 r.cancel_pending();
                 assert!(r.grant_locator() == Some(registered));
@@ -221,7 +218,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
             .acquire(|state| {
                 assert!(
                     state
-                        .recovery
+                        .pager
                         .request(replacement)
                         .unwrap()
                         .grant_locator()
@@ -251,7 +248,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
 #[test]
 fn exhausted_request_identity_skips_only_its_own_position() {
     let parent = NestId::unused();
-    let mut recovery = super::super::RecoveryState::new();
+    let mut recovery = super::super::Pager::new();
     recovery.requests = Box::leak(Box::new(RecoveryRequests::<2>::new()))
         .table(())
         .unwrap();

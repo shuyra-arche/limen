@@ -5,7 +5,7 @@ use limen_treaty::model::{NestAddress, NestRange};
 use crate::{
     basis::pend::{RegisteredUse, Registration},
     utils::{
-        identity::treaty::{Key, Outcome, Slot},
+        identity::treaty::Key,
         index::lane::{Insertion, Ranged, RegionStorage},
         sync::treaty::TurnAccess,
     },
@@ -37,9 +37,7 @@ pub struct SpanObservation {
 }
 
 pub struct Span {
-    // A withdrawn source cannot turn its reservation into an ordinary Span.
-    // The last outcome stays with this Span until the reservation leaves.
-    source: Outcome<Slot, ()>,
+    source: super::pager::Source,
     memo_after: NestAddress,
     range: NestRange,
     map_start: NestAddress,
@@ -105,7 +103,7 @@ impl State {
     ) {
         let range = position.range();
         let span = Span {
-            source: Outcome::Vacant,
+            source: super::pager::Source::ordinary(),
             memo_after: range.start(),
             range,
             map_start,
@@ -171,24 +169,15 @@ impl State {
             .map(|(key, _)| SpanId::at(nest, key))
     }
 
-    pub(super) fn bound_source(&self, id: SpanId) -> Result<Slot, Error> {
-        self.span(id)?.source.pending().copied().ok_or(Error::Shut)
+    pub(super) fn span_source(&self, id: SpanId) -> Result<&super::pager::Source, Error> {
+        Ok(&self.span(id)?.source)
     }
 
-    pub(super) fn recoverable_span(&self, id: SpanId) -> Result<bool, Error> {
-        Ok(self.span(id)?.source.use_result().is_some())
-    }
-
-    pub(in crate::basis::mapping) fn bind_source(&mut self, id: SpanId, position: Slot) {
-        let span = self.span_mut(id).expect("new Span");
-        assert!(matches!(span.source, Outcome::Vacant));
-        span.source = Outcome::Pending(position);
-    }
-
-    pub(in crate::basis::mapping) fn withdraw_source(&mut self, id: SpanId, position: Slot) {
-        let span = self.span_mut(id).expect("original Span");
-        assert_eq!(span.source.pending(), Some(&position));
-        span.source.resolve(());
+    pub(super) fn span_source_mut(
+        &mut self,
+        id: SpanId,
+    ) -> Result<&mut super::pager::Source, Error> {
+        Ok(&mut self.span_mut(id)?.source)
     }
 
     pub(crate) fn check_map(&self, id: SpanId, range: NestRange) -> Result<(), Error> {
@@ -216,7 +205,7 @@ impl State {
         if span.phase != SpanPhase::Shutting {
             return Err(Error::State);
         }
-        if span.source.pending().is_some() || self.memos.conflict(span.range).is_some() {
+        if span.source.bound() || self.memos.conflict(span.range).is_some() {
             return Err(Error::Busy);
         }
         Ok(key)
@@ -295,4 +284,4 @@ impl super::NestStorage {
 
 #[cfg(test)]
 #[path = "../../../tests/basis/mapping/span.rs"]
-mod tests;
+pub(super) mod tests;

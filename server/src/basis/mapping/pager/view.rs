@@ -1,7 +1,8 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
 use super::super::MemoId;
-use super::super::{Error, NestLocator, NestStorage, RecoveryAttempt, RecoveryDecision, ViewPhase};
+use super::super::{Error, NestLocator, NestStorage, ViewPhase};
+use super::{RecoveryAttempt, RecoveryDecision};
 use crate::basis::{
     mapping::view::{VIEW_PINS, VIEW_TURNS},
     pend::{CHAIN_TURNS, HOLDING_PINS},
@@ -45,7 +46,7 @@ impl NestStorage {
     ) -> Result<Option<R>, Error> {
         let (terms, decision, grant) = self
             .state
-            .acquire(|s| s.recovery.request_snapshot(attempt))??;
+            .acquire(|s| s.pager.request_snapshot(attempt))??;
         let RecoveryDecision::Published {
             input,
             view: id,
@@ -81,7 +82,7 @@ impl NestStorage {
                 Err(e) => return Err(Error::Pend(e)),
             }
             let state = held.access(binding.state()).expect("original Nest");
-            let current = state.recovery.request(attempt)?;
+            let current = state.pager.request(attempt)?;
             if current.decision() != decision || current.grant_locator() != Some(grant) {
                 return Ok(None);
             }
@@ -209,9 +210,9 @@ impl NestLocator<'static> {
 }
 
 impl super::super::State {
-    pub(crate) fn check_fault_position(
+    pub(super) fn check_fault_position(
         &self,
-        terms: super::super::RecoveryAddress,
+        terms: super::RecoveryAddress,
         range: limen_treaty::model::NestRange,
     ) -> Result<(), Error> {
         self.allows_new_effect(range)?;

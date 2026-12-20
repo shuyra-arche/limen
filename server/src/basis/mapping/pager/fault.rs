@@ -4,11 +4,9 @@ use limen_treaty::model::{NestAddress, NestRange};
 use {
     crate::{
         basis::{
-            mapping::{
-                DeckId, DeckPermit, Error, NestStorage, Qualification, RecoveryAddress,
-                RecoveryAttempt, SpanId,
-            },
+            mapping::{DeckId, DeckPermit, Error, NestStorage, Qualification, SpanId},
             material::Rights,
+            pager::{RecoveryAddress, RecoveryAttempt},
             pend::{HoldingAccess, Registration},
             room::Occupancy,
         },
@@ -68,6 +66,46 @@ pub(crate) struct FaultTarget {
 }
 
 impl DeckId {
+    /// A foreign reservation cannot justify ending a stopped Unit. A
+    /// retired generation and a closing reservation both reject new work.
+    pub(crate) fn fault_source_shut(
+        self,
+        held: &mut TurnAccess<'_>,
+        span: SpanId,
+    ) -> Result<bool, Error> {
+        if span.nest() != self.nest() {
+            return Ok(false);
+        }
+        match held
+            .access(self.state())
+            .expect("original Nest")
+            .span_observation(span)
+        {
+            Ok(original) => Ok(original.phase == super::SpanPhase::Shutting),
+            Err(Error::Gone) => Ok(true),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// A competing mapping may have completed since delivery failed.
+    /// Recheck the original address and source before accepting rejection.
+    pub(crate) fn check_rejected_fault(
+        self,
+        held: &mut TurnAccess<'_>,
+        span: SpanId,
+        report: metal::processor::treaty::PageFaultReport,
+    ) -> Result<(), Error> {
+        let terms = RecoveryAddress {
+            deck: self,
+            span,
+            address: crate::basis::nest::logical_address(report.address),
+            access: access(report.cause),
+        };
+        let state = held.access(self.state()).expect("original Nest");
+        let (_, extent, _) = state.checked_recovery_extent(terms)?;
+        state.check_fault_position(terms, extent.range)
+    }
+
     /// Release the original Nest before the native owner checks the range.
     /// A Span cannot replace its source or audience. Withdrawal leaves it
     /// permanently closed to recovery. Recheck that exact relationship,

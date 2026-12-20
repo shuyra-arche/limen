@@ -1,5 +1,6 @@
 //! Build an owned Sv39 successor of the real Bare boot environment.
 //! The guest maps only its retained image, qualified RAM, original DTB and the major's IOMMU control window.
+use limen_server::basis::pager;
 use limen_server::cross::custody::internal::{Custody, PreparedSharedOffer, RootCustody, Use};
 use metal_riscv64::mmu::format::Descriptors;
 
@@ -910,8 +911,8 @@ fn check_processor_context(
     deck_supply: &'static PendPool<mapping::DeckPermit>,
     service_supplies: ServiceSupplies,
     delivery_supplies: (
-        &'static PendPool<mapping::delivery::Push>,
-        &'static PendPool<mapping::delivery::Pull>,
+        &'static PendPool<pager::delivery::Push>,
+        &'static PendPool<pager::delivery::Pull>,
     ),
 ) -> limen_server::basis::pend::HoldingAccess<mapping::DeckPermit> {
     static PAGER: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
@@ -1490,9 +1491,9 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     let control_funding =
         unsafe { (&mut *(&raw mut CONTROL_RECORDS)).install(boot, CONTROL_BASE, edge_pool) };
     let controls = control_funding.pend;
-    static mut PUSH_RECORDS: record_supply::Storage<mapping::delivery::Push> =
+    static mut PUSH_RECORDS: record_supply::Storage<pager::delivery::Push> =
         record_supply::Storage::new();
-    static mut PULL_RECORDS: record_supply::Storage<mapping::delivery::Pull> =
+    static mut PULL_RECORDS: record_supply::Storage<pager::delivery::Pull> =
         record_supply::Storage::new();
     let push_funding =
         unsafe { (&mut *(&raw mut PUSH_RECORDS)).install(boot, PUSH_BASE, edge_pool) };
@@ -1690,12 +1691,10 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         )
     };
     static mut EXCLUSIONS: [Option<mapping::Exclusion>; 2] = [None; 2];
-    static mut REQUESTS: limen_server::basis::mapping::RecoveryRequests<3> =
-        limen_server::basis::mapping::RecoveryRequests::new();
+    static mut REQUESTS: pager::RecoveryRequests<3> = pager::RecoveryRequests::new();
     nest.track_recovery_requests(unsafe { &mut *(&raw mut REQUESTS) })
         .unwrap();
-    static mut RECOVERY_SOURCES: limen_server::basis::mapping::RecoveryStorage<1> =
-        limen_server::basis::mapping::RecoveryStorage::new();
+    static mut RECOVERY_SOURCES: pager::RecoveryStorage<1> = pager::RecoveryStorage::new();
     nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
         .unwrap();
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })

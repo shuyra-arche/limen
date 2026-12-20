@@ -121,12 +121,13 @@ impl ResidentPage<'_> {
 }
 
 impl Flat {
-    /// The original Flat owns the discoverable position even after its gate
-    /// closes. One slot is prepaid in this profile for each Recoverable Flat.
-    pub fn recovery_span(&self) -> Result<Option<crate::basis::mapping::SpanId>, Error> {
+    pub(in crate::basis) fn inspect_binding<R>(
+        &self,
+        inspect: impl FnOnce(Option<&crate::basis::pager::Binding>) -> R,
+    ) -> Result<R, Error> {
         self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
-            Ok(state.source()?.span)
+            Ok(inspect(state.source()?.binding.as_ref()))
         })?
     }
 }
@@ -168,71 +169,22 @@ impl RecoveryWindow {
         Ok(())
     }
 
-    fn original<'a>(
+    pub(in crate::basis) fn binding<'a>(
         &self,
         held: &'a mut TurnAccess<'_>,
-    ) -> Result<&'a mut Option<crate::basis::mapping::SpanId>, Error> {
-        Ok(&mut self.locked(held)?.source_mut()?.span)
+    ) -> Result<&'a mut Option<crate::basis::pager::Binding>, Error> {
+        Ok(&mut self.locked(held)?.source_mut()?.binding)
     }
 
-    pub(in crate::basis) fn check_vacant(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.validate(held)?;
-        if self.original(held)?.is_some() {
-            return Err(Error::Capacity);
-        }
-        Ok(())
-    }
-
-    pub(in crate::basis) fn register(
+    pub(in crate::basis) fn prepare_roles(
         &self,
         held: &mut TurnAccess<'_>,
-        span: crate::basis::mapping::SpanId,
-        span_use: &crate::basis::pend::PreparedUse,
-    ) -> Result<[crate::basis::pend::RegisteredUse; 2], Error> {
-        // These are distinct, independently consented roles from the same issue.
-        let target = span.use_target();
-        let source = self.source.prepare_use(held, target)?;
-        let select = self.select.prepare_use(held, target)?;
-        crate::basis::pend::PreparedUse::check_group(
-            held,
-            [span_use, &source, &select].into_iter(),
-        )?;
-        *self.original(held).expect("preflighted Flat") = Some(span);
-        Ok([source.publish(held), select.publish(held)])
-    }
-
-    pub(in crate::basis) fn check_bound(
-        &self,
-        held: &mut TurnAccess<'_>,
-        nest: &crate::basis::mapping::NestStorage,
-        span: crate::basis::mapping::SpanId,
-    ) -> Result<(), Error> {
-        if !span.names_storage(nest) || *self.original(held)? != Some(span) {
-            return Err(Error::Gone);
-        }
-        Ok(())
-    }
-
-    pub(in crate::basis) fn unregister(
-        &self,
-        held: &mut TurnAccess<'_>,
-        nest: &crate::basis::mapping::NestStorage,
-        span: crate::basis::mapping::SpanId,
-        registrations: [crate::basis::pend::Registration; 2],
-    ) -> Result<(), Error> {
-        self.check_bound(held, nest, span)?;
-        for original in registrations {
-            if !original.registered(held)? {
-                return Err(Error::Gone);
-            }
-        }
-        for original in registrations {
-            original
-                .unregister(held)
-                .expect("original source registration");
-        }
-        *self.original(held).expect("checked Flat") = None;
-        Ok(())
+        target: crate::basis::pend::UseTarget,
+    ) -> Result<[crate::basis::pend::PreparedUse; 2], Error> {
+        Ok([
+            self.source.prepare_use(held, target)?,
+            self.select.prepare_use(held, target)?,
+        ])
     }
 
     pub(crate) fn flat_id(&self) -> FlatId {

@@ -6,10 +6,10 @@ use {
         basis::{
             mapping::{
                 DeckId, DeckPermit, Error, LinkId, Nest, NestStorage, Phase, PierId, PreparedSeat,
-                ProjectRequest, ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput,
-                ViewId, ViewProgress,
+                ProjectRequest, ProtectRequest, Qualification, ViewId, ViewProgress,
             },
             material::{grip, table::CellPage},
+            pager::{RecoveryAttempt, RecoveryInput},
             unit::KernelBinding,
         },
         utils::{
@@ -1129,9 +1129,8 @@ impl DeckSlot {
         qualify: impl FnOnce(
             DeckId,
             &metal::memory::mmu::internal::Usage<'_, '_, CellPage>,
-        )
-            -> Result<crate::basis::mapping::recovery::fault::FaultTarget, Error>,
-    ) -> Result<crate::basis::mapping::recovery::fault::FaultTarget, Error> {
+        ) -> Result<crate::basis::pager::fault::FaultTarget, Error>,
+    ) -> Result<crate::basis::pager::fault::FaultTarget, Error> {
         self.with_editor(deck, |editor| editor.with_fault_usage(qualify))
     }
 }
