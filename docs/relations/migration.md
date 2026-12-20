@@ -7,6 +7,38 @@ and the layout of caller-supplied storage. The Treaty operations and encodings
 are unchanged. Treat opaque IDs, debug output, offsets and supply sizes as
 implementation details. Do not persist them as a wire format.
 
+## Move physical access names into `cell::grip`
+
+Import `limen_server::basis::cell::grip`. The old names in `cell` have
+no forwarding aliases. Rebuild code that names them, including storage
+declarations and match arms. The boot layout report uses the new names.
+
+| Former Cell name | Rust path | What to keep |
+| --- | --- | --- |
+| `UseRequest` | `grip::Spec` | Requested rights and audience. The original holding must still authorize them. |
+| `UseStorage<N>` | `grip::Pool<N>` | Prepaid metadata supplied to `CellStorage::for_general`. |
+| `UseReceiver` | `grip::Palm` | The stable receiving position used by preparation, selection and cancellation. |
+| `UseId` | `grip::Id` | The original Cell instance and the exact generation of its registration. |
+| `UseConsumer` | `grip::Consumer` | The target of withdrawal for a live effect. |
+| `UseCursor`, `UseDiscovery` | `grip::Scan`, `grip::Step` | The cursor and one bounded observation during draining. |
+
+A successful `Palm::prepare` or `Flat::select_shared` leaves the unique
+`Grip` in that Palm. Pass the original Palm and its returned ID to the
+consumer. On rejection the preparation remains cancellable there. Acceptance
+moves the Grip into the consumer's `grip::Access` together with the actual
+Pend registration. The consumer then owes settlement even if its caller
+exits. A later preparation in the same Palm has a different identity.
+
+`Grip` and `grip::Hint` are internal. A Hint only selects the participants
+to protect. Acceptance rechecks the original identity, source, receiver,
+extent and audience under that protection. In the separate Care path,
+`Ticket` carries a reserved position and rights. `Work` carries the actual
+mapping and Pend registration. The Cell's material location distinguishes
+the two cases while the public `CarePhase::Accessing` covers both.
+
+The change leaves `Range`, `Memo`, the generic `identity::treaty::Use`
+and Pend's own registration types in their existing roles.
+
 ## Pass the original identity
 
 | Earlier use | Current use |
@@ -64,7 +96,7 @@ region consumed the budget. Continue from the same cursor. Only `End`
 resets it. Rejection leaves the cursor unchanged.
 
 Several former enums are aliases of the same discovery mechanism. Match a
-qualified variant such as `cell::UseDiscovery::Found((consumer, id))` in place
+qualified variant such as `cell::grip::Step::Found((consumer, id))` in place
 of `Accepted { consumer, access }`. Use `RetirementProgress::Found(id)` in
 Pend and `ReleaseProgress::Found(())` in pool release. A type alias supports
 qualified variant paths but cannot serve as the module in a variant import.

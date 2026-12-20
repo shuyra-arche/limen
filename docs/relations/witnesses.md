@@ -16,7 +16,7 @@ Check the assertions in the linked routine as well.
 | H03 | [`same_flat_slot_rejects_old_held_at_while_original_returns_are_pending`](../../server/tests/basis/flat/instance_reuse.rs#L56) | `basis/flat/instance_reuse` |
 | H04 | [`delete_rechecks_the_first_remaining_range_after_a_blocked_return_and_an_independent_exit`](../../server/tests/basis/flat/instance_reuse.rs#L135) | `basis/flat/instance_reuse` |
 | H05 | [`flat_transfers_original_disposition_and_preserves_preparations`](../../server/tests/utils/allocator/source.rs#L1074) | `utils/allocator/source` |
-| H06 | [`shared_cell_can_leave_both_flats_after_the_original_cage_retires`](../../server/tests/basis/flat/shared.rs#L597) | `basis/flat/shared` |
+| H06 | [`shared_cell_can_leave_both_flats_after_the_original_cage_retires`](../../server/tests/basis/flat/shared.rs#L596) | `basis/flat/shared` |
 | H07 | [`cancellation_blocks_reuse_until_the_last_waiter_returns`](../../server/tests/basis/flat/result.rs#L5) | `basis/flat/result` |
 | H08 | [`only_a_readable_result_survives_settlement_and_waiters_block_acknowledgement`](../../server/tests/basis/flat/result.rs#L28) | `basis/flat/result` |
 | H09 | [`exhausted_observers_leave_work_and_the_prior_count_intact`](../../server/tests/basis/flat/result.rs#L59) | `basis/flat/result` |
@@ -26,15 +26,15 @@ Check the assertions in the linked routine as well.
 | H13 | [`maintenance_copy_rejects_one_shared_edge_slot_without_adopting_either_side`](../../server/tests/utils/allocator/source.rs#L3466) | `utils/allocator/source` |
 | H14 | [`maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants`](../../server/tests/utils/allocator/source.rs#L3456) | `utils/allocator/source` |
 | H15 | [`maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient`](../../server/tests/utils/allocator/source.rs#L3445) | `utils/allocator/source` |
-| H16 | [`flat_conversion_retains_original_results_and_exact_refunds`](../../server/tests/utils/allocator/flat_conversion.rs#L726) | `utils/allocator/flat_conversion` |
-| H17 | [`multiway_conversion_preserves_order_and_refunds_the_original_source`](../../server/tests/utils/allocator/flat_conversion.rs#L747) | `utils/allocator/flat_conversion` |
-| H18 | [`replacement_charges_every_output_before_consuming_any_slot`](../../server/tests/utils/allocator/flat_conversion.rs#L736) | `utils/allocator/flat_conversion` |
-| H19 | [`conversion_cannot_cancel_an_original_shared_return`](../../server/tests/utils/allocator/flat_conversion.rs#L886) | `utils/allocator/flat_conversion` |
+| H16 | [`flat_conversion_retains_original_results_and_exact_refunds`](../../server/tests/utils/allocator/flat_conversion.rs#L725) | `utils/allocator/flat_conversion` |
+| H17 | [`multiway_conversion_preserves_order_and_refunds_the_original_source`](../../server/tests/utils/allocator/flat_conversion.rs#L746) | `utils/allocator/flat_conversion` |
+| H18 | [`replacement_charges_every_output_before_consuming_any_slot`](../../server/tests/utils/allocator/flat_conversion.rs#L735) | `utils/allocator/flat_conversion` |
+| H19 | [`conversion_cannot_cancel_an_original_shared_return`](../../server/tests/utils/allocator/flat_conversion.rs#L885) | `utils/allocator/flat_conversion` |
 | H20 | [`history_rebuilds_both_scopes_without_a_live_slot_or_cell`](../../server/tests/basis/flat/conversion.rs#L95) | `basis/flat/conversion` |
 | H21 | [`replays_only_the_original_result_published_before_failed_discovery`](../../server/tests/basis/flat/conversion.rs#L58) | `basis/flat/conversion` |
 | H22 | [`exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner`](../../server/tests/basis/flat/recoverable.rs#L8) | `basis/flat/recoverable` |
 | H23 | [`a_short_original_root_preserves_the_entire_private_group`](../../server/tests/basis/flat/recoverable.rs#L408) | `basis/flat/recoverable` |
-| H24 | [`decisions_preserve_original_boundaries_and_history_across_reuse`](../../server/tests/basis/flat/content.rs#L400) | `basis/flat/content` |
+| H24 | [`decisions_preserve_original_boundaries_and_history_across_reuse`](../../server/tests/basis/flat/content.rs#L398) | `basis/flat/content` |
 | H25 | [`candidate_starts_closed_and_original_withdrawal_refunds_its_real_page`](../../server/tests/basis/flat/recoverable_integration.rs#L93) | `basis/flat/recoverable_integration` |
 | H26 | [`losing_all_content_history_authority_keeps_the_original_flat_shutting`](../../server/tests/basis/flat/recoverable_integration.rs#L98) | `basis/flat/recoverable_integration` |
 | H27 | [`acknowledge_before_candidate_withdrawal_and_reissue_the_same_flat_in_both_modes`](../../server/tests/basis/flat/recoverable_integration.rs#L103) | `basis/flat/recoverable_integration` |
@@ -78,7 +78,7 @@ Check the assertions in the linked routine as well.
 | H65 | [`retained_use_positions_require_the_same_original_cell_generation`](../../server/tests/basis/cell/mod.rs#L152) | `basis/cell/mod` |
 | H66 | [`parent_closure_covers_every_link_without_overwriting_individual_requests`](../../server/tests/basis/nest/link.rs#L109) | `basis/nest/link` |
 | H67 | [`neither_a_missing_head_nor_a_zero_count_alone_allows_reclamation`](../../server/tests/utils/list.rs#L87) | `utils/list` |
-| H68 | [`history_search_respects_budget_and_keeps_a_foreign_cursor_intact`](../../server/tests/basis/flat/content.rs#L360) | `basis/flat/content` |
+| H68 | [`history_search_respects_budget_and_keeps_a_foreign_cursor_intact`](../../server/tests/basis/flat/content.rs#L358) | `basis/flat/content` |
 | H69 | [`losing_all_content_history_authority_keeps_the_original_flat_shutting`](../../server/tests/basis/flat/recoverable_integration.rs#L98) | `basis/flat/recoverable_integration` |
 | H70 | [`projection_preserves_target_presence_through_interrupted_protection`](../../server/tests/basis/nest/lifecycle.rs#L161) | `basis/nest/lifecycle` |
 | H71 | [`failed_cancellation_and_withdrawal_keep_distinct_effect_slots`](../../server/tests/basis/cell/mod.rs#L396) | `basis/cell/mod` |
@@ -99,12 +99,12 @@ Check the assertions in the linked routine as well.
 | G06 | [`retire_delivery`](../../server/tests/basis/nest/delivery.rs#L648) | `owned-root / PASS ram-pager` |
 | G07 | [`check_deliveries`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/fault_delivery.rs#L225) | `owned-root / PASS original User load/store left through Pager` |
 | G08 | [`check_user`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/fault_delivery.rs#L746) | `owned-root / PASS original User load/store left through Pager` |
-| G09 | [`protect_during_close`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/distinct.rs#L703) | `owned-root / PASS qualification-close` |
+| G09 | [`protect_during_close`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/distinct.rs#L701) | `owned-root / PASS qualification-close` |
 | G10 | [`check`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/shared_device.rs#L13) | `owned-root / PASS shared-device` |
 | G11 | [`check_translations`](../../server/tests/metal/memory/mmu/internal/mapping.rs#L476) | `owned-root / PASS ordinary cell publication` |
 | G12 | [`check_expansion_retirement`](../../server/tests/metal/memory/mmu/internal/mapping.rs#L3386) | `owned-root / PASS mapping-retirement` |
 | G13 | [`start`](../../server/tests/metal/memory/mmu/internal/ram_pager.rs#L72) | `owned-root / PASS ram-pager` |
-| G14 | [`check`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L183) | `owned-root / PASS nest-device-projection` |
+| G14 | [`check`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L180) | `owned-root / PASS nest-device-projection` |
 | G15 | [`check_publication`](../../server/tests/metal/memory/mmu/internal/recovery_publish.rs#L463) | `owned-root / PASS recovery-publish` |
 | G16 | [`exercise`](../../server/tests/metal/memory/mmu/internal/shared_recovery.rs#L227) | `owned-root / PASS shared-recovery` |
 | G17 | [`check_user_publication`](../../server/tests/metal/memory/mmu/internal/recovery_publish.rs#L336) | `owned-root / PASS fixed User recovery source publishes` |

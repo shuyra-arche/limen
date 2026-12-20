@@ -2,6 +2,47 @@
 
 [Method](README.md) · [Operation checks](operations.md) · [Test index](witnesses.md) · [Measured layouts](layouts.csv)
 
+## Cell access checks
+
+The [Grip migration](migration.md#move-physical-access-names-into-cellgrip) starts
+at [`0b4438b0`](https://github.com/shuyra-arche/limen/tree/0b4438b092db0643aa754fa46833f183c6f92177).
+The storage and stack comparisons in the later sections cover the earlier
+Flat and Nest review. Keep its CSV and test counts with that revision.
+
+- Run the [receiver reuse test](../../server/tests/basis/cell/mod.rs#L744)
+  with the original holding still live. Reusing the same Palm, byte range
+  and source must invalidate the old Hint and cancel request.
+- Run the [RV64 byte request](../../server/tests/metal/memory/mmu/riscv64/internal/owned/direct_bytes.rs#L176)
+  in `owned-root`. A rejected write leaves the read preparation intact.
+  Successful submission empties the Palm. A repeated submission or cancel
+  cannot affect either the consumer or the next generation.
+- Run `bash server/tests/entry/boot/contracts.sh "$target"` on each target
+  below. The fixture now checks 49 grouped cases with 166 expected diagnostics
+  in addition to the 30 individual cases. The five new diagnostics guard the
+  private Palm and ID fields, internal discovery and both ID substitutions.
+
+The Debug `boot` guest printed 162 layout rows on RV64, 174 on x86_64 and
+168 on AArch64. After pairing the six renamed rows for the request, receiver
+and four pool capacities, every reported size and alignment matched its
+baseline on the same target. A one-entry pool uses 104 bytes and the Palm
+uses 88 bytes. In the RV64 Release compiler output, the Grip alone uses
+24 bytes. Its audience remains with the owner. The whole consumer access
+still occupies 136 bytes.
+
+Using the Release object method below, the largest RV64 static frame
+remained 11,360 bytes and nine frames reached 4,096 bytes on each side.
+Individual Care paths changed as follows.
+
+| Static frame | Before, bytes | With Grip, bytes |
+| --- | ---: | ---: |
+| Zero `cancel_prepared` | 304 | 112 |
+| Copy `cancel_prepared` | 496 | 176 |
+| Zero `finish_accepted` | 432 | 464 |
+| Copy `finish_accepted` | 1,168 | 1,216 |
+
+These measurements cover static frames and supplied storage. They do not
+measure complete call stacks, execution time or hardware headroom.
+
 ## Storage
 
 The [layout data](layouts.csv) pairs 184 public values and supply shapes

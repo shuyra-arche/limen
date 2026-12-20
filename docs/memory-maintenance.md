@@ -314,7 +314,7 @@ Contexts use their actual typed custody and admission qualifications. Each
 original View stays in its directory until its own removal settles. It
 stores an optional local slot. The retained Deck identifies the provider.
 
-An internal provider keeps each private translation with its exact UseId in
+An internal provider keeps each private translation with its exact `cell::grip::Id` in
 the prepaid position. Failed cancellation retains the remaining native
 claims there. Joint admission replaces the request with the original ViewId.
 An idle device can instead keep the exclusive borrow from capacity check
