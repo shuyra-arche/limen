@@ -220,7 +220,7 @@ impl super::Custody<'_, '_> {
     ) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
         let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; HOLDING_TURNS];
+        let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         self.plan_span_reservation(&mut plan);
         grant.plan(&mut plan).map_err(Error::Pend)?;

@@ -12,10 +12,8 @@ use crate::{
 };
 use limen_treaty::model::NestRange;
 
-use crate::cross::{
-    holding::HoldingSource,
-    holding::{Admission, CAGE_AUTHORITY_TURNS, CAGE_HOLDING_TURNS},
-    holding::{CageSource, SourceError},
+use crate::cross::holding::{
+    Admission, CAGE_AUTHORITY_TURNS, CAGE_HOLDING_TURNS, CageSource, HoldingSource, SourceError,
 };
 use crate::custody::internal::ReserveIssuer;
 
@@ -179,7 +177,7 @@ impl crate::custody::internal::Custody<'_, '_> {
         self.check_span_reservation(range)?;
         let source = HoldingSource::from(source).discover()?;
         let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; CAGE_HOLDING_TURNS];
+        let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
         self.plan_span_reservation(&mut plan);
         source.plan(&mut plan)?;

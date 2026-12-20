@@ -7,16 +7,16 @@ use crate::{
             role::{Class, Issuer, Limit, RolePermit},
         },
     },
-    cross::holding::CageSource,
+    cross::holding::{CageSource, HoldingSource},
     utils::{allocator::fund_pend_pool, sync::treaty::TurnMode::Fast},
 };
 use std::boxed::Box;
 
 fn branch(owner: &CageOwner, handle: LocalHandle) -> PendId {
-    CageSource::from_owner(owner)
-        .discover_holding::<RolePermit>(handle)
+    HoldingSource::<RolePermit>::from((CageSource::from_owner(owner), handle))
+        .discover()
         .unwrap()
-        .0
+        .candidate()
         .pend_id()
 }
 
@@ -71,7 +71,11 @@ fn sharing_and_transfer_keep_the_branch_while_derivation_can_be_revoked_alone() 
     assert!(revoker.is_none());
     assert_eq!(first.receipts().result(receive), Ok(Some(moved)));
     first.receipts().forget(receive).unwrap();
-    assert!(other.discover_holding::<RolePermit>(shared).is_err());
+    assert!(
+        HoldingSource::<RolePermit>::from((other, shared))
+            .discover()
+            .is_err()
+    );
     assert_eq!(branch(&first, moved), root.pend_id());
 
     let derive = |limit| Action::Derive { limit, records };

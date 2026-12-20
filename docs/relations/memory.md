@@ -175,8 +175,18 @@ owes the stopped Unit a valid resumption or an ending.
    the Unit cannot undo an already accepted publication.
 
 The [maintenance](../../server/src/care.rs) and [reservation](../../server/src/span.rs)
-Cage entries resolve the exact typed holding through [Cross holding](../../server/src/cross/holding/).
-They introduce no new request or completion history. [CPU, fixed and external custody](../../server/src/custody/)
+Cage entries share [discovery](../../server/src/cross/holding/mod.rs#L212)
+and [admission](../../server/src/cross/holding/mod.rs#L274). Discovery compares
+the handle with the trusted Cage before retaining it. The handle already
+names that Cage generation. A bound operation additionally retains the
+issuing Unit and its exact binding. A delayed worker must prove both
+again and find the original typed installation. Neither the wire value
+nor a matching Pend at a reused position can substitute for that proof.
+The extra Cage and Unit Turns require no extra Pend pins.
+
+Care retains its own consent and freeze. A prepared Span delivery retains
+the original source and receiving position until the issuer checks both.
+Neither entry stores an additional completion history. [CPU, fixed and external custody](../../server/src/custody/)
 retain their distinct native obligations. Basis has no dependency on Cross
 or a native provider. The [layout check](../../tools/check-layout.sh) guards
 this import direction, including grouped imports.

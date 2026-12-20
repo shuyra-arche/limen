@@ -18,7 +18,9 @@ impl LocalHandle {
     pub(super) fn at(cage: CageId, position: Key<()>) -> Self {
         Self(position.in_scope(cage))
     }
-    pub(super) fn locator(self) -> CageLocator {
+    /// The original namespace, including its generation. This is only a
+    /// location. Request admission still requires the trusted Cage source.
+    pub(crate) fn locator(self) -> CageLocator {
         self.0.scope().locator()
     }
 }

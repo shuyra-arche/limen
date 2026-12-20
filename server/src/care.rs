@@ -1,4 +1,6 @@
-//! Joint Cage authorization and Flat maintenance admission.
+//! Recheck the Cage holding and both controllers in the same Turn as
+//! the original Slot. The request retains consent across the two calls.
+//! Only the Cell can accept the freeze.
 
 use crate::{
     basis::{
@@ -10,11 +12,7 @@ use crate::{
     utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
-use crate::cross::{
-    holding::CAGE_AUTHORITY_TURNS,
-    holding::HoldingSource,
-    holding::{CageSource, SourceError},
-};
+use crate::cross::holding::{CAGE_AUTHORITY_TURNS, CageSource, HoldingSource, SourceError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
