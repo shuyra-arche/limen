@@ -68,8 +68,10 @@ The holding supplies the byte range and rights. [Admission](../../server/src/bas
 checks the live Cell generation and lends its open storage for the same Turn.
 A pending preparation can still be cancelled.
 
-[Acceptance](../../server/src/basis/material/grip/access.rs#L198) checks the
-physical use with the other grants. The [book](../../server/src/basis/material/grip/book.rs#L239)
+The [Hint](../../server/src/basis/material/grip/access.rs#L125) verifies the
+audience pair against the original preparation. This check moves no Grip.
+[Acceptance](../../server/src/basis/material/grip/access.rs#L188) checks the
+physical use with the other grants, including earlier uses of the same pool. The [book](../../server/src/basis/material/grip/book.rs#L239)
 checks the exact Palm, source, range, rights and exclusivity before changing
 the endpoint. The consumer keeps the original Grip until
 [settlement](../../server/src/basis/material/grip/access.rs#L461).
@@ -113,6 +115,27 @@ A caller can still cancel that preparation until joint acceptance.
 | [Fixed](../../server/src/custody/fixed.rs#L48) | The unchanged physical path needs no undo. | The original control remains current at admission. The View starts in `Active` without an effect slot. |
 | [Idle device](../../server/src/custody/external/view.rs#L53) | The descriptor stays empty. Ending the exclusive borrow leaves the position available. | The checked entry and the borrowed position travel together. The original position retains the leaf and the View starts in `Active`. |
 
+Follow the CPU [Map](../../server/src/custody/internal/view/map.rs#L159) or
+[Project](../../server/src/custody/internal/view/map.rs#L242) to its
+[preparation result](../../server/src/custody/internal/view/map.rs#L319).
+A refused preparation can leave private cancellation to retry. Accepted
+work belongs to the exact View and effect slot. To [advance](../../server/src/custody/internal/view/advance.rs#L60),
+select the original edit under protection, run it outside the Turn and
+recheck the same View on return. Contention retries the edit. Other
+installation or protection errors require withdrawal.
+
+- [Installation](../../server/src/custody/internal/view/advance.rs#L132)
+  activates only a still-installing View. Closure in between leaves work
+  for withdrawal, even if the translation is active.
+- [Protection](../../server/src/custody/internal/view/advance.rs#L157) checks
+  the actual extent and rights. [Applying](../../server/src/basis/mapping/view/revision.rs#L364)
+  a narrowing keeps the original Grip. Widening replaces it and returns the
+  old registration. Interrupted protection retains every access that might
+  still be effective. Both outcomes check the [successor and receiver](../../server/src/basis/mapping/view/mod.rs#L319).
+- [Removal](../../server/src/custody/internal/view/advance.rs#L184) requires
+  the original translation to be removed. Only successful logical settlement
+  lets the provider [free its position](../../server/src/custody/effect.rs#L303).
+
 The distinction survives withdrawal. A successful [device unmap](../../server/src/custody/external/view.rs#L275)
 can leave a busy logical settlement. The slot still names the original
 View even though it holds no leaf. A retry owes only that settlement.
@@ -128,6 +151,14 @@ distinguishes open, held by an exact generation, and shut. The holder owns
 the reason for closure. A maintenance round can retain its receiver across
 revocation. An accepted Copy must complete before both sides can return. A delayed
 Zero cancellation cannot consume a newer preparation in the same receiver.
+
+[Content confirmation](../memory-maintenance.md#content-decisions) checks
+the source and the exact physical boundary. Restore and Resume publish an
+opening. Preserve and Discard return material. A closed Flat can report an
+opening as cancelled while the old Slot still names its preparation.
+[History](../../server/src/basis/hold/data/index.rs#L216) and the Slot resolve
+that exact link on acknowledgement, or the replacing decision settles it first.
+Acknowledging a confirmation receipt cannot open or release the Cell.
 
 [Pager](../../server/src/basis/mapping/pager/) shares the mapping Turn so
 that binding, admission and result publication can use private local keys.

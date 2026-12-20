@@ -8,8 +8,9 @@ use crate::basis::cage::consent::{self, IssueId, RECEIPT_PINS, RECEIPT_TURNS, Re
 
 use super::super::{Error, Flat, State, TurnMode, TurnWorkspace, result::Receipt};
 use super::{
-    ContentEvidenceBinding, ContentHistoryCursor, ContentHistoryDiscovery, Decision, DecisionId,
-    FlatId, RecoveryHolding, RecoveryRole, Spec,
+    Admission, Boundary, CarePhase, CareResult, ContentError, ContentHistoryCursor,
+    ContentHistoryDiscovery, ContentIndex, Data, Decision, DecisionId, FlatId, Phase,
+    RecoveryHolding, RecoveryRole, Settlement, Spec, Terms, TurnAccess, TurnScope,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,6 +26,62 @@ pub type ContentEvidenceOffer = consent::Offer<FlatId, Spec, 1>;
 pub type ContentEvidenceReceiver = consent::Target<FlatId, Spec>;
 pub type ContentEvidenceConsent = consent::Consent<FlatId, Spec>;
 pub type Evidence = consent::Receiver<FlatId, Spec, consent::Handle>;
+
+/// The original declaration and its exact delivery issue. Only the live
+/// receiver with that issue can supply proof for a commit.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct ContentEvidenceBinding {
+    pub(super) id: DecisionId,
+    pub(super) terms: Terms,
+    pub(super) issue: IssueId,
+}
+
+impl ContentEvidenceBinding {
+    fn spec(self) -> Spec {
+        self.terms.spec(self.id.key().scope())
+    }
+
+    /// Resolve the actual receiver before looking up the Slot again. Only
+    /// the check of that same binding can authorize a commit in this Turn.
+    pub(super) fn resolve<'turn>(
+        self,
+        held: &mut TurnAccess<'turn>,
+        proof: &Evidence,
+        boundary: Boundary,
+        stable: CarePhase,
+    ) -> Result<
+        impl FnOnce(&ContentIndex, &Data, Phase, CareResult) -> Admission<'turn> + use<'turn>,
+        ContentError,
+    > {
+        let expected = self.spec();
+        let permit = proof
+            .resolve(held, self.issue, expected.boundary.held.flat())
+            .map_err(ContentError::Pend)?;
+        if permit != expected {
+            return Err(ContentError::Scope);
+        }
+        let turn = TurnScope::new(held);
+        Ok(move |index: &ContentIndex, data: &Data, phase, exit| {
+            // The decision key supplies the original Flat. Checking the
+            // pending record also compares the complete scoped boundary.
+            let record = index.original(self.id)?;
+            let expected = record.pending(self.id, boundary, data.publication)?;
+            if data.pending(index.scope()) != Some(self.id) || self != expected {
+                return Err(ContentError::Scope);
+            }
+            Data::check_stable(expected.spec(), stable)?;
+            let admitted = expected.terms.action.admit(phase, data.publication)?;
+            if admitted != exit {
+                return Err(ContentError::Action);
+            }
+            Ok(Settlement {
+                id: self.id,
+                exit: admitted,
+                _turn: turn,
+            })
+        })
+    }
+}
 
 /// The original confirmation and evidence-delivery result. Its retention is
 /// independent of the decision history and the delivered evidence data.

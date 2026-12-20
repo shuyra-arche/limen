@@ -59,8 +59,15 @@ can reproduce both input and receipt after the source disappears. A reader
 retains the original position across cancellation. Acknowledgement of a
 visible result waits for the last reader.
 
-`hold/authority.rs` checks the original Flat and permitted interval.
-`hold/slot.rs` discovers the original Cell for planning.
+[Hold](../server/src/basis/hold/mod.rs#L197) preflights the entire range and
+original grant before taking the private or shared disposition. The checked
+insertion belongs to that Turn. [Transfer](../server/src/basis/hold/mod.rs#L294)
+rechecks the planned Cell and moves the disposition with admission open.
+[Release](../server/src/basis/hold/mod.rs#L395) and ordinary DELETE check the
+return position before withdrawing the same Cell and shutting admission.
+The return position keeps the debt to the allocator while old uses drain.
+The retained request can answer a retry even after refund.
+
 `hold/maintenance/` rechecks the live Slot, both grants, independent consent and
 Cell capacity in one Turn. A transfer or replacement invalidates the offer
 even if it moves the same Cell. Begin publishes the Slot binding, active
@@ -81,8 +88,8 @@ Draining, Synchronizing and Quiescent permit takeover. Accessing keeps the
 original operation through settlement. Candidate and DELETE rounds have no successor.
 Their allowed exits follow the actual disposition and the appointed owner.
 A byte access consumes a Quiescent boundary and invalidates a prepared
-decision for that boundary. Gate exit rechecks the exact round and last
-access before writing. In the same Turn the request receives the Opened,
+decision for that boundary. [Gate exit](../server/src/basis/hold/maintenance/mod.rs#L67)
+rechecks the exact round and last access before writing. In the same Turn the request receives the Opened,
 Released or Converted result, original boundary and takeover outcome.
 
 ## Zero, Copy and recovery
@@ -127,9 +134,9 @@ matching acknowledgement frees the result position.
 
 ## Content decisions
 
-[Action](../server/src/basis/hold/data/mod.rs#L128) determines the legal
+[Action](../server/src/basis/hold/data/mod.rs#L130) determines the legal
 pair of Flat phase and publication, the required source role and the exit.
-[Confirmation](../server/src/basis/hold/data/confirmation.rs#L113) checks
+[Confirmation](../server/src/basis/hold/data/confirmation.rs#L170) checks
 that rule before publishing the decision, evidence and independent receipt
 in the same Turn. The actual content source attests the version. A completed
 byte copy cannot establish that fact.

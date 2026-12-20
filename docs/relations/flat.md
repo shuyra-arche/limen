@@ -17,6 +17,20 @@ checked insertion. Removal hands back the original disposition.
 The [round trip](../../server/tests/basis/hold/instance_reuse.rs#L241)
 puts the same Cell back at the same page and retries the old plan.
 
+Read [private Hold](../../server/src/basis/hold/mod.rs#L212) and
+[shared Hold](../../server/src/basis/hold/mod.rs#L256) from the same starting
+point. Both [check the destination](../../server/src/basis/hold/mod.rs#L197)
+before taking a disposition. The private caller keeps its input on refusal.
+The shared object keeps its original Root and return position across success.
+Only the checked [insertion](../../server/src/basis/hold/slot.rs#L122) can
+publish the new key. Retrying an accepted private Hold needs no second Cell.
+
+Transfer keeps admission open. [Release](../../server/src/basis/hold/mod.rs#L395)
+and ordinary DELETE [withdraw the open Cell](../../server/src/basis/hold/slot.rs#L307)
+into its checked return position. Retrying Release can still recover the
+result after the physical refund. [Acknowledgement and reuse](../../server/tests/basis/hold/instance_reuse.rs#L73)
+separate that old result from a later request.
+
 ## Declaration comparison
 
 The 157 rows cover both revisions. Follow **Before** to the original declaration
@@ -201,21 +215,21 @@ for moved types and methods.
 
 | Declaration | Before | After | Reason | Checks |
 | --- | --- | --- | --- | --- |
-| `Publication` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/mod.rs#L44) | [struct](../../server/src/basis/hold/data/mod.rs#L61) | **Identity.** Restoring the same version twice produces different decisions. An observation must identify both the version and its original decision generation. | [H24] [H29] |
+| `Publication` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/mod.rs#L44) | [struct](../../server/src/basis/hold/data/mod.rs#L63) | **Identity.** Restoring the same version twice produces different decisions. An observation must identify both the version and its original decision generation. | [H24] [H29] |
 | `Residence` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/mod.rs#L50) | — | **Removed.** An absent publication identifies a gated candidate. A present one identifies resident bytes. The optional publication already distinguishes both states. | [H25] [H29] |
 | `ContentExit` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/mod.rs#L56) | — | **Removed.** Restore and resume reopen. Preserve and discard release. Derive exit from the real maintenance result so a second parameter cannot contradict it. | [H30] [H29] |
-| `ContentError` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/mod.rs#L62) | [enum](../../server/src/basis/hold/data/mod.rs#L50) | **Contract.** Confirmation can free capacity for retry. Stale decisions, revoked authority and incompatible operations demand other responses. Preserve underlying Pend errors. | [H24] [H31] |
-| `Data` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/mod.rs#L74) | [struct](../../server/src/basis/hold/data/mod.rs#L283) | **State.** Published bytes and a pending decision vary independently. Keep the local publication and at most one pending key. Withdrawing a candidate must settle that decision without a history scan. | [H24] [H25] |
-| `LocalPublication` | — | [type](../../server/src/basis/hold/data/mod.rs#L69) | **Alias.** Recover the namespace from the enclosing Flat or retained source. A local generation and version preserve the old publication even after history confirmation. | [H24] [H29] |
+| `ContentError` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/mod.rs#L62) | [enum](../../server/src/basis/hold/data/mod.rs#L52) | **Contract.** Confirmation can free capacity for retry. Stale decisions, revoked authority and incompatible operations demand other responses. Preserve underlying Pend errors. | [H24] [H31] |
+| `Data` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/mod.rs#L74) | [struct](../../server/src/basis/hold/data/mod.rs#L229) | **State.** Published bytes and a pending decision vary independently. Keep the local publication and at most one pending key. Withdrawing a candidate must settle that decision without a history scan. | [H24] [H25] |
+| `LocalPublication` | — | [type](../../server/src/basis/hold/data/mod.rs#L71) | **Alias.** Recover the namespace from the enclosing Flat or retained source. A local generation and version preserve the old publication even after history confirmation. | [H24] [H29] |
 
 ## `data/confirmation`
 
 | Declaration | Before | After | Reason | Checks |
 | --- | --- | --- | --- | --- |
 | `IssueSeal` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/confirmation.rs#L5) | [struct](../../server/src/basis/hold/data/confirmation.rs#L5) | **Checked input.** Check the source grant and new decision together before issuing evidence. A generic issuer must not issue it independently. | [H27] [H29] |
-| `ContentConfirmationReceipt` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/confirmation.rs#L19) | [struct](../../server/src/basis/hold/data/confirmation.rs#L32) | **Observation.** Return the original batch, contract, decision and evidence destination. Replaying after receiver reuse must name the first delivery. | [H27] [H24] |
-| `ContentConfirmation` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/confirmation.rs#L27) | [type](../../server/src/basis/hold/data/confirmation.rs#L55) | **Merged.** Confirming a decision or reclaiming evidence first must preserve replay. One protected optional delivery record covers both orders. | [H27] [H26] |
-| `Saved` | — | [type](../../server/src/basis/hold/data/confirmation.rs#L41) | **Alias.** Pair the same checked decision binding with the receiver identity. The binding reconstructs the contract without storing another public receipt. | [H27] [H24] |
+| `ContentConfirmationReceipt` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/confirmation.rs#L19) | [struct](../../server/src/basis/hold/data/confirmation.rs#L89) | **Observation.** Return the original batch, contract, decision and evidence destination. Replaying after receiver reuse must name the first delivery. | [H27] [H24] |
+| `ContentConfirmation` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/confirmation.rs#L27) | [type](../../server/src/basis/hold/data/confirmation.rs#L112) | **Merged.** Confirming a decision or reclaiming evidence first must preserve replay. One protected optional delivery record covers both orders. | [H27] [H26] |
+| `Saved` | — | [type](../../server/src/basis/hold/data/confirmation.rs#L98) | **Alias.** Pair the same checked decision binding with the receiver identity. The binding reconstructs the contract without storing another public receipt. | [H27] [H24] |
 
 ## `data/construction`
 
@@ -246,21 +260,21 @@ for moved types and methods.
 
 | Declaration | Before | After | Reason | Checks |
 | --- | --- | --- | --- | --- |
-| `Version` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L14) | [type](../../server/src/basis/hold/data/mod.rs#L85) | **Alias.** Require a nonzero data version with the primitive type. Restoring identical data still needs a separate publication generation. | [H24] |
-| `DecisionId` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L17) | [type](../../server/src/basis/hold/data/mod.rs#L88) | **Merged.** Use the Flat key family with a typed history position. Keep decision and slot keys distinct when shortening. A stale confirmation cannot erase a reused entry or a matching number in another Flat. | [H24] [H27] |
-| `Boundary` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L20) | [struct](../../server/src/basis/hold/data/mod.rs#L91) | **Contract.** A page can enter many rounds and a round can become stable again after exceptional access. Match the original holding, round and last access on controlled exit too. | [H24] [G01] |
-| `Action` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L27) | [enum](../../server/src/basis/hold/data/mod.rs#L98) | **Contract.** Restore requires a candidate. Resume and preserve require residence. Discard adds closure and authority checks. The action determines version constraints and exit. | [H24] [H30] |
-| `Spec` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L35) | [struct](../../server/src/basis/hold/data/mod.rs#L106) | **Contract.** A boundary alone confuses preserve with resume. Action or version alone can cross pages. Issue and independent receipt compare the same complete terms. | [H24] [H27] |
-| `DecisionState` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L41) | [enum](../../server/src/basis/hold/data/mod.rs#L112) | **Observation.** Observers distinguish pending, cancelled and successful actions. Derive cancellation of an opening on closure from phase and reconstruct success from action and decision key. | [H24] [H30] |
-| `Decision` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L51) | [struct](../../server/src/basis/hold/data/mod.rs#L122) | **Observation.** Return identity, terms and result together. Confirming by state alone could acknowledge an identical successor after cancellation. | [H24] [H27] |
+| `Version` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L14) | [type](../../server/src/basis/hold/data/mod.rs#L87) | **Alias.** Require a nonzero data version with the primitive type. Restoring identical data still needs a separate publication generation. | [H24] |
+| `DecisionId` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L17) | [type](../../server/src/basis/hold/data/mod.rs#L90) | **Merged.** Use the Flat key family with a typed history position. Keep decision and slot keys distinct when shortening. A stale confirmation cannot erase a reused entry or a matching number in another Flat. | [H24] [H27] |
+| `Boundary` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L20) | [struct](../../server/src/basis/hold/data/mod.rs#L93) | **Contract.** A page can enter many rounds and a round can become stable again after exceptional access. Match the original holding, round and last access on controlled exit too. | [H24] [G01] |
+| `Action` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L27) | [enum](../../server/src/basis/hold/data/mod.rs#L100) | **Contract.** Restore requires a candidate. Resume and preserve require residence. Discard adds closure and authority checks. The action determines version constraints and exit. | [H24] [H30] |
+| `Spec` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L35) | [struct](../../server/src/basis/hold/data/mod.rs#L108) | **Contract.** A boundary alone confuses preserve with resume. Action or version alone can cross pages. Issue and independent receipt compare the same complete terms. | [H24] [H27] |
+| `DecisionState` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L41) | [enum](../../server/src/basis/hold/data/mod.rs#L114) | **Observation.** Observers distinguish pending, cancelled and successful actions. Derive cancellation of an opening on closure from phase and reconstruct success from action and decision key. | [H24] [H30] |
+| `Decision` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L51) | [struct](../../server/src/basis/hold/data/mod.rs#L124) | **Observation.** Return identity, terms and result together. Confirming by state alone could acknowledge an identical successor after cancellation. | [H24] [H27] |
 | `State` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L60) | [enum](../../server/src/basis/hold/data/index.rs#L19) | **State.** Only an unsettled record binds an issue and its exact original publication. Retirement hides an opening from new consumers while its Slot link can still require cancellation. | [H24] [H31] |
-| `Terms` | — | [struct](../../server/src/basis/hold/data/mod.rs#L188) | **Shared.** Share compact terms between decision and confirmation history. Check access against its round first. Keys recover Flat and Cell even after the objects depart. | [H24] [H27] |
+| `Terms` | — | [struct](../../server/src/basis/hold/data/mod.rs#L190) | **Shared.** Share compact terms between decision and confirmation history. Check access against its round first. Keys recover Flat and Cell even after the objects depart. | [H24] [H27] |
 | `Record` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L66) | [struct](../../server/src/basis/hold/data/index.rs#L28) | **State.** After unbinding, a caller must still distinguish cancellation from success for the original terms. The table owns identity. The current slot cannot fill in old results. | [H24] [H26] |
-| `ContentPreparation` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L139) | [struct](../../server/src/basis/hold/data/mod.rs#L317) | **Temporary.** Check the boundary, publication, previous pending entry and capacity before issuing evidence. Failure preserves the old entry. On success settle it before linking the new decision. | [H24] [H23] |
-| `ContentCommit` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L147) | [type](../../server/src/basis/hold/data/mod.rs#L332) | **Merged.** Specialize settlement with a verified exit consumed under the same Turn. Missing evidence or a wrong role cannot produce the value. | [H29] [H30] |
-| `ContentCancellation` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L158) | [type](../../server/src/basis/hold/data/mod.rs#L333) | **Merged.** The empty settlement payload permits only cancellation. It cannot publish bytes without a verified exit. | [H24] [H25] |
-| `Settlement` | — | [struct](../../server/src/basis/hold/data/mod.rs#L326) | **Shared.** Pass the decision and checked outcome to the writer under one guard. Separate commit from cancellation by payload and consume the proof in that step. | [H24] [H30] |
-| `Admission` | — | [type](../../server/src/basis/hold/data/mod.rs#L335) | **Alias.** Return the checked commit or the original rejection. A failed admission leaves no reusable approval. | [H29] [H31] |
+| `ContentPreparation` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L139) | [struct](../../server/src/basis/hold/data/mod.rs#L263) | **Temporary.** Check the boundary, publication, previous pending entry and capacity before issuing evidence. Failure preserves the old entry. On success settle it before linking the new decision. | [H24] [H23] |
+| `ContentCommit` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L147) | [type](../../server/src/basis/hold/data/mod.rs#L278) | **Merged.** Specialize settlement with a verified exit consumed under the same Turn. Missing evidence or a wrong role cannot produce the value. | [H29] [H30] |
+| `ContentCancellation` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/decision.rs#L158) | [type](../../server/src/basis/hold/data/mod.rs#L279) | **Merged.** The empty settlement payload permits only cancellation. It cannot publish bytes without a verified exit. | [H24] [H25] |
+| `Settlement` | — | [struct](../../server/src/basis/hold/data/mod.rs#L272) | **Shared.** Pass the decision and checked outcome to the writer under one guard. Separate commit from cancellation by payload and consume the proof in that step. | [H24] [H30] |
+| `Admission` | — | [type](../../server/src/basis/hold/data/mod.rs#L281) | **Alias.** Return the checked commit or the original rejection. A failed admission leaves no reusable approval. | [H29] [H31] |
 
 ## `data/disposition/retirement`
 
@@ -273,15 +287,15 @@ for moved types and methods.
 
 | Declaration | Before | After | Reason | Checks |
 | --- | --- | --- | --- | --- |
-| `ContentEvidenceRole` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L12) | [enum](../../server/src/basis/hold/data/confirmation.rs#L16) | **Observation.** Derive preserve, accept or discard evidence from the action. Compare the full action to distinguish restore from resume under the same role. | [H24] [H29] |
+| `ContentEvidenceRole` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L12) | [enum](../../server/src/basis/hold/data/confirmation.rs#L17) | **Observation.** Derive preserve, accept or discard evidence from the action. Compare the full action to distinguish restore from resume under the same role. | [H24] [H29] |
 | `ContentEvidencePermit` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L21) | — | **Removed.** Carry Spec through offer, consent, registration and receipt. Publishing still needs the original issuer. The receiver rechecks boundary and action even if the derived role agrees. | [H24] [H27] [H31] |
-| `ContentEvidenceIssue` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L43) | [type](../../server/src/basis/hold/data/confirmation.rs#L22) | **Alias.** Use a one-item delivery group. Only consent at the intended receiver can publish the evidence with the pending decision. | [H29] [H31] |
-| `ContentEvidenceIssuer` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L44) | [type](../../server/src/basis/hold/data/confirmation.rs#L23) | **Alias.** Reuse ordinary issuance identity and replay. The same decision cannot issue a second time. | [H24] [H27] |
-| `ContentEvidenceOffer` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L45) | [type](../../server/src/basis/hold/data/confirmation.rs#L24) | **Alias.** Locate the batch and terms in the common offer. An offer can precede acceptance, so it cannot prove delivery. | [H29] [H31] |
-| `ContentEvidenceReceiver` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L46) | [type](../../server/src/basis/hold/data/confirmation.rs#L25) | **Alias.** Use the prepaid destination. A later receiver at the same address cannot take the earlier generation's place. | [H29] [H31] |
-| `ContentEvidenceConsent` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L47) | [type](../../server/src/basis/hold/data/confirmation.rs#L26) | **Alias.** Require current consent from the original destination. Ordinary withdrawal and acceptance decide which wins. | [H24] [H29] |
-| `Evidence` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L48) | [type](../../server/src/basis/hold/data/confirmation.rs#L27) | **Alias.** Obtain the actual holding through the ordinary receiver. Resolve batch and rights again on use because an old receipt may outlive authority. | [H29] [H31] |
-| `ContentEvidenceBinding` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L52) | [struct](../../server/src/basis/hold/data/mod.rs#L228) | **Shared.** Identical terms can be offered repeatedly. Compare decision key, compact terms and original batch for both confirmation and execution. Version alone is ambiguous. | [H24] [H27] |
+| `ContentEvidenceIssue` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L43) | [type](../../server/src/basis/hold/data/confirmation.rs#L23) | **Alias.** Use a one-item delivery group. Only consent at the intended receiver can publish the evidence with the pending decision. | [H29] [H31] |
+| `ContentEvidenceIssuer` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L44) | [type](../../server/src/basis/hold/data/confirmation.rs#L24) | **Alias.** Reuse ordinary issuance identity and replay. The same decision cannot issue a second time. | [H24] [H27] |
+| `ContentEvidenceOffer` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L45) | [type](../../server/src/basis/hold/data/confirmation.rs#L25) | **Alias.** Locate the batch and terms in the common offer. An offer can precede acceptance, so it cannot prove delivery. | [H29] [H31] |
+| `ContentEvidenceReceiver` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L46) | [type](../../server/src/basis/hold/data/confirmation.rs#L26) | **Alias.** Use the prepaid destination. A later receiver at the same address cannot take the earlier generation's place. | [H29] [H31] |
+| `ContentEvidenceConsent` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L47) | [type](../../server/src/basis/hold/data/confirmation.rs#L27) | **Alias.** Require current consent from the original destination. Ordinary withdrawal and acceptance decide which wins. | [H24] [H29] |
+| `Evidence` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L48) | [type](../../server/src/basis/hold/data/confirmation.rs#L28) | **Alias.** Obtain the actual holding through the ordinary receiver. Resolve batch and rights again on use because an old receipt may outlive authority. | [H29] [H31] |
+| `ContentEvidenceBinding` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L52) | [struct](../../server/src/basis/hold/data/confirmation.rs#L33) | **Shared.** Identical terms can be offered repeatedly. Compare decision key, compact terms and original batch for both confirmation and execution. Version alone is ambiguous. | [H24] [H27] |
 | `ResolvedContentEvidence` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/evidence.rs#L58) | — | **Removed.** Pass the resolved value straight to a same-Turn check. Recheck slot, boundary, pending decision and phase before authorizing commit. No resolved object escapes. | [H29] [H31] |
 
 ## `data/index`
@@ -345,44 +359,44 @@ for moved types and methods.
 | `State` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/mod.rs#L164) | [struct](../../server/src/basis/hold/slot.rs#L24) | **Shared.** An empty tree may belong to a live instance. Protect the optional instance and sparse space together. The space owns the generation scope and survives individual material returns. | [H03] [H22] |
 | `Position` | — | [struct](../../server/src/basis/hold/storage.rs#L6) | **Shared.** One protected position serves distinct instance, waiting and receipt states. External callers may add it to a lock plan without gaining direct write access. No extra generation is necessary. | [H03] [H02] [H27] [H08] |
 
-[G01]: ../../server/tests/metal/memory/mmu/internal/mapping.rs#L2029 "check_maintenance"
-[H01]: ../../server/tests/basis/flat/instance.rs#L44 "publication_and_retirement_keep_one_instance_and_the_original_receipt"
-[H02]: ../../server/tests/basis/flat/instance.rs#L207 "final_flat_instance_retires_even_when_no_successor_can_publish"
-[H03]: ../../server/tests/basis/flat/instance_reuse.rs#L56 "same_flat_slot_rejects_old_held_at_while_original_returns_are_pending"
-[H04]: ../../server/tests/basis/flat/instance_reuse.rs#L135 "delete_rechecks_the_first_remaining_range_after_a_blocked_return_and_an_independent_exit"
+[G01]: ../../server/tests/metal/memory/mmu/internal/mapping.rs#L2042 "check_maintenance"
+[H01]: ../../server/tests/basis/hold/instance.rs#L44 "publication_and_retirement_keep_one_instance_and_the_original_receipt"
+[H02]: ../../server/tests/basis/hold/instance.rs#L207 "final_flat_instance_retires_even_when_no_successor_can_publish"
+[H03]: ../../server/tests/basis/hold/instance_reuse.rs#L73 "same_flat_slot_rejects_old_held_at_while_original_returns_are_pending"
+[H04]: ../../server/tests/basis/hold/instance_reuse.rs#L152 "delete_rechecks_the_first_remaining_range_after_a_blocked_return_and_an_independent_exit"
 [H05]: ../../server/tests/utils/allocator/source.rs#L1073 "flat_transfers_original_disposition_and_preserves_preparations"
 [H06]: ../../server/tests/basis/hold/shared.rs#L613 "shared_cell_can_leave_both_flats_after_the_original_cage_retires"
-[H07]: ../../server/tests/basis/flat/result.rs#L5 "cancellation_blocks_reuse_until_the_last_waiter_returns"
-[H08]: ../../server/tests/basis/flat/result.rs#L28 "only_a_readable_result_survives_settlement_and_waiters_block_acknowledgement"
-[H09]: ../../server/tests/basis/flat/result.rs#L59 "exhausted_observers_leave_work_and_the_prior_count_intact"
-[H10]: ../../server/tests/basis/flat/cage_maintenance.rs#L19 "flat_maintenance_delivery_preserves_authority_and_holding_identity"
+[H07]: ../../server/tests/basis/hold/result.rs#L5 "cancellation_blocks_reuse_until_the_last_waiter_returns"
+[H08]: ../../server/tests/basis/hold/result.rs#L28 "only_a_readable_result_survives_settlement_and_waiters_block_acknowledgement"
+[H09]: ../../server/tests/basis/hold/result.rs#L59 "exhausted_observers_leave_work_and_the_prior_count_intact"
+[H10]: ../../server/tests/care/cage.rs#L19 "flat_maintenance_delivery_preserves_authority_and_holding_identity"
 [H11]: ../../server/tests/utils/allocator/source.rs#L1085 "flat_maintenance_drains_reopens_and_releases_the_original_round"
 [H12]: ../../server/tests/utils/allocator/source.rs#L3412 "maintenance_copy_preflights_both_real_cells_and_settles_their_original_accesses"
 [H13]: ../../server/tests/utils/allocator/source.rs#L3440 "maintenance_copy_rejects_one_shared_edge_slot_without_adopting_either_side"
 [H14]: ../../server/tests/utils/allocator/source.rs#L3430 "maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants"
 [H15]: ../../server/tests/utils/allocator/source.rs#L3419 "maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient"
-[H16]: ../../server/tests/utils/allocator/flat_conversion.rs#L726 "flat_conversion_retains_original_results_and_exact_refunds"
-[H17]: ../../server/tests/utils/allocator/flat_conversion.rs#L747 "multiway_conversion_preserves_order_and_refunds_the_original_source"
-[H18]: ../../server/tests/utils/allocator/flat_conversion.rs#L736 "replacement_charges_every_output_before_consuming_any_slot"
-[H19]: ../../server/tests/utils/allocator/flat_conversion.rs#L886 "conversion_cannot_cancel_an_original_shared_return"
-[H20]: ../../server/tests/basis/flat/conversion.rs#L95 "history_rebuilds_both_scopes_without_a_live_slot_or_cell"
-[H21]: ../../server/tests/basis/flat/conversion.rs#L58 "replays_only_the_original_result_published_before_failed_discovery"
-[H22]: ../../server/tests/basis/flat/recoverable.rs#L8 "exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner"
-[H23]: ../../server/tests/basis/flat/recoverable.rs#L408 "a_short_original_root_preserves_the_entire_private_group"
-[H24]: ../../server/tests/basis/flat/content.rs#L400 "decisions_preserve_original_boundaries_and_history_across_reuse"
-[H25]: ../../server/tests/basis/flat/recoverable_integration.rs#L93 "candidate_starts_closed_and_original_withdrawal_refunds_its_real_page"
-[H26]: ../../server/tests/basis/flat/recoverable_integration.rs#L98 "losing_all_content_history_authority_keeps_the_original_flat_shutting"
-[H27]: ../../server/tests/basis/flat/recoverable_integration.rs#L103 "acknowledge_before_candidate_withdrawal_and_reissue_the_same_flat_in_both_modes"
-[H28]: ../../server/tests/basis/flat/recoverable_integration.rs#L649 "shared_candidate_withdrawal_uses_original_return_even_after_root_retires"
-[H29]: ../../server/tests/basis/flat/recoverable_integration.rs#L834 "restore_consumes_exact_evidence_and_reports_the_original_publication"
-[H30]: ../../server/tests/basis/flat/recoverable_integration.rs#L841 "accepted_delete_preserves_the_original_resident_without_live_release"
-[H31]: ../../server/tests/basis/flat/recoverable_integration.rs#L855 "revoking_preserve_evidence_does_not_consume_the_delete_head"
-[H32]: ../../server/tests/basis/flat/recoverable_integration.rs#L862 "concurrent_delete_and_controlled_release_return_one_resident"
-[H33]: ../../server/tests/basis/flat/snapshot.rs#L24 "select_covers_the_half_open_byte_window_without_rounding_past_its_end"
-[H34]: ../../server/tests/basis/flat/snapshot.rs#L127 "snapshot_never_redirects_a_read_to_another_owner_or_a_reused_instance"
-[H42]: ../../server/tests/basis/nest/span.rs#L58 "span_lookup_and_source_withdrawal_preserve_reservation_identity"
-[H68]: ../../server/tests/basis/flat/content.rs#L360 "history_search_respects_budget_and_keeps_a_foreign_cursor_intact"
-[H69]: ../../server/tests/basis/flat/recoverable_integration.rs#L98 "losing_all_content_history_authority_keeps_the_original_flat_shutting"
+[H16]: ../../server/tests/utils/allocator/flat_conversion.rs#L729 "flat_conversion_retains_original_results_and_exact_refunds"
+[H17]: ../../server/tests/utils/allocator/flat_conversion.rs#L750 "multiway_conversion_preserves_order_and_refunds_the_original_source"
+[H18]: ../../server/tests/utils/allocator/flat_conversion.rs#L739 "replacement_charges_every_output_before_consuming_any_slot"
+[H19]: ../../server/tests/utils/allocator/flat_conversion.rs#L889 "conversion_cannot_cancel_an_original_shared_return"
+[H20]: ../../server/tests/basis/hold/conversion.rs#L95 "history_rebuilds_both_scopes_without_a_live_slot_or_cell"
+[H21]: ../../server/tests/basis/hold/conversion.rs#L58 "replays_only_the_original_result_published_before_failed_discovery"
+[H22]: ../../server/tests/basis/hold/recoverable.rs#L8 "exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner"
+[H23]: ../../server/tests/basis/hold/recoverable.rs#L408 "a_short_original_root_preserves_the_entire_private_group"
+[H24]: ../../server/tests/basis/hold/content.rs#L400 "decisions_preserve_original_boundaries_and_history_across_reuse"
+[H25]: ../../server/tests/basis/hold/recoverable_integration.rs#L93 "candidate_starts_closed_and_original_withdrawal_refunds_its_real_page"
+[H26]: ../../server/tests/basis/hold/recoverable_integration.rs#L98 "losing_all_content_history_authority_keeps_the_original_flat_shutting"
+[H27]: ../../server/tests/basis/hold/recoverable_integration.rs#L103 "acknowledge_before_candidate_withdrawal_and_reissue_the_same_flat_in_both_modes"
+[H28]: ../../server/tests/basis/hold/recoverable_integration.rs#L658 "shared_candidate_withdrawal_uses_original_return_even_after_root_retires"
+[H29]: ../../server/tests/basis/hold/recoverable_integration.rs#L843 "restore_consumes_exact_evidence_and_reports_the_original_publication"
+[H30]: ../../server/tests/basis/hold/recoverable_integration.rs#L850 "accepted_delete_preserves_the_original_resident_without_live_release"
+[H31]: ../../server/tests/basis/hold/recoverable_integration.rs#L864 "revoking_preserve_evidence_does_not_consume_the_delete_head"
+[H32]: ../../server/tests/basis/hold/recoverable_integration.rs#L871 "concurrent_delete_and_controlled_release_return_one_resident"
+[H33]: ../../server/tests/basis/hold/snapshot.rs#L24 "select_covers_the_half_open_byte_window_without_rounding_past_its_end"
+[H34]: ../../server/tests/basis/hold/snapshot.rs#L127 "snapshot_never_redirects_a_read_to_another_owner_or_a_reused_instance"
+[H42]: ../../server/tests/basis/mapping/pager/binding.rs#L10 "span_lookup_and_source_withdrawal_preserve_reservation_identity"
+[H68]: ../../server/tests/basis/hold/content.rs#L360 "history_search_respects_budget_and_keeps_a_foreign_cursor_intact"
+[H69]: ../../server/tests/basis/hold/recoverable_integration.rs#L98 "losing_all_content_history_authority_keeps_the_original_flat_shutting"
 [H73]: ../../server/tests/basis/unit/record.rs#L280 "the_same_pool_retains_ended_records_for_inspect_grants"
 [H74]: ../../server/tests/basis/copy/mod.rs#L544 "closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation"
 [H75]: ../../server/tests/basis/ordinary_ram/control_publication.rs#L13 "control_publication_is_unique_and_original_roots_retire_after_shut"

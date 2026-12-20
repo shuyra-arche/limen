@@ -15,6 +15,7 @@ use crate::{
     },
     utils::identity::treaty::Key,
 };
+use confirmation::ContentEvidenceBinding;
 use core::num::NonZeroU64;
 use index::ContentIndex;
 use limen_treaty::model::PageOffset;
@@ -46,6 +47,7 @@ pub use confirmation::{
     ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidenceReceiver, ContentEvidenceRole,
     Evidence,
 };
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContentError {
     Scope,
@@ -219,62 +221,6 @@ impl Terms {
             },
             action: self.action,
         }
-    }
-}
-
-/// The original declaration and its exact delivery issue. Only the live
-/// receiver with that issue can supply proof for a commit.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub struct ContentEvidenceBinding {
-    id: DecisionId,
-    terms: Terms,
-    issue: IssueId,
-}
-
-impl ContentEvidenceBinding {
-    fn spec(self) -> Spec {
-        self.terms.spec(self.id.key().scope())
-    }
-
-    /// Resolve the actual receiver before looking up the Slot again. Only
-    /// the check of that same binding can authorize a commit in this Turn.
-    fn resolve<'turn>(
-        self,
-        held: &mut TurnAccess<'turn>,
-        proof: &Evidence,
-        boundary: Boundary,
-        stable: CarePhase,
-    ) -> Result<
-        impl FnOnce(&ContentIndex, &Data, Phase, CareResult) -> Admission<'turn> + use<'turn>,
-        ContentError,
-    > {
-        let expected = self.spec();
-        let permit = proof
-            .resolve(held, self.issue, expected.boundary.held.flat())
-            .map_err(ContentError::Pend)?;
-        if permit != expected {
-            return Err(ContentError::Scope);
-        }
-        let turn = TurnScope::new(held);
-        Ok(move |index: &ContentIndex, data: &Data, phase, exit| {
-            // The decision key supplies the original Flat. Checking the
-            // pending record also compares the complete scoped boundary.
-            let record = index.original(self.id)?;
-            let expected = record.pending(self.id, boundary, data.publication)?;
-            if data.pending(index.scope()) != Some(self.id) || self != expected {
-                return Err(ContentError::Scope);
-            }
-            Data::check_stable(expected.spec(), stable)?;
-            let admitted = expected.terms.action.admit(phase, data.publication)?;
-            if admitted != exit {
-                return Err(ContentError::Action);
-            }
-            Ok(Settlement {
-                id: self.id,
-                exit: admitted,
-                _turn: turn,
-            })
-        })
     }
 }
 
