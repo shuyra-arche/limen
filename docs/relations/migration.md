@@ -28,6 +28,21 @@ walkthrough](memory.md) explains which value survives each handoff.
 The internal range index is now `utils::index::lane::Lane`. Keep `Range`
 for bounds and `Memo` for a mapping. `map` and `project` are operations.
 
+### Mapping callers
+
+Call the same CPU, fixed and device custody methods as on
+[07031f48](https://github.com/shuyra-arche/limen/tree/07031f48936724d3c298811bb8e3f6df6479cf3c).
+The change to [joint acceptance](memory.md#map-and-project) is internal
+to Server. Keep the original Palm on refusal. An accepted View owns the
+access even while CPU installation is pending.
+
+Metal now re-exports [`PreparedPage` and `CheckedPage`](../../metal/src/memory/mmu/external/usage/mod.rs)
+from `metal::memory::mmu::external::usage`. Callers can name the values
+already returned by idle page preparation and checking. Their fields
+remain private. Checking consumes the prepared page. Publishing consumes
+the checked entry and remains unsafe. Keep the same protected Turn and
+exclude walkers throughout publication.
+
 ### Calling maintenance
 
 Use the request, ticket and round returned by the original owner. An

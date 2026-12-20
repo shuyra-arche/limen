@@ -328,7 +328,7 @@ for moved types and methods.
 | `State` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/mod.rs#L164) | [struct](../../server/src/basis/hold/storage.rs#L6) | **Shared.** An empty tree may belong to a live instance. Protect the optional instance and sparse space together. The space owns the generation scope and survives individual material returns. | [H03] [H22] |
 | `Position` | — | [struct](../../server/src/basis/hold/storage.rs#L11) | **Shared.** One protected position serves distinct instance, waiting and receipt states. External callers may add it to a lock plan without gaining direct write access. No extra generation is necessary. | [H03] [H02] [H27] [H08] |
 
-[G01]: ../../server/tests/metal/memory/mmu/internal/mapping.rs#L2013 "check_maintenance"
+[G01]: ../../server/tests/metal/memory/mmu/internal/mapping.rs#L2029 "check_maintenance"
 [H01]: ../../server/tests/basis/flat/instance.rs#L44 "publication_and_retirement_keep_one_instance_and_the_original_receipt"
 [H02]: ../../server/tests/basis/flat/instance.rs#L207 "final_flat_instance_retires_even_when_no_successor_can_publish"
 [H03]: ../../server/tests/basis/flat/instance_reuse.rs#L56 "same_flat_slot_rejects_old_held_at_while_original_returns_are_pending"

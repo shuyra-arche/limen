@@ -59,23 +59,39 @@ interval index would reject legal overlap and lose the original reader.
 
 ### Map and Project
 
-1. The native owner discovers the original preparation in its Palm.
-   [The CPU path](../../server/src/custody/internal/view/map.rs) selects the
-   exact locks and pins for ordinary, resident or recovery admission. It
-   stages the private native leaf before attempting publication. A device
-   owner also brings the receiving Deck's permit.
-2. [DeckId::map](../../server/src/basis/mapping/map.rs) checks the original
-   Deck, reservation, Memo position, grants, qualification, byte extent and
-   native preparation under the same Turn. A resident selection checks the
-   exact publication. A recovery also checks the source and attempt. A
-   refusal leaves the Grip with its Palm. The native owner unwinds its own
-   preparation.
-3. [View::adopt](../../server/src/basis/mapping/view/mod.rs) accepts the
-   original access and registrations. The provider transfers the matching
-   native work. The Deck publishes a first Memo or, for Project, links one
-   more independent View. A recovery publishes its decision before releasing
-   protection. Removal retains potentially effective accesses until native
-   completion. One View can leave while another still uses the same Memo.
+Map creates a Memo and its first View. Project adds a View to an existing
+Memo. Both start with the actual native owner and a preparation in a Palm.
+A caller can still cancel that preparation until joint acceptance.
+
+1. **Discover.** A [Map position](../../server/src/basis/mapping/map.rs#L179)
+   keeps the selected placement, range and original Span registration
+   together. A [Project position](../../server/src/basis/mapping/view/mod.rs#L419)
+   borrows the request and keeps the observed Memo and Span registration.
+   Discovery reserves no View. A candidate key from this step may be stale
+   by the time the native owner has prepared the mapping.
+2. **Recheck.** The original custody position names the exact Deck and
+   local slot. [Map](../../server/src/basis/mapping/map.rs#L256) checks
+   placement and conflicts again. [Project](../../server/src/basis/mapping/map.rs#L314)
+   rechecks the Memo, receiving Deck permission and any recovery ceiling.
+   The native owner checks its actual material. The [destination](../../server/src/basis/mapping/map.rs#L51)
+   rechecks a resident selection or Pager attempt and supplies both grants.
+3. **Accept.** Under the same Turn, [View::adopt](../../server/src/basis/mapping/view/mod.rs#L492)
+   checks qualification and audience, accepts the original Grip together
+   with the registrations, then consumes the work that passed the native
+   check. The Deck publishes the Memo or links the new View. Pager records
+   a recovery decision before protection ends.
+
+| Native owner | On refusal | After acceptance |
+| --- | --- | --- |
+| [CPU](../../server/src/custody/internal/view/map.rs#L36) | The Palm keeps the Grip. The CPU cancels its private translation and retains any unfinished cancellation. | [Handoff](../../server/src/custody/effect.rs#L134) changes the owner from the original request to the View in place. The View starts in `Installing`. |
+| [Fixed](../../server/src/custody/fixed.rs#L48) | The unchanged physical path needs no undo. | The original control remains current at admission. The View starts in `Active` without an effect slot. |
+| [Idle device](../../server/src/custody/external/view.rs#L53) | The descriptor stays empty. Ending the exclusive borrow leaves the position available. | The checked entry and the borrowed position travel together. The original position retains the leaf and the View starts in `Active`. |
+
+The distinction survives withdrawal. A successful [device unmap](../../server/src/custody/external/view.rs#L275)
+can leave a busy logical settlement. The slot still names the original
+View even though it holds no leaf. A retry owes only that settlement.
+Freeing the slot early would let another View reuse it. Repeating the
+unmap could remove an unrelated translation.
 
 ### Maintenance and recovery
 
@@ -110,9 +126,10 @@ release the separate capacity charge for a recovered Memo that still has a View.
 ### What remains in Cross
 
 Use [Cross](../../server/src/cross/) when separate owners must agree on
-one change to execution, a wait, a holding or a message. Ordinary Map
-needs no continuation. Only the Deck can publish its Memo, each View
-retains its own access, and the native owner completes its edit.
+one change to execution, a wait, a holding or a message. Map and Project
+finish their joint decision in the Deck's Turn. Each View retains its
+own access. A pending native edit stays with its CPU or device owner.
+Cross has no separate mapping record or cleanup queue.
 
 A processor fault adds an independent decision. The [native owner](../../server/src/custody/internal/fault.rs)
 checks the captured departure. Pager checks the request and source. The

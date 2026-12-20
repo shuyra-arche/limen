@@ -283,7 +283,7 @@ for moved types and methods.
 | `View` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/mod.rs#L172) | [struct](../../server/src/basis/mapping/view/mod.rs#L217) | **State.** Views of one mapping may differ in access, progress, revision and return duties. Keep both memberships, current material, pending work and local effect. Memo owns range and bytes. | [H59] [H58] [H57] [H56] |
 | `ViewEdit` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/mod.rs#L297) | [struct](../../server/src/basis/mapping/view/mod.rs#L316) | **Temporary.** First removal must update View and Memo unloading count together. Borrow them and the matching Span directory for one Turn. Read range from Memo and derive placement and usable stack extent on demand. | [H58] [H59] [H43] |
 | `ProjectRequest` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/mod.rs#L330) | [struct](../../server/src/basis/mapping/view/mod.rs#L383) | **Checked input.** Even for one Memo the caller must supply Deck, rights and holding. Match parents before shortening the Deck key. Recheck the original grant before publication. | [H36] [G15] [G14] [G18] |
-| `ProjectPosition` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/mod.rs#L343) | [type](../../server/src/basis/mapping/view/mod.rs#L417) | **Alias.** The discovered mapping, candidate View slot and optional reservation registration can each change. Retain them as a tuple without occupying supply before joint admission. | [G15] [G18] |
+| `ProjectPosition` | [type](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/mod.rs#L343) | [struct](../../server/src/basis/mapping/view/mod.rs#L419) | **Checked input.** Borrow the original Project request across native preparation. Recheck the observed Memo and Span registration together. Use only the View key selected under the final Turn. | [G15] [G18] |
 
 ## `view/admission`
 
@@ -323,7 +323,7 @@ for moved types and methods.
 | `TargetAccess` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/revision.rs#L444) | — | **Removed.** An optional new access distinguishes expansion from in-place narrowing inside a pending edit. The outer stage still distinguishes narrowing from no edit. | [H57] [G12] |
 | `Protection` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/revision.rs#L449) | [struct](../../server/src/basis/mapping/view/revision.rs#L401) | **Material.** Native synchronization can span Turns. Retain the new access and optional completion destination until resolution. Derive the target revision and narrowing rights. Reject progression past the last generation. | [G09] [H56] [H57] [G12] |
 
-[G01]: ../../server/tests/metal/memory/mmu/internal/mapping.rs#L2013 "check_maintenance"
+[G01]: ../../server/tests/metal/memory/mmu/internal/mapping.rs#L2029 "check_maintenance"
 [G02]: ../../server/tests/basis/nest/zero_native.rs#L45 "check"
 [G03]: ../../server/tests/basis/nest/installation.rs#L135 "check_closed_qualification"
 [G04]: ../../server/tests/basis/nest/delivery.rs#L183 "check_delivery"
@@ -333,8 +333,8 @@ for moved types and methods.
 [G08]: ../../server/tests/metal/memory/mmu/riscv64/internal/owned/fault_delivery.rs#L746 "check_user"
 [G09]: ../../server/tests/metal/memory/mmu/riscv64/internal/owned/distinct.rs#L703 "protect_during_close"
 [G10]: ../../server/tests/metal/memory/mmu/riscv64/internal/owned/shared_device.rs#L13 "check"
-[G11]: ../../server/tests/metal/memory/mmu/internal/mapping.rs#L476 "check_translations"
-[G12]: ../../server/tests/metal/memory/mmu/internal/mapping.rs#L3386 "check_expansion_retirement"
+[G11]: ../../server/tests/metal/memory/mmu/internal/mapping.rs#L487 "check_translations"
+[G12]: ../../server/tests/metal/memory/mmu/internal/mapping.rs#L3402 "check_expansion_retirement"
 [G13]: ../../server/tests/metal/memory/mmu/internal/ram_pager.rs#L72 "start"
 [G14]: ../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L183 "check"
 [G15]: ../../server/tests/metal/memory/mmu/internal/recovery_publish.rs#L463 "check_publication"

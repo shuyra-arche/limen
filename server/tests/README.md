@@ -79,6 +79,13 @@ controller, observer or physical grants used as acting logical grants, direct
 Deck commits and writes to a recovery binding. Each grouped check requires
 the exact error code and count.
 
+The same command builds the [native effect fixture](custody/effect.rs)
+against the real slot operations. It checks that a second writer cannot
+borrow the position, that a consumed handoff cannot be replayed and that
+CPU and idle device slots expose different operations. The [external
+caller](basis/relations.rs#L303) can name both Metal page types. It cannot
+read their fields, copy a checked entry or publish it from safe code.
+
 The Sign grant capacity and stale-generation contract uses the same scenario
 body in the Host owner tests and the native `sign-tick-grants` guest. The Host
 run checks publication, rollback and exact grant reclamation with its controlled

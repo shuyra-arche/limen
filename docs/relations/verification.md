@@ -2,6 +2,124 @@
 
 [Method](README.md) · [Operation checks](operations.md) · [Test index](witnesses.md) · [Measured layouts](layouts.csv)
 
+## Native handoff checks
+
+Compare [07031f48](https://github.com/shuyra-arche/limen/tree/07031f48936724d3c298811bb8e3f6df6479cf3c)
+with [8bf2beb1](https://github.com/shuyra-arche/limen/tree/8bf2beb19eea3ec6771b9c04581c88a16ab09a27).
+The [handoff](memory.md#map-and-project) uses the same Turn and pin
+capacities as the coordinate split below. To reproduce the target
+comparison, apply only the [four guest test changes](https://github.com/shuyra-arche/limen/commit/c587fa96ef334213f5b1790d8a403f5f63f5b9c5)
+to the earlier revision. Use separate Cargo target directories.
+
+### Failure and retry
+
+- [Private cancellation](../../server/tests/basis/material/mod.rs#L403)
+  can be pending beside the withdrawal of another View. Presenting
+  the wrong Grip leaves both intact. Acceptance changes the owner
+  without relocating the stored translation.
+- [Successful device unmap](../../server/tests/basis/mapping/memo.rs#L358)
+  leaves an occupied position with an empty leaf until the logical
+  settlement succeeds. A second edit sees no leaf to unmap.
+- [CPU refusal](../../server/tests/metal/memory/mmu/internal/mapping.rs#L309)
+  leaves the same Palm and no Memo on two successive attempts.
+  [Device refusal](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L377)
+  leaves the descriptor empty and the previous Memo with just one View.
+  A [cancelled reservation](../../server/tests/metal/memory/mmu/external_context.rs#L223)
+  cannot consume the sole device slot after reissue.
+  [Fixed admission](../../server/tests/metal/memory/mmu/riscv64/internal/owned/fixed.rs#L259)
+  is active before the first poll.
+- The [effect fixture](../../server/tests/custody/effect.rs) first compiles
+  valid calls, then requires three aliasing errors (`E0499`) and three
+  replay errors (`E0382`). Three invalid substitutions must fail with
+  `E0599`. A CPU slot cannot publish a device leaf. A device slot cannot
+  stage private CPU work. A two-slot store cannot report a single owner.
+  The [public caller](../../server/tests/basis/relations.rs#L303)
+  checks that the joint commit stays private, the Metal values cannot
+  be copied or opened, and safe code cannot publish an entry.
+
+### Builds and interface
+
+On `nightly-2026-11-25`, the warnings-denied host workspace passed 717
+tests. The two opt-in TSC tests passed separately. The verification
+workspace passed 40 tests. Debug and Release builds, the maintenance
+example, guest test and bench checks and the Boot compiler contracts
+passed on all three targets. The public Boot fixture covers 30 individual
+refusals and 56 groups with 182 expected diagnostics. The effect and
+coordinate probes run separately.
+
+The RV64 public rustdoc JSON comparison found the same 1,048 Server
+function signatures and 618 re-exports. Metal adds two re-exports and
+exposes the documentation of four existing methods. The same consumer
+using type inference compiled on both revisions. Importing both page
+types by name failed with `E0432` on the earlier revision and succeeded
+on the new one. See [mapping callers](migration.md#mapping-callers).
+
+### Native storage and frames
+
+The [RV64 Release measurement](#storage-and-single-frames) reports the
+same CPU storage for one and two positions (464 and 920 bytes), the same
+single device position (104 bytes) and the same View (440 bytes).
+The largest single frame remains 11,360 bytes in `Flat::merge`. Both
+objects have nine frames of at least 4 KiB.
+
+| Single frame in bytes | Before | After |
+| --- | ---: | ---: |
+| CPU `map_checked`, ordinary | 1,904 | 1,936 |
+| CPU `map_checked`, resident | 2,080 | 2,112 |
+| CPU `map_checked`, recovery | 2,640 | 2,656 |
+| CPU `project_checked` | 2,912 | 2,848 |
+| Fixed `map` | 1,440 | 1,456 |
+| Device `map_reserved` | 624 | 608 |
+| Device `project_audience` | 2,048 | 2,032 |
+| `View::adopt`, CPU | 1,328 | 1,056 |
+| `View::adopt`, fixed | 992 | 1,040 |
+| `View::adopt`, device | 992 | 1,120 |
+
+The compiler changed its inlining decisions. For example, the ordinary
+CPU Turn frame went from 1,824 to 240 bytes and the new object contains
+a separate 1,264-byte `CustodyPosition::map` frame. The single frames
+alone cannot establish a whole-stack bound.
+
+### Matched guest runs
+
+Each revision completed 226 ordinary QEMU runs. Each profile had 30
+x86_64, 28 AArch64 and 55 RV64 images. Every pair had the same machine
+settings, firmware inputs and QEMU executable digest. Each guest reported
+explicit completion. Comparing each image's serial output by content
+and repetition count matched 1,116 `PASS` lines per revision. All 645
+layout, pool and configuration records per profile matched without
+renaming. The new revision also completed 12 Bench workloads. These
+checks cover emulation and make no throughput or physical-board claim.
+
+Use the [guest stack procedure](#guest-stack-observations) below with
+the two revisions above. Both ran eight additional instrumented images.
+The table lists the changed high-water marks in bytes across 54 ordinary
+and 10 instrumented readings per revision. The x86_64 Nest dispatcher
+appears in both sets. Its readings agreed in each profile, so the table
+lists its change once. The largest increase was 192 bytes on the x86_64
+deadline path, with 23,992 bytes untouched. The smallest observed margin
+was 4,392 bytes on the AArch64 Debug execution lifecycle's main stack.
+That reading was unchanged.
+
+| Target | Guest stack | Budget | Before | After | Change | Untouched |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| x86_64 Release | `execution-lifecycle-major` | 32,768 | 6,904 | 6,872 | -32 | 25,896 |
+| x86_64 Release | `execution-lifecycle-dispatcher` | 65,536 | 11,464 | 11,208 | -256 | 54,328 |
+| x86_64 Release | `nest-lifecycle-dispatcher` | 65,536 | 11,976 | 11,960 | -16 | 53,576 |
+| x86_64 Release | `sign-deadline-unit-0` | 32,768 | 5,320 | 5,288 | -32 | 27,480 |
+| x86_64 Release | `sign-deadline-unit-1` | 32,768 | 8,584 | 8,776 | +192 | 23,992 |
+| x86_64 Release | `nest-lifecycle` | 131,072 | 29,928 | 29,272 | -656 | 101,800 |
+| x86_64 Release | `boot-handoff` | 131,072 | 11,048 | 10,936 | -112 | 120,136 |
+| AArch64 Release | `sign-deadline-unit-0` | 32,768 | 4,800 | 4,960 | +160 | 27,808 |
+| AArch64 Release | `sign-deadline-unit-1` | 32,768 | 8,336 | 8,512 | +176 | 24,256 |
+| AArch64 Release | `boot-handoff` | 131,072 | 29,808 | 28,928 | -880 | 102,144 |
+| RV64 Debug | `owned-root` | 196,608 | 135,832 | 135,112 | -720 | 61,496 |
+| RV64 Release | `delegated-cage-creator` | 32,768 | 5,384 | 5,352 | -32 | 27,416 |
+| RV64 Release | `sign-deadline-unit-0` | 32,768 | 4,416 | 4,400 | -16 | 28,368 |
+| RV64 Release | `sign-deadline-unit-1` | 32,768 | 8,144 | 8,016 | -128 | 24,752 |
+| RV64 Release | `SBI sign-deadline-unit-0` | 32,768 | 4,416 | 4,400 | -16 | 28,368 |
+| RV64 Release | `owned-root` | 196,608 | 38,528 | 37,744 | -784 | 158,864 |
+
 ## Coordinate and owner checks
 
 Compare the [original Grip revision](https://github.com/shuyra-arche/limen/tree/55b304dacb30b5d9d3c284f6c0e4062010cf382d)
@@ -180,7 +298,7 @@ at [`0b4438b0`](https://github.com/shuyra-arche/limen/tree/0b4438b092db0643aa754
 The storage and stack comparisons in the later sections cover the earlier
 Flat and Nest review. Keep its CSV and test counts with that revision.
 
-- Run the [receiver reuse test](../../server/tests/basis/material/mod.rs#L745)
+- Run the [receiver reuse test](../../server/tests/basis/material/mod.rs#L775)
   with the original holding still live. Reusing the same Palm, byte range
   and source must invalidate the old Hint and cancel request.
 - Run the [RV64 byte request](../../server/tests/metal/memory/mmu/riscv64/internal/owned/direct_bytes.rs#L176)
@@ -188,7 +306,7 @@ Flat and Nest review. Keep its CSV and test counts with that revision.
   Successful submission empties the Palm. A repeated submission or cancel
   cannot affect either the consumer or the next generation.
 - Run `bash server/tests/entry/boot/contracts.sh "$target"` on each target
-  below. The fixture now checks 49 grouped cases with 166 expected diagnostics
+  below. At `55b304da` the fixture checked 49 groups with 166 expected diagnostics
   in addition to the 30 individual cases. The five new diagnostics guard the
   private Palm and ID fields, internal discovery and both ID substitutions.
 
@@ -283,6 +401,9 @@ excludes descendants, interrupts and stack switches. Measure the guest
 paths independently before drawing a conclusion about stack headroom.
 
 ## Rechecking the decisions
+
+The counts here belong to the Flat and Nest review at `0b4438b0`.
+Use [native handoff checks](#native-handoff-checks) for the latest run.
 
 - Run `RUSTFLAGS=-Dwarnings cargo test --locked -p limen-server` for the
   public boundary and host owner tests. The reviewed source passed 445

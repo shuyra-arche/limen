@@ -81,7 +81,7 @@ Check the assertions in the linked routine as well.
 | H68 | [`history_search_respects_budget_and_keeps_a_foreign_cursor_intact`](../../server/tests/basis/hold/content.rs#L360) | `basis/hold/content` |
 | H69 | [`losing_all_content_history_authority_keeps_the_original_flat_shutting`](../../server/tests/basis/hold/recoverable_integration.rs#L98) | `basis/hold/recoverable_integration` |
 | H70 | [`projection_preserves_target_presence_through_interrupted_protection`](../../server/tests/basis/mapping/lifecycle.rs#L161) | `basis/mapping/lifecycle` |
-| H71 | [`failed_cancellation_and_withdrawal_keep_distinct_effect_slots`](../../server/tests/basis/material/mod.rs#L397) | `basis/material` |
+| H71 | [`failed_cancellation_and_withdrawal_keep_distinct_effect_slots`](../../server/tests/basis/material/mod.rs#L403) | `basis/material` |
 | H72 | [`equal_directory_keys_cannot_exchange_use_targets_or_parents`](../../server/tests/basis/mapping/memo.rs#L16) | `basis/mapping/memo` |
 | H73 | [`the_same_pool_retains_ended_records_for_inspect_grants`](../../server/tests/basis/unit/record.rs#L280) | `basis/unit/record` |
 | H74 | [`closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation`](../../server/tests/basis/copy/mod.rs#L544) | `basis/copy` |
@@ -91,7 +91,7 @@ Check the assertions in the linked routine as well.
 
 | ID | Test | Serial evidence |
 | --- | --- | --- |
-| G01 | [`check_maintenance`](../../server/tests/metal/memory/mmu/internal/mapping.rs#L2026) | `metal/memory/mmu/internal/mapping` |
+| G01 | [`check_maintenance`](../../server/tests/metal/memory/mmu/internal/mapping.rs#L2042) | `metal/memory/mmu/internal/mapping` |
 | G02 | [`check`](../../server/tests/basis/mapping/zero_native.rs#L45) | `basis/mapping/zero_native` |
 | G03 | [`check_closed_qualification`](../../server/tests/basis/mapping/installation.rs#L136) | `basis/mapping/installation` |
 | G04 | [`check_delivery`](../../server/tests/basis/mapping/pager/delivery.rs#L184) | `basis/mapping/pager/delivery` |
@@ -101,8 +101,8 @@ Check the assertions in the linked routine as well.
 | G08 | [`check_user`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/fault_delivery.rs#L746) | `metal/memory/mmu/riscv64/internal/owned/fault_delivery` |
 | G09 | [`protect_during_close`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/distinct.rs#L708) | `metal/memory/mmu/riscv64/internal/owned/distinct` |
 | G10 | [`check`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/shared_device.rs#L13) | `metal/memory/mmu/riscv64/internal/owned/shared_device` |
-| G11 | [`check_translations`](../../server/tests/metal/memory/mmu/internal/mapping.rs#L474) | `metal/memory/mmu/internal/mapping` |
-| G12 | [`check_expansion_retirement`](../../server/tests/metal/memory/mmu/internal/mapping.rs#L3405) | `metal/memory/mmu/internal/mapping` |
+| G11 | [`check_translations`](../../server/tests/metal/memory/mmu/internal/mapping.rs#L485) | `metal/memory/mmu/internal/mapping` |
+| G12 | [`check_expansion_retirement`](../../server/tests/metal/memory/mmu/internal/mapping.rs#L3421) | `metal/memory/mmu/internal/mapping` |
 | G13 | [`start`](../../server/tests/metal/memory/mmu/internal/ram_pager.rs#L70) | `metal/memory/mmu/internal/ram_pager` |
 | G14 | [`check`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L181) | `metal/memory/mmu/riscv64/internal/owned/external_view` |
 | G15 | [`check_publication`](../../server/tests/metal/memory/mmu/internal/recovery_publish.rs#L463) | `metal/memory/mmu/internal/recovery_publish` |
