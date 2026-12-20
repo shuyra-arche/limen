@@ -6,12 +6,10 @@ use crate::{
         cell,
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
+    lane::{Insertion, Ranged, RegionStorage},
     utils::{
         identity::treaty::Slot,
-        index::{
-            lane::{Insertion, Ranged, RegionStorage},
-            list::Members,
-        },
+        index::list::Members,
         sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
@@ -43,7 +41,7 @@ impl super::State {
         &self,
         deck: super::DeckId,
     ) -> Result<ViewId, Error> {
-        let memo = self.next_region(deck.nest(), self.memos.records())?;
+        let memo = self.next_region(deck.nest(), &self.memos)?;
         ViewId::prepare(&self.views, memo, deck)
     }
 
@@ -250,10 +248,7 @@ impl super::State {
     }
 
     pub(super) fn memo(&self, id: MemoId) -> Result<&Memo, Error> {
-        self.memos
-            .records()
-            .get(self.local_region(id)?)
-            .ok_or(Error::Gone)
+        self.memos.get(self.local_region(id)?).ok_or(Error::Gone)
     }
 
     pub(super) fn memo_mut(&mut self, id: MemoId) -> Result<&mut Memo, Error> {

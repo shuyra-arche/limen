@@ -4,11 +4,8 @@ use limen_treaty::model::{NestAddress, NestRange};
 
 use crate::{
     basis::pend::{RegisteredUse, Registration},
-    utils::{
-        identity::treaty::Key,
-        index::lane::{Insertion, Ranged, RegionStorage},
-        sync::treaty::TurnAccess,
-    },
+    lane::{Insertion, Ranged, RegionStorage},
+    utils::{identity::treaty::Key, sync::treaty::TurnAccess},
 };
 
 use super::{Error, MemoId, NestId, NestLocator, Phase, State};
@@ -90,7 +87,7 @@ impl State {
             return Err(Error::Scope);
         }
         let position = self.spans.position(range).map_err(|_| Error::Conflict)?;
-        let id = self.next_region(nest, self.spans.records())?;
+        let id = self.next_region(nest, &self.spans)?;
         Ok((position, id))
     }
 
@@ -129,10 +126,7 @@ impl State {
     }
 
     fn span(&self, id: SpanId) -> Result<&Span, Error> {
-        self.spans
-            .records()
-            .get(self.local_region(id)?)
-            .ok_or(Error::Gone)
+        self.spans.get(self.local_region(id)?).ok_or(Error::Gone)
     }
 
     fn span_mut(&mut self, id: SpanId) -> Result<&mut Span, Error> {
@@ -201,7 +195,7 @@ impl State {
 
     pub(super) fn removable_span(&self, id: SpanId) -> Result<Key<()>, Error> {
         let key = self.local_region(id)?;
-        let span = self.spans.records().get(key).ok_or(Error::Gone)?;
+        let span = self.spans.get(key).ok_or(Error::Gone)?;
         if span.phase != SpanPhase::Shutting {
             return Err(Error::State);
         }

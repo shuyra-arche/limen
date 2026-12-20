@@ -20,6 +20,8 @@ pub mod cross;
 pub mod custody;
 #[path = "../../server/src/entry/mod.rs"]
 pub mod entry;
+#[path = "../../server/src/lane.rs"]
+mod lane;
 #[path = "../../server/src/span.rs"]
 pub mod span;
 #[path = "../../server/src/units/mod.rs"]

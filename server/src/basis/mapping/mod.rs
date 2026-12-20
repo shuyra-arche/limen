@@ -20,9 +20,9 @@ mod span;
 pub(crate) mod view;
 
 use crate::basis::pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess, UseTarget};
+use crate::lane::Lane;
 use crate::utils::{
     identity::treaty::{Key, LocalPosition},
-    index::lane::Lane,
     sync::treaty::{TurnLock, TurnMode, TurnWorkspace},
 };
 use limen_treaty::model::{NestAddress, NestRange};

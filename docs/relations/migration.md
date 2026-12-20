@@ -25,7 +25,7 @@ walkthrough](memory.md) explains which value survives each handoff.
 | `cross::fault` | `cross::continuation::fault` for Unit suspension and termination. Fault requests and their delivery belong to `basis::pager`. |
 | `cross::maintenance` and `cross::span` | `care::Error` and `span::{Error, ReserveDelivery}`. The typed holding still comes from `cross::holding`. |
 
-The internal range index is now `utils::index::lane::Lane`. Keep `Range`
+The internal range index is now `crate::lane::Lane`. Keep `Range`
 for bounds and `Memo` for a mapping. `map` and `project` are operations.
 
 ### Mapping callers

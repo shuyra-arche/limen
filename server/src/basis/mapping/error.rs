@@ -10,7 +10,7 @@ use {
             },
             pend,
         },
-        utils::sync::treaty::TurnAcquireError,
+        utils::{identity::treaty::ReserveError, sync::treaty::TurnAcquireError},
     },
     metal::memory::mmu::{
         external::usage::Error as ExternalError, internal::LocalTableError, treaty::SwitchError,
@@ -36,6 +36,15 @@ pub enum Error {
     Scope,
     State,
     Exhausted,
+}
+
+impl Error {
+    pub(super) fn reserve(error: ReserveError) -> Self {
+        match error {
+            ReserveError::IdentityExhausted => Self::Exhausted,
+            _ => Self::Capacity,
+        }
+    }
 }
 
 impl From<crate::basis::cage::Error> for Error {

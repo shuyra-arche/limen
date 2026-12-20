@@ -11,9 +11,9 @@ use super::{
     material::{self, Disposition},
     pend::{self, HoldingAccess},
 };
+use crate::lane::Lane;
 use crate::utils::{
     identity::treaty::{Generation, Outcome},
-    index::lane::Lane,
     sync::treaty::{
         TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnScope, TurnWorkspace,
     },
@@ -196,7 +196,7 @@ impl State {
     }
 
     fn check_instance(&self, id: FlatId) -> Result<(), Error> {
-        if self.slots.records().scope() != Some(id) {
+        if self.slots.scope() != Some(id) {
             return Err(Error::Gone);
         }
         Ok(())
@@ -210,7 +210,7 @@ impl State {
     }
 
     fn check_slot_scope(&self, expected: HeldAt) -> Result<(), Error> {
-        match self.slots.records().scope() {
+        match self.slots.scope() {
             None => Err(Error::Gone),
             Some(id) if id != expected.flat() => Err(Error::Scope),
             Some(_) => Ok(()),

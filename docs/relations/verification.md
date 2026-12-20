@@ -120,6 +120,19 @@ That reading was unchanged.
 | RV64 Release | `SBI sign-deadline-unit-0` | 32,768 | 4,416 | 4,400 | -16 | 28,368 |
 | RV64 Release | `owned-root` | 196,608 | 38,528 | 37,744 | -784 | 158,864 |
 
+## Lane checks
+
+Run `cargo test --locked -p limen-server --lib lane::tests` for the interval
+checks. [Scope reuse](../../server/tests/lane/mod.rs#L159) forces the same
+slot and generation to name a new record. A live record blocks a scope
+change. After removal and reissue, both reads and edits reject the old key.
+
+The [Flat fixture](../../server/tests/basis/coordinates.rs) also attempts
+to call the removed table accessor and read both storage fields. The
+[contract check](../../server/tests/entry/boot/contracts.sh) requires
+one missing method and two private fields in addition to the original
+constructor checks.
+
 ## Coordinate and owner checks
 
 Compare the [original Grip revision](https://github.com/shuyra-arche/limen/tree/55b304dacb30b5d9d3c284f6c0e4062010cf382d)
@@ -133,7 +146,7 @@ are `3485d7ce463505955d21a6ece093f29084cbd7e6` and
 
 ### Counterexamples
 
-- [Independent lanes](../../server/tests/utils/index.rs#L279) allow an
+- [Independent lanes](../../server/tests/lane/mod.rs#L126) allow an
   enclosed interval in another lane. Removal and reuse preserve the
   original enclosing key. One shared conflict index would give a different
   answer.
@@ -152,7 +165,7 @@ are `3485d7ce463505955d21a6ece093f29084cbd7e6` and
   behavior check.
 - The [compiler fixture](../../server/tests/entry/boot/contracts.sh) builds
   each coordinate module without its peers or the Server library. Three
-  sibling callers must fail with five specific privacy diagnostics. The external
+  sibling callers originally produced five privacy diagnostics. The external
   fixture checks 30 individual refusals and 52 groups with 173 expected
   diagnostics. These cover controller-free cancellation, acting with
   observation rights, bypassing the Deck commit and mutating a binding.

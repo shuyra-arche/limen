@@ -146,7 +146,7 @@ fn a_retained_interval_cannot_gain_lose_or_exchange_its_parent() {
                     continue;
                 }
 
-                let id = state.next_region(nest, state.memos.records()).unwrap();
+                let id = state.next_region(nest, &state.memos).unwrap();
                 let position = state.memos.position(interval).unwrap();
                 state.memos.publish(
                     state.local_region(id).unwrap(),
@@ -239,7 +239,7 @@ fn a_revoked_span_visits_only_its_own_retained_memos_without_starvation() {
                 let interval = range(start, end);
                 let placement = state.span_at(nest, interval.start());
                 state.check_placement(nest, placement, interval).unwrap();
-                let key = state.next_region(nest, state.memos.records()).unwrap();
+                let key = state.next_region(nest, &state.memos).unwrap();
                 let position = state.memos.position(interval).unwrap();
                 state.memos.publish(
                     key.local(),

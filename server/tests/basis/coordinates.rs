@@ -11,6 +11,9 @@ pub(crate) mod identity;
 #[cfg(coordinate = "flat")]
 #[path = "../../src/utils/index/mod.rs"]
 pub(crate) mod index;
+#[cfg(coordinate = "flat")]
+#[path = "../../src/lane.rs"]
+mod lane;
 
 #[cfg(any(coordinate = "cell", coordinate = "flat"))]
 mod utils {
@@ -46,6 +49,13 @@ fn issue_cell() {
 fn issue_holding() {
     let _ = hold::flat::HeldAt::<usize>::at;
     let _ = hold::flat::HeldAt::<usize>::local;
+}
+
+#[cfg(all(outside, coordinate = "flat"))]
+fn bypass_lane<T: lane::Ranged + 'static>(lane: &lane::Lane<(), T>) {
+    let _ = lane.records();
+    let _ = &lane.records;
+    let _ = &lane.tree;
 }
 
 #[cfg(all(outside, coordinate = "nest"))]

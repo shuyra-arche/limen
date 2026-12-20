@@ -12,6 +12,7 @@ pub mod care;
 pub mod cross;
 pub mod custody;
 pub mod entry;
+mod lane;
 pub mod span;
 pub mod units;
 pub mod utils;

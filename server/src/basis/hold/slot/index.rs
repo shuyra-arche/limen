@@ -2,9 +2,9 @@
 
 use limen_treaty::model::{PageOffset, PageRange};
 
-use crate::utils::{
-    identity::treaty::{Generation, Key, ReserveError},
-    index::lane::{Insertion, Ranged, RegionStorage},
+use crate::{
+    lane::{Insertion, Ranged, RegionStorage},
+    utils::identity::treaty::{Generation, Key, ReserveError},
 };
 
 use super::super::{
@@ -78,7 +78,7 @@ impl State {
     ) -> Result<SlotInsertion<'held>, Error> {
         Generation::next(self.issued()?).ok_or(Error::Exhausted)?;
         let position = self.slots.position(range).map_err(|_| Error::Conflict)?;
-        let key = self.slots.records().next_key().map_err(reserve_error)?;
+        let key = self.slots.next_key().map_err(reserve_error)?;
         Ok((position, key, turn))
     }
 
@@ -145,7 +145,6 @@ impl State {
         // least one more instance issuance is possible, deletion can reuse
         // every input slot. Recompute insertions after the actual removals.
         self.slots
-            .records()
             .check_reserve(O.saturating_sub(I))
             .map_err(reserve_error)
     }

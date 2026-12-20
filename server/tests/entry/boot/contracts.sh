@@ -26,11 +26,12 @@ for coordinate in cell flat nest; do
     "${fixture[@]}"
     case "$coordinate" in
         cell) expected='["E0624"]' ;;
-        flat) expected='["E0624", "E0624"]' ;;
+        # No table accessor, no direct table or tree access, no private constructors.
+        flat) expected='["E0599", "E0616", "E0616", "E0624", "E0624"]' ;;
         nest) expected='["E0603", "E0624"]' ;;
     esac
     if "${fixture[@]}" --cfg outside 2>"$scratch/coordinate.jsonl"; then
-        printf 'Unexpected access to private %s construction\n' "$coordinate" >&2
+        printf 'Unexpected access to private %s construction or storage\n' "$coordinate" >&2
         exit 1
     fi
     if ! jq -es --argjson expected "$expected" '

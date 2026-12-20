@@ -8,7 +8,7 @@ use crate::{
         pend::{Registration, UseTarget},
     },
     utils::{
-        identity::treaty::{GenerationTable, Key, ReserveError, Slot, TableStorage},
+        identity::treaty::{GenerationTable, Key, Slot, TableStorage},
         index::list::Neighbours,
     },
 };
@@ -29,10 +29,7 @@ impl ViewId {
         if memo.nest() != deck.nest() {
             return Err(Error::Scope);
         }
-        let position = views.next_key().map_err(|error| match error {
-            ReserveError::IdentityExhausted => Error::Exhausted,
-            _ => Error::Capacity,
-        })?;
+        let position = views.next_key().map_err(Error::reserve)?;
         Ok(Self::at(deck, (memo.local(), position)))
     }
 
@@ -77,11 +74,7 @@ impl View {
 
 impl State {
     fn view_id(&self, nest: NestId, position: Key<()>, view: &View) -> ViewId {
-        let (memo, _) = self
-            .memos
-            .records()
-            .published_at(view.memo.index())
-            .expect("retained Memo");
+        let memo = self.memos.retained_key(view.memo).expect("retained Memo");
         let deck = self.decks.position(view.deck);
         ViewId {
             memo: MemoId::at(nest, memo),

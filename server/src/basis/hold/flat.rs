@@ -1,9 +1,9 @@
 //! Logical page coordinates. A position can be checked against any lane of
 //! records with the same scope and fixed page ranges. No payload is assumed.
 
-use crate::utils::{
-    identity::treaty::Key,
-    index::lane::{Lane, Ranged},
+use crate::{
+    lane::{Lane, Ranged},
+    utils::identity::treaty::Key,
 };
 use limen_treaty::model::{PageCount as Pages, PageOffset, PageRange};
 use metal::model::{ByteLength, ByteRange, PageCount, PageSize};
@@ -83,8 +83,7 @@ impl<S: Copy + Eq> HeldAt<S> {
         self,
         lane: &Lane<Option<S>, T>,
     ) -> Option<&T> {
-        lane.records()
-            .get(self.in_lane())
+        lane.get(self.in_lane())
             .filter(|entry| entry.range().start() == self.start)
     }
 

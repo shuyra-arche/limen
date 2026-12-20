@@ -1,5 +1,5 @@
 use super::*;
-use crate::utils::index::lane::RegionStorage;
+use crate::lane::RegionStorage;
 use metal::model::ByteOffset;
 use std::boxed::Box;
 
@@ -31,7 +31,7 @@ fn exact_lookup_rejects_an_old_position_after_a_move_out_and_back() {
     let mut b = Lane::new(Some(2usize), storage()).unwrap();
     let range = PageRange::new(PageOffset::new(1), PageOffset::new(2)).unwrap();
     let put = |lane: &mut Lane<Option<usize>, Entry>, entry: Entry| {
-        let key = lane.records().next_key().unwrap();
+        let key = lane.next_key().unwrap();
         let at = HeldAt::at(key.scope().unwrap(), (range.start(), key.local()));
         lane.publish(key, lane.position(range).unwrap(), entry);
         at

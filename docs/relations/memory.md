@@ -50,8 +50,12 @@ the relationship between the coordinates.
 | [Flat](../../server/src/basis/hold/flat.rs) | Which pages does this byte selection touch, and does the original position still exist? | [Hold](../../server/src/basis/hold/) binds a disposition to that position, checks coverage and manages transfer and content history. |
 | [Nest](../../server/src/basis/mapping/nest.rs) | Is an address range inside the window, and where is an aligned gap? | [Mapping](../../server/src/basis/mapping/) chooses the conflicting intervals, reserves Spans, places Memos and admits Views into Decks. |
 
-A [Lane](../../server/src/utils/index/lane.rs) checks overlap within one set
-of records. A move out and back changes the holding key even at an identical
+A [Lane](../../server/src/lane.rs) checks overlap within one set of records.
+It keeps the generation table and the search tree private. Hold and Mapping
+look up an external position by its full key. A View or a Pager bond can
+follow a retained slot only while it prevents removal under the Nest Turn.
+
+A move out and back changes the holding key even at an identical
 page. A guard can occupy the first page of a Span while only its suffix admits
 a Memo. A reader can continue using a physical slice after a logical move.
 Those three decisions need different evidence. Registering all three in one

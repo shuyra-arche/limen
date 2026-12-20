@@ -1,7 +1,10 @@
 //! Logical address ownership: reservations, memos and retained exclusions.
 
 use super::{DeckId, Error, Exclusion, MemoId, NestId, PierId, State, ViewId, identity::EntryId};
-use crate::utils::identity::treaty::{GenerationTable, Key};
+use crate::{
+    lane::{Lane, Ranged},
+    utils::identity::treaty::Key,
+};
 use limen_treaty::model::{NestAddress, NestRange};
 
 impl State {
@@ -12,15 +15,16 @@ impl State {
         Ok(id.local())
     }
 
-    pub(super) fn next_region<T>(
+    pub(super) fn next_region<T: Ranged<Coordinate = NestAddress>>(
         &self,
         nest: NestId,
-        records: &GenerationTable<'_, (), T>,
+        lane: &Lane<(), T>,
     ) -> Result<EntryId<T>, Error> {
         if self.nest(nest).is_err() {
             return Err(Error::Scope);
         }
-        EntryId::next(nest, records)
+        let key = lane.next_key().map_err(Error::reserve)?;
+        Ok(EntryId::<T>::at(nest, key))
     }
 
     /// First fit in a previously restricted private window. A conflict

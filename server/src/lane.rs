@@ -1,8 +1,10 @@
 //! One lane of disjoint half-open ranges. The owner protects
 //! the lane and decides when an original record has settled enough to leave.
 
-use super::{Insertion as TreeInsertion, Link, Tree};
-use crate::utils::identity::treaty::{Entry, GenerationTable, InitializeError, Key, Slot};
+use crate::utils::{
+    identity::treaty::{Entry, GenerationTable, InitializeError, Key, ReserveError, Slot},
+    index::{Insertion as TreeInsertion, Link, Tree},
+};
 use core::cmp::Ordering;
 use limen_treaty::model::Range;
 
@@ -77,8 +79,18 @@ impl<Scope: Copy + Eq, T: Ranged> Lane<Scope, T> {
         self.tree.is_empty()
     }
 
-    pub(crate) fn records(&self) -> &GenerationTable<'static, Scope, T> {
-        &self.records
+    pub(crate) fn scope(&self) -> Scope {
+        self.records.scope()
+    }
+
+    /// Inspect prepaid capacity without reserving a position.
+    pub(crate) fn check_reserve(&self, count: usize) -> Result<(), ReserveError> {
+        self.records.check_reserve(count)
+    }
+
+    /// Valid until the next edit under the same protection as the insertion.
+    pub(crate) fn next_key(&self) -> Result<Key<Scope>, ReserveError> {
+        self.records.next_key()
     }
 
     pub(crate) fn advance_empty_scope(&mut self, scope: Scope) -> Result<(), InitializeError>
@@ -86,6 +98,16 @@ impl<Scope: Copy + Eq, T: Ranged> Lane<Scope, T> {
         Scope: PartialOrd,
     {
         self.records.advance_empty_scope(scope)
+    }
+
+    pub(crate) fn get(&self, key: Key<Scope>) -> Option<&T> {
+        self.records.get(key)
+    }
+
+    /// Follow a link whose owner prevents removal and reuse under this Turn.
+    /// External lookups must supply the full key to get or get_mut.
+    pub(crate) fn retained_key(&self, slot: Slot) -> Option<Key<Scope>> {
+        self.records.published_at(slot.index()).map(|(key, _)| key)
     }
 
     /// Edits to the original may change its obligations but must never
@@ -133,7 +155,7 @@ impl<Scope: Copy + Eq, T: Ranged> Lane<Scope, T> {
         Some(self.indexed(slot))
     }
 
-    pub(crate) fn lower_bound(&self, start: T::Coordinate) -> Option<(Key<Scope>, &T)> {
+    fn lower_bound(&self, start: T::Coordinate) -> Option<(Key<Scope>, &T)> {
         let slot = self
             .tree
             .lower_bound(|slot| start.cmp(&self.indexed(slot).1.range().start()))?;
@@ -197,3 +219,7 @@ impl<Scope: Copy + Eq, T: Ranged> Lane<Scope, T> {
         record
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/lane/mod.rs"]
+mod tests;

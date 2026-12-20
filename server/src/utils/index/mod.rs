@@ -1,6 +1,5 @@
 //! Bounded discovery and fixed links for resident ranges and intrusive lists.
 
-pub(crate) mod lane;
 pub(crate) mod list;
 pub(crate) mod slots;
 

@@ -146,11 +146,7 @@ impl crate::basis::mapping::NestLocator<'_> {
             let Some(bond) = sources.at(at) else {
                 return Ok(None);
             };
-            let (key, _) = state
-                .spans
-                .records()
-                .published_at(bond.span.index())
-                .ok_or(Error::Gone)?;
+            let key = state.spans.retained_key(bond.span).ok_or(Error::Gone)?;
             let span = SpanId::at(nest, key);
             if state.recovery_position(span)? != at {
                 return Err(Error::Gone);

@@ -216,7 +216,7 @@ impl State {
     /// A new FlatStorage may still move. Bind the namespace only once
     /// the original position is permanent. Retirement keeps its last issue.
     pub(super) fn next_identity(&self, storage: &'static FlatStorage) -> Result<FlatId, Error> {
-        let generation = match (self.slots.records().scope(), self.phase()) {
+        let generation = match (self.slots.scope(), self.phase()) {
             (None, super::Phase::Vacant) => Generation::FIRST,
             (Some(id), super::Phase::Retired) if ptr::eq(id.storage(), storage) => {
                 Generation::next(Some(id.generation())).ok_or(Error::Exhausted)?

@@ -1,7 +1,7 @@
 //! Values shared with physical access grants. The Nest owns their issuance.
 use super::{NestStorage, State};
 use crate::utils::{
-    identity::treaty::{Generation, GenerationTable, Key, Location, ReserveError},
+    identity::treaty::{Generation, GenerationTable, Key, Location},
     sync::treaty::TurnLock,
 };
 use core::{fmt, marker::PhantomData, num::NonZeroUsize};
@@ -90,10 +90,7 @@ impl<Record> EntryId<Record> {
         nest: NestId,
         records: &GenerationTable<'_, (), Record>,
     ) -> Result<Self, super::Error> {
-        let position = records.next_key().map_err(|error| match error {
-            ReserveError::IdentityExhausted => super::Error::Exhausted,
-            _ => super::Error::Capacity,
-        })?;
+        let position = records.next_key().map_err(super::Error::reserve)?;
         Ok(Self::at(nest, position))
     }
 
