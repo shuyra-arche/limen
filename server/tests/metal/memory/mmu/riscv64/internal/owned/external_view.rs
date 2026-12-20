@@ -374,19 +374,25 @@ pub(super) fn check(
             )
             .unwrap();
         let access = DEVICE.prepare(alternate, range, request, Fast).unwrap();
-        assert_eq!(
-            native.project(
-                mapped_view.memo(),
-                deck,
-                grant,
-                source,
-                &DEVICE,
-                access,
-                Fast
-            ),
-            Err(expected)
-        );
-        assert_eq!(DEVICE.observe(), Ok(Some(access)));
+        // A wrong audience fails after the descriptor check. Retry the
+        // original preparation with the same one-slot device owner.
+        for _ in 0..2 {
+            assert_eq!(
+                native.project(
+                    mapped_view.memo(),
+                    deck,
+                    grant,
+                    source,
+                    &DEVICE,
+                    access,
+                    Fast
+                ),
+                Err(expected)
+            );
+            assert_eq!(DEVICE.observe(), Ok(Some(access)));
+            assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((1, 1)));
+            assert_eq!(unsafe { pte.read_volatile() }, 0);
+        }
         DEVICE.cancel(access, Fast).unwrap();
         alternate.release().unwrap();
         cell_access::root(supply, &object, alternate.pend_id())
@@ -396,7 +402,7 @@ pub(super) fn check(
     }
     let project = |native: &mut external::Custody, permit, rights| {
         let access = prepare(bytes, grip::Spec::for_pier(deck, source.id(), rights));
-        native
+        let view = native
             .project(
                 mapped_view.memo(),
                 deck,
@@ -406,7 +412,13 @@ pub(super) fn check(
                 access,
                 Fast,
             )
-            .unwrap()
+            .unwrap();
+        assert_eq!(DEVICE.observe(), Ok(None));
+        let admitted = nest.observe_view(view).unwrap();
+        assert_eq!(admitted.access(), access);
+        assert_eq!(admitted.phase(), mapping::ViewPhase::Active);
+        assert_eq!(DEVICE.cancel(access, Fast), Err(material::Error::Scope));
+        view
     };
     let first = project(&mut native, grant, Rights::READ);
     let original = nest.observe_view(first).unwrap();

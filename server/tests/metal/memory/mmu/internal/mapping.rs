@@ -316,11 +316,22 @@ unsafe fn check_denied_audience(
 ) -> grip::Id {
     // Both Decks are open. Only the primary has this installed tree.
     // A valid physical grant for the other Deck cannot reach it.
-    assert_eq!(
-        unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) },
-        Err(mapping::Error::Cell(material::Error::Scope))
-    );
-    assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
+    // Rejection follows private staging. Retry without calling cleanup
+    // in between. Neither a leaked effect nor a Memo may mask the refusal.
+    for _ in 0..2 {
+        assert_eq!(
+            unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) },
+            Err(mapping::Error::Cell(material::Error::Scope))
+        );
+        assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
+        assert_eq!(
+            owner
+                .nest()
+                .locate(owner.id())
+                .memo_at(limen_server::basis::nest::logical_address(virtual_address)),
+            Ok(None)
+        );
+    }
     owner.cancel_preparation(Fast).unwrap();
     FIRST_ACCESS.cancel(first, Fast).unwrap();
     metal::boot::treaty::write("PASS cell-audience other-context-denied=1 original-returned=1\n");
@@ -818,6 +829,11 @@ unsafe fn check_translations(
     assert_eq!(first_view.deck().nest(), owner.id());
     assert_eq!(accepted.phase(), ViewPhase::Installing);
     assert_eq!(accepted.access(), first);
+    assert_eq!(
+        FIRST_ACCESS.cancel(first, Fast),
+        Err(material::Error::Scope)
+    );
+    assert_eq!(owner.nest().observe_view(first_view), Ok(accepted));
     assert_eq!(accepted.rights, Rights::READ_WRITE);
     assert_eq!(accepted.revision(), 1);
     assert_eq!(accepted.target(), None);

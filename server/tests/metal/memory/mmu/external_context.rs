@@ -220,6 +220,23 @@ fn transfer(
         .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
     let access = INPUT.prepare(physical, bytes, request, Fast).unwrap();
+    // The old reservation has the same source and Deck. Its generation
+    // cannot claim this access or occupy the device's only effect slot.
+    assert_eq!(
+        owner.map_reserved(
+            grants.management,
+            grants.admin,
+            source,
+            cancelled,
+            ExternalAddress::new(IOVA),
+            &INPUT,
+            access,
+            Fast,
+        ),
+        Err(mapping::Error::Gone)
+    );
+    assert_eq!(INPUT.observe(), Ok(Some(access)));
+    assert_eq!(source.association(), Ok(None));
     let view = owner
         .map_reserved(
             grants.management,
@@ -232,6 +249,11 @@ fn transfer(
             Fast,
         )
         .unwrap();
+    assert_eq!(INPUT.observe(), Ok(None));
+    let admitted = grants.nest.observe_view(view).unwrap();
+    assert_eq!(admitted.access(), access);
+    assert_eq!(admitted.phase(), mapping::ViewPhase::Active);
+    assert_eq!(source.association(), Ok(None));
     let exclusion = owner.prepay_requester_exclusion(view, source).unwrap();
     assert_eq!(
         grants.nest.settle_requester_exclusion(exclusion, source),

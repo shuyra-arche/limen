@@ -243,6 +243,7 @@ fn map(
         },
         Err(mapping::Error::Scope)
     );
+    assert_eq!(INPUT.observe(), Ok(Some(access)));
     let mapped_view = unsafe {
         fixed.custody.map(
             fixed.management,
@@ -256,6 +257,12 @@ fn map(
     }
     .unwrap();
     let view = mapped_view;
+    // The original fixed relation is already active before a first poll.
+    assert_eq!(INPUT.observe(), Ok(None));
+    let original = nest.observe_view(view).unwrap();
+    assert_eq!(original.access(), access);
+    assert_eq!(original.phase(), mapping::ViewPhase::Active);
+    assert_eq!(INPUT.cancel(access, Fast), Err(material::Error::Scope));
     assert_eq!(
         fixed.custody.advance_view(view, Fast),
         Ok(mapping::ViewProgress::Active)
