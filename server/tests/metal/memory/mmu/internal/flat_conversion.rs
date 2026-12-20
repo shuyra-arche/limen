@@ -1,5 +1,5 @@
 //! Physical conversion of a natively used ordinary Flat Holding.
-#[path = "../../../../basis/flat/native_destination.rs"]
+#[path = "../../../../basis/hold/native_destination.rs"]
 mod flat_home;
 use limen_server::cross::custody::internal::Custody;
 
@@ -10,7 +10,7 @@ use {
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
             material::{CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, grip},
-            care::{CareRequest}, flat::{self, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement, FlatRight, FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage},
+            care::{CareRequest}, hold::{self, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement, FlatRight, FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage},
             nest::{ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
@@ -59,13 +59,13 @@ static FIRST_SPLIT: FlatConversion = FlatConversion::new();
 static MERGED: FlatConversion = FlatConversion::new();
 static SECOND_SPLIT: FlatConversion = FlatConversion::new();
 
-#[path = "../../../../basis/flat/conversion_fixture.rs"]
+#[path = "../../../../basis/hold/conversion_fixture.rs"]
 mod fixture;
 use fixture::{Control, begin_maintenance, cell_slots, converted, quiesce};
 
 fn grant(
-    flat: &flat::Flat,
-    issuer: &flat::FlatIssuer,
+    flat: &hold::Flat,
+    issuer: &hold::FlatIssuer,
     flat_supply: &'static PendPool<FlatPermit>,
     window: PageRange,
     role: FlatRight,
@@ -312,7 +312,7 @@ pub(super) unsafe fn check(
     let source = begin_maintenance(&flat, held, controls[0], &MAINTENANCE[0]);
     assert_eq!(
         flat.split(source, cut, halves, split, &FIRST_SPLIT, Fast),
-        Err(flat::Error::Cell(limen_server::basis::material::Error::Access))
+        Err(hold::Error::Cell(limen_server::basis::material::Error::Access))
     );
     assert_eq!(FIRST_SPLIT.observe(), Ok(None));
     assert_eq!(flat.inspect(start).unwrap().unwrap().held, held);
@@ -401,7 +401,7 @@ pub(super) unsafe fn check(
     for ((part, witness), id) in parts.into_iter().zip(WITNESSES).zip(&mut ids) {
         assert_eq!(
             flat.advance_retirement(delete, Fast),
-            Ok(flat::RetirementProgress::LocalReturn(part.cell))
+            Ok(hold::RetirementProgress::LocalReturn(part.cell))
         );
         let mut retired = None;
         unsafe { receiver.retire(part.cell, &mut retired, Fast) }.unwrap();
@@ -429,7 +429,7 @@ pub(super) unsafe fn check(
     assert_ne!(ids[0], ids[1]);
     assert_eq!(
         flat.advance_retirement(delete, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     assert_eq!(flat.phase(), Ok(Phase::Retired));
     assert_eq!(SECOND_SPLIT.observe(), Ok(Some(final_receipt)));

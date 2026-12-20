@@ -10,7 +10,7 @@ use {
         basis::{
             cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
             cell::{CellId}, material::{CellObject, CellPermit, CellReturn, CellStorage, Error, Rights, direct::{ByteRequest, ControlOwner, Operation, Outcome as CpuOutcome, Permit}, grip},
-            flat::{
+            hold::{
                 Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
                 RetirementProgress, SlotOperation, SlotRequest, SlotRequestId, SlotResult,
                 SlotStorage,
@@ -40,7 +40,7 @@ mod cell_supply;
 mod direct_control;
 #[path = "../../../../verify/image/guest/pci/edu_request.rs"]
 mod edu;
-#[path = "../../basis/flat/native_authority.rs"]
+#[path = "../../basis/hold/native_authority.rs"]
 mod flat_authority;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;

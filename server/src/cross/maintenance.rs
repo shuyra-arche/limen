@@ -4,7 +4,7 @@ use crate::{
     basis::{
         cage::{self, CageOwner, LocalHandle, LocalReceive},
         care::{CareRequest, CareRequestId},
-        flat::{self, Flat, FlatIssuer, FlatPermit, HeldAt, PAIR_MAINTENANCE_TURNS},
+        hold::{self, Flat, FlatIssuer, FlatPermit, HeldAt, PAIR_MAINTENANCE_TURNS},
         material::{CareId, CareMode},
         pend::{self, DeliveryMode, HOLDING_PINS, HoldingAccess, Observe},
     },
@@ -21,7 +21,7 @@ use super::{
 pub enum Error {
     Source(SourceError),
     Cage(cage::Error),
-    Flat(flat::Error),
+    Flat(hold::Error),
     Pend(pend::Error),
     Acquire(TurnAcquireError),
 }
@@ -38,8 +38,8 @@ impl From<cage::Error> for Error {
     }
 }
 
-impl From<flat::Error> for Error {
-    fn from(error: flat::Error) -> Self {
+impl From<hold::Error> for Error {
+    fn from(error: hold::Error) -> Self {
         Self::Flat(error)
     }
 }
@@ -87,7 +87,7 @@ pub fn begin_flat_maintenance(
     ticket: CareRequestId,
     mode: TurnMode,
 ) -> Result<CareId, Error> {
-    let successor = flat::maintenance_successor(ticket)?;
+    let successor = hold::maintenance_successor(ticket)?;
     let source = HoldingSource::from(source).discover()?;
     let original = flat.prepare_slot(expected)?;
     let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();
@@ -127,5 +127,5 @@ pub fn share_maintenance_to_cage<'a>(
 }
 
 #[cfg(test)]
-#[path = "../../tests/basis/flat/cage_maintenance.rs"]
+#[path = "../../tests/basis/hold/cage_maintenance.rs"]
 mod tests;

@@ -18,7 +18,7 @@ use crate::{
     basis::{
         care::CareRequestId,
         copy::{Permit, QueueId, Rights},
-        flat::SlotRequestId,
+        hold::SlotRequestId,
         material::CareObservation,
         nest::{DeckPermit, view::ViewAdmission},
         pend::{self, ShutPermit},

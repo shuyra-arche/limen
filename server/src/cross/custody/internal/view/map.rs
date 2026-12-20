@@ -3,7 +3,7 @@ use super::{Custody, Editor, MAP_PINS, MAP_TURNS, Publish, view_leaf};
 use crate::{
     basis::{
         cell,
-        flat::{RecoveryWindow, ResidentPage},
+        hold::{RecoveryWindow, ResidentPage},
         material::{self, grip, table::TableError},
         nest::{Error, SpanId, ViewId},
     },
@@ -220,7 +220,7 @@ fn check_resident(
     let selected = coordinates
         .locate(span, target.start())
         .filter(|page| page.range == target)
-        .ok_or(Error::Flat(crate::basis::flat::Error::Scope))?;
+        .ok_or(Error::Flat(crate::basis::hold::Error::Scope))?;
     page.validate_page(held, selected.offset, region)
         .map_err(Error::Flat)
 }

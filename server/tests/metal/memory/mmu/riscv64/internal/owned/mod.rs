@@ -72,7 +72,7 @@ mod pool_material;
 mod cell_access;
 mod record_supply;
 mod round_trip;
-use limen_server::basis::flat::FlatPermit;
+use limen_server::basis::hold::FlatPermit;
 mod device;
 mod direct_bytes;
 #[path = "../../../../../../basis/ordinary_ram/control.rs"]

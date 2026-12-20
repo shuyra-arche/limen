@@ -8,7 +8,7 @@ use limen_server::{
     basis::{
         material::{CellPermit, CellStorage, grip},
         copy::{CloseProgress, MessageId, PayloadSlot, Permit, Queue, QueueId, QueueObservation},
-        flat::{FlatPermit, FlatRetirement, FlatStorage, SlotStorage},
+        hold::{FlatPermit, FlatRetirement, FlatStorage, SlotStorage},
         pend::{
             HoldingAccess, Pend, PendPool, RecordCursor, RetirementProgress,
             initial::{Handle, Initial, InitialSpend, Revoker},

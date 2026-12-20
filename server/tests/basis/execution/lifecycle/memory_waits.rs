@@ -12,7 +12,7 @@ use {
                 self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
             },
             cell::{CellId}, material::{CareMode, CareObservation, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, grip},
-            care::{CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice, CareZero}, flat::{self, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt, SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage},
+            care::{CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice, CareZero}, hold::{self, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt, SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage},
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
             room::Occupancy,
             sign::{WaitOutcome, WaitResult},
@@ -158,7 +158,7 @@ fn depart(runtime: &Resident, leaving: Occupancy) {
 
 fn synchronize(
     flat: &Flat,
-    held: flat::HeldAt,
+    held: hold::HeldAt,
     round: limen_server::basis::material::CareId,
     after: Option<grip::Id>,
 ) {
@@ -334,7 +334,7 @@ fn close_flat(fixture: &Fixture, home: &CageOwner, supply: &'static PendPool<Fla
     original.begin_delete(delete, Fast).unwrap();
     assert_eq!(
         fixture.flat.advance_retirement(delete, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
@@ -416,7 +416,7 @@ fn check_slot(
         .unwrap();
     let receipt = ticket.receipt().unwrap().unwrap();
     assert_eq!(receipt.result, SlotResult::Held(held));
-    assert_eq!(ticket.acknowledge(receipt), Err(flat::Error::Conflict));
+    assert_eq!(ticket.acknowledge(receipt), Err(hold::Error::Conflict));
     selected(runtime);
     ticket.acknowledge(receipt).unwrap();
     depart(runtime, original);
@@ -428,7 +428,7 @@ fn check_slot(
         result(WaitOutcome::SourceShut),
     );
     cancelled.cancel().unwrap();
-    assert_eq!(SLOT.prepare(operation, Fast), Err(flat::Error::Conflict));
+    assert_eq!(SLOT.prepare(operation, Fast), Err(hold::Error::Conflict));
     selected(runtime);
     let newer = SLOT.prepare(operation, Fast).unwrap();
     assert_ne!(newer, cancelled);
@@ -541,7 +541,7 @@ fn check_maintenance(
         panic!("missing original maintenance receipt");
     };
     assert_eq!(receipt.result, CareResult::Opened);
-    assert_eq!(ticket.acknowledge(receipt), Err(flat::Error::Conflict));
+    assert_eq!(ticket.acknowledge(receipt), Err(hold::Error::Conflict));
     selected(runtime);
     ticket.acknowledge(receipt).unwrap();
     depart(runtime, original);

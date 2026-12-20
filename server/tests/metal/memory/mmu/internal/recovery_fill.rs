@@ -32,7 +32,7 @@ pub(super) struct Restored {
     pub object: Published<CellObject>,
     pub grants: NativeGrants,
     pub publication: Publication,
-    pub restored_decision: flat::Decision,
+    pub restored_decision: hold::Decision,
     pub backing_after: grip::Id,
 }
 impl Fill<'_> {
@@ -185,7 +185,7 @@ impl Fill<'_> {
         input: Maintained,
         ticket: CareRequestId,
         restored: [grip::Id; 2],
-    ) -> (Publication, flat::Decision) {
+    ) -> (Publication, hold::Decision) {
         let supply = self.cell_supply;
         let Self {
             flat,

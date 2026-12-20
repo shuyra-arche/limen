@@ -23,7 +23,7 @@ struct Resident {
     cell: CellId,
     allocation: AllocationId,
     publication: Publication,
-    decision: flat::Decision,
+    decision: hold::Decision,
     backing_after: grip::Id,
 }
 
@@ -34,7 +34,7 @@ pub(super) unsafe fn check(
     pager: pend::HoldingAccess<DeckPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
-    window: &flat::RecoveryWindow,
+    window: &hold::RecoveryWindow,
     fill: &recovery_fill::Fill<'_>,
     release: RecoveryHolding,
     successor: RecoveryHolding,
@@ -143,7 +143,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
         .unwrap();
     assert_eq!(
         receiver.recover(accesses[1], Fast),
-        Err(flat::Error::Acquire(
+        Err(hold::Error::Acquire(
             limen_server::utils::sync::treaty::TurnAcquireError::Busy
         ))
     );
@@ -221,7 +221,7 @@ unsafe fn exercise(
     pager: pend::HoldingAccess<DeckPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
-    window: &flat::RecoveryWindow,
+    window: &hold::RecoveryWindow,
     fill: &recovery_fill::Fill<'_>,
     original: &Resident,
     address: u64,

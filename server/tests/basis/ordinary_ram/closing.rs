@@ -5,7 +5,7 @@ use limen_server::{
     basis::{
         cage::{CageStorage, CloseProgress, Published},
         cell::{CellId}, material::{CellObject, CellReturn},
-        flat::{
+        hold::{
             FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, RetirementProgress, SlotOperation,
             SlotRequest, SlotResult, SlotStorage,
         },

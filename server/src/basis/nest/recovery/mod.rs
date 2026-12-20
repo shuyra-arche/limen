@@ -4,7 +4,7 @@ pub(crate) mod fault;
 mod request;
 mod view;
 use super::{Error, NestStorage, Phase, SpanId, SpanPhase, bond::Bond};
-use crate::basis::{correspondence::MappedPage, flat::FlatId, material::Rights};
+use crate::basis::{correspondence::MappedPage, hold::FlatId, material::Rights};
 use crate::utils::{
     identity::treaty::{GenerationTable, Slot},
     index::slots::{Slots, Supply},

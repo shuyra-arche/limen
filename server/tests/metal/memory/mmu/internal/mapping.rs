@@ -3,9 +3,9 @@
 mod cell_authority;
 #[path = "../../../../basis/nest/deck_authority.rs"]
 pub(crate) mod deck_authority;
-#[path = "../../../../basis/flat/native_authority.rs"]
+#[path = "../../../../basis/hold/native_authority.rs"]
 mod flat_authority;
-#[path = "../../../../basis/flat/native_destination.rs"]
+#[path = "../../../../basis/hold/native_destination.rs"]
 mod flat_home;
 #[path = "../../../../basis/nest/reserve_authority.rs"]
 pub(crate) mod reserve_authority;
@@ -32,7 +32,7 @@ use {
                 self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
             },
             cell::{CellId}, material::{self, CareId, CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Rights, grip, table::{CellPage, TableError}},
-            care::{CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice, CareZero}, flat::{self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase as FlatPhase, SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage},
+            care::{CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice, CareZero}, hold::{self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase as FlatPhase, SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage},
             nest::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress},
             pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
@@ -132,8 +132,8 @@ type Table = (&'static TableStore, TableId);
 
 struct StagingFlat {
     home: CageOwner,
-    position: &'static ObjectSlot<flat::FlatObject<()>>,
-    publication: Published<flat::FlatObject<()>>,
+    position: &'static ObjectSlot<hold::FlatObject<()>>,
+    publication: Published<hold::FlatObject<()>>,
     slot: &'static FlatStorage,
     flat: Flat,
     issuer: FlatIssuer,
@@ -169,8 +169,8 @@ fn ordinary_grant(
 
 fn retire_flat(
     home: &CageOwner,
-    position: &'static ObjectSlot<flat::FlatObject<()>>,
-    object: &Published<flat::FlatObject<()>>,
+    position: &'static ObjectSlot<hold::FlatObject<()>>,
+    object: &Published<hold::FlatObject<()>>,
 ) {
     object.revoke(Fast).unwrap();
     assert!((0..16).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
@@ -197,7 +197,7 @@ fn hold(
     source: &Published<CellObject>,
     cell: CellId,
     grant: HoldingAccess<FlatPermit>,
-) -> Result<HeldAt, flat::Error> {
+) -> Result<HeldAt, hold::Error> {
     let ticket = SLOT_REQUEST
         .prepare(
             SlotOperation::hold_shared(
@@ -222,7 +222,7 @@ fn transfer(
     at: PageOffset,
     grant: HoldingAccess<FlatPermit>,
     hold: HoldingAccess<FlatPermit>,
-) -> Result<HeldAt, flat::Error> {
+) -> Result<HeldAt, hold::Error> {
     let ticket = SLOT_REQUEST
         .prepare(
             SlotOperation::transfer(source, grant.reference(), target.id(), at, hold.reference()),
@@ -240,7 +240,7 @@ fn release(
     cell: CellId,
     grant: HoldingAccess<FlatPermit>,
     returning: &'static CellReturn,
-) -> Result<(), flat::Error> {
+) -> Result<(), hold::Error> {
     let ticket = SLOT_REQUEST
         .prepare(
             SlotOperation::release(held, grant.reference(), returning),
@@ -1651,7 +1651,7 @@ unsafe fn check_cell_closure(
             cell,
             left_grants.hold,
         ),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     let held_at = hold(&left, start, &object, cell, left_grants.hold).unwrap();
     let observed = left
@@ -1668,7 +1668,7 @@ unsafe fn check_cell_closure(
     assert_eq!(left.inspect(PageOffset::new(0)), Ok(None));
     assert_eq!(
         hold(right, PageOffset::new(0), &object, cell, right_hold),
-        Err(flat::Error::Cell(material::Error::Access))
+        Err(hold::Error::Cell(material::Error::Access))
     );
     assert_eq!(DATA_RETURN.reservation(), Ok(Some(cell)));
     assert_eq!(DATA_RETURN.observe(), Ok(None));
@@ -1680,7 +1680,7 @@ unsafe fn check_cell_closure(
     assert!(retired.is_none());
     assert_eq!(
         release(&left, held_at, cell, left_grants.release, &WRONG_RETURN),
-        Err(flat::Error::Cell(material::Error::Scope))
+        Err(hold::Error::Cell(material::Error::Scope))
     );
     assert_eq!(left.inspect(start).unwrap().unwrap().held, held_at);
     assert_eq!(
@@ -1692,7 +1692,7 @@ unsafe fn check_cell_closure(
             left_transfer,
             right_hold
         ),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     assert_eq!(left.inspect(start).unwrap().unwrap().held, held_at);
     let destination = PageOffset::new(3);
@@ -1733,14 +1733,14 @@ unsafe fn check_cell_closure(
             left_transfer,
             right_hold
         ),
-        Err(flat::Error::Gone)
+        Err(hold::Error::Gone)
     );
     // Even transferring back to the same coordinate cannot revive HeldAt.
     let back = transfer(right, moved, &left, start, right_transfer, left_grants.hold).unwrap();
     assert_ne!(back, held_at);
     assert_eq!(
         release(&left, held_at, cell, left_grants.release, &DATA_RETURN),
-        Err(flat::Error::Gone)
+        Err(hold::Error::Gone)
     );
     // Recover the original result after the slot was refilled and the
     // former TRANSFER authority revoked. The replay cannot move that Cell.
@@ -1767,7 +1767,7 @@ unsafe fn check_cell_closure(
             original_transfer,
             Fast
         ),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     settle_slot(original_transfer, Some(SlotResult::Transferred(moved)));
     left_transfer.release().unwrap();
@@ -1854,12 +1854,12 @@ unsafe fn check_cell_closure(
     assert_eq!(left_delete.receiver().observe(), Ok(None));
     assert_eq!(
         left.advance_retirement(left_delete, Fast),
-        Ok(flat::RetirementProgress::OriginalReturn(cell))
+        Ok(hold::RetirementProgress::OriginalReturn(cell))
     );
     assert_eq!(left.inspect(start), Ok(None));
     assert_eq!(
         left.advance_retirement(left_delete, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     assert_eq!(left.phase(), Ok(FlatPhase::Retired));
     let left_closed = left_delete.receipt().unwrap().unwrap();
@@ -1868,7 +1868,7 @@ unsafe fn check_cell_closure(
     assert_eq!(left_delete.receiver().observe(), Ok(None));
     left_delete.acknowledge(left_closed, Fast).unwrap();
     retire_flat(&left_home, left_position, &left_publication);
-    assert_eq!(left_delete.receipt(), Err(flat::Error::Gone));
+    assert_eq!(left_delete.receipt(), Err(hold::Error::Gone));
     assert_eq!(cell_return.observe(), Ok(Some(cell)));
     assert_eq!(
         owner.nest().observe_view(projected_view).unwrap().phase(),
@@ -1990,7 +1990,7 @@ unsafe fn check_cell_closure(
     assert_eq!(returned.allocation, allocation);
     assert_eq!(returned.physical, physical);
     receipt.acknowledge().unwrap();
-    assert_eq!(left_delete.receipt(), Err(flat::Error::Gone));
+    assert_eq!(left_delete.receipt(), Err(hold::Error::Gone));
     assert_eq!(allowance.balance(), Ok(balance));
     metal::boot::treaty::write(
         "PASS closed-cell prepared=1 discovery=1 exact-handoff=1 two-access=1 stale=1 refund=1 flat=1 transfer=1 held-at=1 maintenance=1 holding-replay=1\n",
@@ -2005,7 +2005,7 @@ unsafe fn check_maintenance(
     owner: &mut Custody<'_, '_>,
     flat: &Flat,
     issuer: &FlatIssuer,
-    publication: &Published<flat::FlatObject<()>>,
+    publication: &Published<hold::FlatObject<()>>,
     held: HeldAt,
     object: &Published<CellObject>,
     authority: HoldingAccess<CellPermit>,
@@ -2164,7 +2164,7 @@ unsafe fn check_maintenance(
             &DATA_MAINTENANCE,
             Fast,
         ),
-        Err(MaintenanceError::Flat(flat::Error::Scope)),
+        Err(MaintenanceError::Flat(hold::Error::Scope)),
     );
     let ticket = prepare_flat_maintenance(
         source,
@@ -2178,7 +2178,7 @@ unsafe fn check_maintenance(
     .unwrap();
     assert_eq!(
         begin_flat_maintenance(source, flat, held, ticket, Fast),
-        Err(MaintenanceError::Flat(flat::Error::Conflict))
+        Err(MaintenanceError::Flat(hold::Error::Conflict))
     );
     flat.accept_maintenance(held, ticket, successor, Fast)
         .unwrap();
@@ -2208,7 +2208,7 @@ unsafe fn check_maintenance(
         .unwrap();
     assert_eq!(
         flat.takeover_maintenance(held, round, ticket, successor, Fast),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     original_revoker.revoke().unwrap();
     source.0.release(handle, Fast).unwrap();
@@ -2282,7 +2282,7 @@ unsafe fn check_maintenance(
     );
     assert_eq!(
         flat.open_maintained(held, round, None, ticket, successor, Fast),
-        Err(flat::Error::Cell(material::Error::Access))
+        Err(hold::Error::Cell(material::Error::Access))
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
@@ -2377,7 +2377,7 @@ unsafe fn check_maintenance(
 
 fn release_maintenance_chain(
     supply: &'static PendPool<FlatPermit>,
-    publication: &Published<flat::FlatObject<()>>,
+    publication: &Published<hold::FlatObject<()>>,
     chain: [HoldingAccess<FlatPermit>; 4],
 ) {
     for holding in chain[1..].iter().rev() {
@@ -2543,7 +2543,7 @@ unsafe fn check_copy_and_zero(
             &WRONG_RETURN,
             Fast,
         ),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     staging_flat.begin_delete(staging_delete, Fast).unwrap();
     stage_control.release().unwrap();
@@ -2554,7 +2554,7 @@ unsafe fn check_copy_and_zero(
     assert_eq!(closing_flat.phase(), Ok(FlatPhase::Retiring));
     assert_eq!(
         closing_flat.advance_retirement(closing, Fast),
-        Ok(flat::RetirementProgress::OriginalReturn(staging))
+        Ok(hold::RetirementProgress::OriginalReturn(staging))
     );
     assert_eq!(staging_flat.phase(), Ok(FlatPhase::Retiring));
     assert_eq!(
@@ -2568,11 +2568,11 @@ unsafe fn check_copy_and_zero(
                 Fast,
             )
             .err(),
-        Some(flat::Error::Conflict)
+        Some(hold::Error::Conflict)
     );
     assert_eq!(
         closing_flat.advance_retirement(closing, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     assert!(RIGHT_RETIREMENT.resume().unwrap().is_none());
     flat_authority::root(
@@ -2696,7 +2696,7 @@ unsafe fn check_effects(
     metal::boot::treaty::write("PASS maintenance staging publication\n");
     assert_eq!(
         copy.prepare(flat, source, flat, source, Fast),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     let wrong = CareSlice {
         range: ByteRange::new(ByteOffset::new(32), ByteOffset::new(41)).unwrap(),
@@ -2704,7 +2704,7 @@ unsafe fn check_effects(
     };
     assert_eq!(
         copy.prepare(flat, source, staging_flat, wrong, Fast),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     assert_eq!(copy.observe(), Ok(None));
     assert_eq!(
@@ -2718,7 +2718,7 @@ unsafe fn check_effects(
 
     let canceled = copy.prepare(flat, source, staging_flat, destination, Fast)
         .unwrap();
-    assert_eq!(unsafe { copy.copy(canceled) }, Err(flat::Error::Conflict));
+    assert_eq!(unsafe { copy.copy(canceled) }, Err(hold::Error::Conflict));
     let CareReceiver::Copy(recovered) = flat
         .maintenance_receiver(held, round, canceled[0], Fast)
         .unwrap()
@@ -2750,24 +2750,24 @@ unsafe fn check_effects(
     assert_ne!(saved[0], canceled[0]);
     assert_ne!(saved[1], canceled[1]);
     assert_eq!(copy.observe(), Ok(Some(saved)));
-    assert_eq!(copy.acknowledge(canceled), Err(flat::Error::Scope));
+    assert_eq!(copy.acknowledge(canceled), Err(hold::Error::Scope));
     assert_eq!(
         copy.accept(flat, staging_flat, [saved[1], saved[0]], [source.control, destination.control], Fast),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     copy.accept(flat, staging_flat, saved, [source.control, destination.control], Fast)
     .unwrap();
     assert_eq!(
         copy.finish(flat, staging_flat, saved, Fast),
-        Err(flat::Error::Conflict)
+        Err(hold::Error::Conflict)
     );
     assert_eq!(
         copy.cancel(flat, staging_flat, saved, Fast),
-        Err(flat::Error::Conflict)
+        Err(hold::Error::Conflict)
     );
     assert_eq!(
         flat.open_maintained(held, round, source.after, ticket, control, Fast),
-        Err(flat::Error::Conflict)
+        Err(hold::Error::Conflict)
     );
     assert_eq!(
         staging_flat.open_maintained(
@@ -2778,7 +2778,7 @@ unsafe fn check_effects(
             stage_control,
             Fast,
         ),
-        Err(flat::Error::Conflict)
+        Err(hold::Error::Conflict)
     );
     assert_eq!(ticket.observe(), Ok(CareRequestState::Active(round)));
     assert_eq!(
@@ -2790,7 +2790,7 @@ unsafe fn check_effects(
     for wrong in [saved[1], canceled[0]] {
         assert_eq!(
             flat.maintenance_receiver(held, round, wrong, Fast).err(),
-            Some(flat::Error::Cell(material::Error::Scope))
+            Some(hold::Error::Cell(material::Error::Scope))
         );
     }
     assert!(flat.maintenance_receiver(held, round, saved[0], Fast) == Ok(CareReceiver::Copy(copy)));
@@ -2850,7 +2850,7 @@ unsafe fn check_effects(
                 range: bytes,
                 ..zero_slice
             }, Fast),
-        Err(flat::Error::Cell(material::Error::Scope))
+        Err(hold::Error::Cell(material::Error::Scope))
     );
     let cleared = zero.prepare(flat, zero_slice, Fast).unwrap();
     zero.accept(flat, held, round, cleared, control, Fast)
@@ -2861,7 +2861,7 @@ unsafe fn check_effects(
     zero.acknowledge(cleared).unwrap();
     assert_eq!(
         flat.open_maintained(held, round, Some(cleared), ticket, control, Fast),
-        Err(flat::Error::Cell(material::Error::Access))
+        Err(hold::Error::Cell(material::Error::Access))
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
@@ -2871,7 +2871,7 @@ unsafe fn check_effects(
     );
     assert_eq!(
         flat.open_maintained(held, round, source.after, ticket, control, Fast),
-        Err(flat::Error::Cell(material::Error::Access))
+        Err(hold::Error::Cell(material::Error::Access))
     );
 
     zero_authority.release().unwrap();
@@ -2965,7 +2965,7 @@ unsafe fn check_flat_reuse(
         )
         .unwrap();
     assert_ne!(flat.id(), old_held.flat());
-    assert_eq!(original.flat.phase(), Err(flat::Error::Gone));
+    assert_eq!(original.flat.phase(), Err(hold::Error::Gone));
     assert_eq!(flat.inspect(old_held.start), Ok(None));
     assert_eq!(original.delete.receipt(), Ok(Some(original_closed)));
 
@@ -2973,7 +2973,7 @@ unsafe fn check_flat_reuse(
     assert_eq!(original_return.observe(), Ok(Some(old_cell)));
     assert_eq!(original.delete.receiver().observe(), Ok(None));
     original.delete.acknowledge(original_closed, Fast).unwrap();
-    assert_eq!(original.delete.receipt(), Err(flat::Error::Gone));
+    assert_eq!(original.delete.receipt(), Err(hold::Error::Gone));
     assert_eq!(original_return.observe(), Ok(Some(old_cell)));
     let charged = allowance.balance().unwrap().occupied().get();
     let mut retired = None;
@@ -3017,7 +3017,7 @@ unsafe fn check_flat_reuse(
     );
     assert_eq!(
         hold(&flat, old_held.start, &object, cell, original.hold),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     let held = hold(&flat, old_held.start, &object, cell, new_grant).unwrap();
     original.hold.release().unwrap();
@@ -3043,7 +3043,7 @@ unsafe fn check_flat_reuse(
     );
     assert_eq!(
         release(&flat, old_held, old_cell, release_grant, &STAGING_RETURN),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     release_grant.release().unwrap();
     flat_authority::root(flat_supply, &publication, release_grant.pend_id())
@@ -3051,7 +3051,7 @@ unsafe fn check_flat_reuse(
         .unwrap();
     assert_eq!(
         flat.begin_delete(original.delete, Fast),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     assert_eq!(flat.phase(), Ok(FlatPhase::Living));
     assert_eq!(
@@ -3065,7 +3065,7 @@ unsafe fn check_flat_reuse(
                 Fast
             )
             .err(),
-        Some(flat::Error::Scope)
+        Some(hold::Error::Scope)
     );
     let (control, _) = issuer
         .issue(
@@ -3094,7 +3094,7 @@ unsafe fn check_flat_reuse(
             &REISSUE_MAINTENANCE,
             Fast,
         ),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     let ticket = flat
         .prepare_maintenance(
@@ -3123,7 +3123,7 @@ unsafe fn check_flat_reuse(
     assert_eq!(flat.inspect(held.start), Ok(Some(observed)));
     assert_eq!(WRONG_RETURN.observe(), Ok(None));
     assert_eq!(STAGING_RETURN.reservation(), Ok(Some(cell)));
-    assert_eq!(original.delete.receipt(), Err(flat::Error::Gone));
+    assert_eq!(original.delete.receipt(), Err(hold::Error::Gone));
     assert_eq!(flat.phase(), Ok(FlatPhase::Living));
 
     // Shutting prohibits new holdings, but an existing ordinary Cell
@@ -3155,7 +3155,7 @@ unsafe fn check_flat_reuse(
     assert_eq!(target.inspect(moved.start).unwrap().unwrap().cell, cell);
     assert_eq!(
         flat.advance_retirement(delete, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     let closed = delete.receipt().unwrap().unwrap();
     assert_eq!(closed.flat(), flat.id());

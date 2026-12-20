@@ -17,7 +17,7 @@ use metal::processor::treaty;
 use {
     crate::{
         basis::{
-            flat::RecoveryWindow,
+            hold::RecoveryWindow,
             nest::{DeckPermit, RecoveryAttempt, recovery::fault::FaultTarget},
             pend::{self, HoldingAccess},
             room::{LeaveDestination, Occupancy, Room},

@@ -112,10 +112,10 @@ impl NestStorage {
                 Error::Shut
                 | Error::Gone
                 | Error::Flat(
-                    crate::basis::flat::Error::Scope
-                    | crate::basis::flat::Error::Shut
-                    | crate::basis::flat::Error::Gone
-                    | crate::basis::flat::Error::Pend(
+                    crate::basis::hold::Error::Scope
+                    | crate::basis::hold::Error::Shut
+                    | crate::basis::hold::Error::Gone
+                    | crate::basis::hold::Error::Pend(
                         crate::basis::pend::Error::Revoked | crate::basis::pend::Error::Exhausted,
                     ),
                 ),
@@ -149,7 +149,7 @@ impl super::super::State {
     fn view_source(
         &mut self,
         id: super::super::ViewId,
-    ) -> Result<crate::basis::flat::RecoveryWindow, Error> {
+    ) -> Result<crate::basis::hold::RecoveryWindow, Error> {
         let placement = self.original_view(id)?.placement();
         Ok(self
             .placement_source(placement)?
@@ -183,7 +183,7 @@ impl NestLocator<'static> {
         let (source, ceiling) = (bond.source, bond.ceiling);
         let (range, target) = (map.range, map.target(&state.views));
         let interval = state.span_observation(span)?.range;
-        use crate::basis::{flat, pend};
+        use crate::basis::{hold, pend};
         let extent = source
             .coordinates()
             .locate(interval, range.start())
@@ -198,10 +198,10 @@ impl NestLocator<'static> {
         {
             Ok(()) => Ok(Some(ceiling)),
             Err(
-                flat::Error::Scope
-                | flat::Error::Gone
-                | flat::Error::Shut
-                | flat::Error::Pend(pend::Error::Revoked | pend::Error::Exhausted),
+                hold::Error::Scope
+                | hold::Error::Gone
+                | hold::Error::Shut
+                | hold::Error::Pend(pend::Error::Revoked | pend::Error::Exhausted),
             ) => Ok(None),
             Err(e) => Err(Error::Flat(e)),
         }

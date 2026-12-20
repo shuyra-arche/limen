@@ -7,7 +7,7 @@ use core::sync::atomic::{
 use {
     crate::{
         basis::{
-            flat::Error,
+            hold::Error,
             material::{self, grip},
         },
         utils::sync::treaty::TurnAcquireError,

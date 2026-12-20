@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        flat::{FlatPermit, snapshot::Snapshot},
+        hold::{FlatPermit, snapshot::Snapshot},
         material::CellPermit,
     },
     utils::sync::treaty::{TurnAccess, TurnPlan},
@@ -30,7 +30,7 @@ impl PayloadRef {
         permit: FlatPermit,
         offset: usize,
         length: usize,
-    ) -> Result<crate::basis::flat::HeldAt, Error> {
+    ) -> Result<crate::basis::hold::HeldAt, Error> {
         let range = self.window(offset, length)?;
         let original = self.live(held)?;
         Ok(original.check_select(permit, range)?)

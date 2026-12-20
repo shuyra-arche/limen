@@ -2,7 +2,7 @@
 //! lifetime, independent of the Memo, native leaf and source reservation.
 use crate::{
     basis::{
-        flat::{HeldAt, Publication, RecoveryWindow, data::LocalPublication},
+        hold::{HeldAt, Publication, RecoveryWindow, data::LocalPublication},
         material::{Rights, grip},
         nest::{
             DeckId, DeckPermit, Error, MemoId, NestId, NestStorage, SpanId, ViewId,

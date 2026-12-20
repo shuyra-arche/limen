@@ -6,13 +6,13 @@ mod receiver;
 mod zero;
 
 use crate::basis::{
-    flat::{FlatPermit, HeldAt},
+    hold::{FlatPermit, HeldAt},
     material::{CareId, CellPermit, care::usage::AccessSpec, grip},
     pend::HoldingAccess,
 };
 use metal::model::ByteRange;
 
-pub use crate::basis::flat::maintenance::{
+pub use crate::basis::hold::maintenance::{
     CareControl, CareReceipt, CareRequest, CareRequestId, CareRequestState, CareResult,
     cancel_maintenance_offer,
 };

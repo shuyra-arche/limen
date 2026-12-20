@@ -10,7 +10,7 @@ use {
                 self, CloseProgress, Limits, MessageId, PayloadSlot, Permit, PullKey, PullOutcome,
                 PullSlot, QueueId, Rights,
             },
-            flat::{FlatRetirement, FlatStorage, SlotStorage},
+            hold::{FlatRetirement, FlatStorage, SlotStorage},
             pend::{self, HoldingAccess, HoldingSlot, Pend, RootSupply, initial::Handle},
         },
         cross::{

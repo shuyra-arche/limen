@@ -1,5 +1,5 @@
 //! Recoverable contents restored, accessed, preserved and returned by the native owner.
-#[path = "../../../../basis/flat/native_destination.rs"]
+#[path = "../../../../basis/hold/native_destination.rs"]
 mod flat_home;
 use limen_server::cross::custody::internal::Custody;
 
@@ -12,7 +12,7 @@ use {
                 consent::{ReceiveId, Receiver},
             },
             cell::{CellId}, material::{self, CareId, CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
-            care::{CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice}, flat::{self, ContentConfirmation, ContentEvidenceIssue, ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase, Publication, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotOperation, SlotRequest, SlotResult, SlotStorage, data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec}},
+            care::{CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice}, hold::{self, ContentConfirmation, ContentEvidenceIssue, ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase, Publication, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotOperation, SlotRequest, SlotResult, SlotStorage, data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec}},
             nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
             pend::{
                 self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
@@ -462,10 +462,10 @@ unsafe fn initialize_slots() -> (
 
 struct Stage {
     flat_home: CageOwner,
-    flat_position: &'static ObjectSlot<flat::FlatObject<()>>,
-    publication: Published<flat::FlatObject<()>>,
+    flat_position: &'static ObjectSlot<hold::FlatObject<()>>,
+    publication: Published<hold::FlatObject<()>>,
     flat: Flat,
-    delete: flat::FlatDelete,
+    delete: hold::FlatDelete,
     home: CageOwner,
     cell: CellId,
     allocation: AllocationId,
@@ -632,8 +632,8 @@ unsafe fn prepare_stage(
 struct Recovery {
     home: CageOwner,
     flat: Flat,
-    delete: flat::FlatDelete,
-    recipients: [Receiver<FlatId, flat::RecoveryPermit>; ROLES],
+    delete: hold::FlatDelete,
+    recipients: [Receiver<FlatId, hold::RecoveryPermit>; ROLES],
     receipts: [ReceiveId; RECOVERY_ROLE_COUNT],
     roles: [RecoveryHolding; ROLES],
 }
@@ -642,14 +642,14 @@ struct Recovery {
 fn publish_recovery(
     recovery_slot: &'static FlatStorage,
     recovery_pages: PageCount,
-    supply: &'static PendPool<flat::RecoveryPermit>,
+    supply: &'static PendPool<hold::RecoveryPermit>,
 ) -> Recovery {
     let granule = PageSize::new(PAGE).unwrap();
     static RECOVERY_HOME: limen_server::basis::cage::CageStorage =
         limen_server::basis::cage::CageStorage::new();
     static mut ROOTS: limen_server::basis::cage::ObjectRoots<{ RECOVERY_ROLE_COUNT + 4 }> =
         limen_server::basis::cage::ObjectRoots::new();
-    static OBJECT: limen_server::basis::cage::ObjectSlot<flat::RecoverableObject> =
+    static OBJECT: limen_server::basis::cage::ObjectSlot<hold::RecoverableObject> =
         limen_server::basis::cage::ObjectSlot::with_roots(unsafe { &mut *(&raw mut ROOTS) });
     let home = RECOVERY_HOME.create().unwrap();
     let pending = recovery_slot
@@ -965,7 +965,7 @@ pub(crate) unsafe fn check(
                 Rights::READ,
                 Fast
             ),
-            Err(NestError::Flat(flat::Error::Scope))
+            Err(NestError::Flat(hold::Error::Scope))
         );
         let bound = owner
             .reserve_recoverable_span(
@@ -985,7 +985,7 @@ pub(crate) unsafe fn check(
                 Rights::READ,
                 Fast
             ),
-            Err(NestError::Flat(flat::Error::Capacity))
+            Err(NestError::Flat(hold::Error::Capacity))
         );
         if let Some(prior) = old_source {
             assert_ne!(prior, bound);
@@ -1046,7 +1046,7 @@ pub(crate) unsafe fn check(
                         Fast,
                     )
                 },
-                Err(limen_server::basis::nest::Error::Flat(flat::Error::Scope))
+                Err(limen_server::basis::nest::Error::Flat(hold::Error::Scope))
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
             assert_eq!(
@@ -1317,7 +1317,7 @@ pub(crate) unsafe fn check(
                         Fast,
                     )
                 },
-                Err(limen_server::basis::nest::Error::Flat(flat::Error::Pend(_)))
+                Err(limen_server::basis::nest::Error::Flat(hold::Error::Pend(_)))
             ));
             assert_eq!(
                 owner.nest().locate(owner.id()).memo_at(
@@ -1437,7 +1437,7 @@ pub(crate) unsafe fn check(
             recipients[0].acknowledge(receipts[0]).unwrap();
             assert_eq!(
                 flat.inspect_content(&authority, preserve.decision, Fast),
-                Err(flat::Error::Pend(pend::Error::Receiver))
+                Err(hold::Error::Pend(pend::Error::Receiver))
             );
         }
         let preserved_decision = flat
@@ -1502,7 +1502,7 @@ pub(crate) unsafe fn check(
     flat.begin_delete(delete, Fast).unwrap();
     assert_eq!(
         flat.advance_retirement(delete, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     assert_eq!(flat.phase(), Ok(Phase::Retired));
     delete
@@ -1537,7 +1537,7 @@ pub(crate) unsafe fn check(
     stage.begin_delete(stage_delete, Fast).unwrap();
     assert_eq!(
         stage.advance_retirement(stage_delete, Fast),
-        Ok(flat::RetirementProgress::OriginalReturn(stage_cell))
+        Ok(hold::RetirementProgress::OriginalReturn(stage_cell))
     );
     assert_eq!(stage_delete.receiver().observe(), Ok(None));
     unsafe {
@@ -1550,7 +1550,7 @@ pub(crate) unsafe fn check(
     };
     assert_eq!(
         stage.advance_retirement(stage_delete, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     stage_delete
         .acknowledge(stage_delete.receipt().unwrap().unwrap(), Fast)

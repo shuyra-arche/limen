@@ -226,11 +226,11 @@ pub fn attach_native_switch(
 pub use limen_server::basis::material::table::Usage;
 
 #[cfg(contract = "flat-holding-plan")]
-pub fn expose_slot_plan(_: limen_server::basis::flat::slot::reference::SlotPlan) {}
+pub fn expose_slot_plan(_: limen_server::basis::hold::slot::reference::SlotPlan) {}
 
 #[cfg(contract = "history-cursor-construction")]
 pub fn forge_history_cursor(
-    original: limen_server::basis::flat::ContentHistoryCursor,
-) -> limen_server::basis::flat::ContentHistoryCursor {
-    limen_server::basis::flat::ContentHistoryCursor { next: 0, ..original }
+    original: limen_server::basis::hold::ContentHistoryCursor,
+) -> limen_server::basis::hold::ContentHistoryCursor {
+    limen_server::basis::hold::ContentHistoryCursor { next: 0, ..original }
 }

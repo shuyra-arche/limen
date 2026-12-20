@@ -1,7 +1,7 @@
 //! Obligations held by an observer of an exact Flat request receipt.
 
 use crate::{
-    basis::{care::CareRequestId, flat::SlotRequestId, sign::WaitOutcome},
+    basis::{care::CareRequestId, hold::SlotRequestId, sign::WaitOutcome},
     utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 

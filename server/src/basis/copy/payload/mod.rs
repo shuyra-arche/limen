@@ -10,7 +10,7 @@ pub(in crate::basis) use delivery::PrivateSeal;
 use crate::basis::copy::Publication;
 use crate::{
     basis::{
-        flat::{
+        hold::{
             FlatPermit, FlatRetirement, FlatStorage,
             snapshot::{Placement, Snapshot},
         },
@@ -256,8 +256,8 @@ impl From<crate::basis::material::Error> for Error {
     }
 }
 
-impl From<crate::basis::flat::Error> for Error {
-    fn from(error: crate::basis::flat::Error) -> Self {
+impl From<crate::basis::hold::Error> for Error {
+    fn from(error: crate::basis::hold::Error) -> Self {
         Self::Flat(error)
     }
 }

@@ -5,7 +5,7 @@ use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
         material::CellPermit,
-        flat::FlatPermit,
+        hold::FlatPermit,
         pend::{EdgeMaterial, Pend, PendPool, RecordCursor, RetirementProgress},
     },
     entry::boot::Boot,

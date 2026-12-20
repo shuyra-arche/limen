@@ -3,7 +3,7 @@
 use {
     crate::{
         basis::{
-            flat,
+            hold,
             material::{
                 self,
                 table::{MaterialError, TableError},
@@ -49,7 +49,7 @@ pub enum Error {
     Switch(SwitchError),
     External(ExternalError),
     Cell(material::Error),
-    Flat(flat::Error),
+    Flat(hold::Error),
     Pend(pend::Error),
     Busy,
     Capacity,

@@ -3,7 +3,7 @@ use super::Error;
 use crate::{
     basis::{
         cage::PayloadResult,
-        flat::{FlatPermit, HeldAt},
+        hold::{FlatPermit, HeldAt},
         material::CellPermit,
         pend,
     },

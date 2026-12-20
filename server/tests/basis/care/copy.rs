@@ -18,7 +18,7 @@ impl super::Flat {
     /// found through the Slot, both before and after mapping adoption.
     pub(crate) fn check_copy_participant(
         &self,
-        slot: crate::basis::flat::HeldAt,
+        slot: crate::basis::hold::HeldAt,
         round: super::CareId,
         id: grip::Id,
         original: &'static CareCopy,

@@ -4,7 +4,7 @@
 #![test_runner(harness)]
 #![reexport_test_harness_main = "collected"]
 
-#[path = "../../../server/tests/basis/flat/conversion_capacity.rs"]
+#[path = "../../../server/tests/basis/hold/conversion_capacity.rs"]
 mod native;
 
 guest::entry! {

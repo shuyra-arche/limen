@@ -36,7 +36,7 @@ mod cell_supply;
 mod pend_supply;
 #[path = "../../../../basis/pend/records.rs"]
 mod records;
-use limen_server::basis::flat::FlatPermit;
+use limen_server::basis::hold::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
 static mut DECK_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();

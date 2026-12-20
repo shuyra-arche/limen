@@ -2,63 +2,63 @@
 //! Compiled by the existing boot and resource compiler fixture.
 #[cfg(contract = "basis-room-roles")]
 use limen_server::basis::room;
-use limen_server::basis::{cage, care, cell, copy, flat, material, nest, sign, unit};
+use limen_server::basis::{cage, care, cell, copy, hold, material, nest, sign, unit};
 pub fn declaration(
-    offer: flat::ContentEvidenceOffer,
-) -> Result<(flat::FlatId, flat::data::Spec), limen_server::basis::pend::Error> {
+    offer: hold::ContentEvidenceOffer,
+) -> Result<(hold::FlatId, hold::data::Spec), limen_server::basis::pend::Error> {
     offer.terms(0)
 }
 
 #[cfg(contract = "basis-evidence-authority")]
 pub fn sign_own_declaration(
-    issuer: &flat::ContentEvidenceIssuer,
-    original: flat::FlatId,
-    spec: flat::data::Spec,
+    issuer: &hold::ContentEvidenceIssuer,
+    original: hold::FlatId,
+    spec: hold::data::Spec,
 ) {
     let _ = issuer.offer(original, [spec], ());
-    let _ = flat::ContentEvidenceIssuer::begin_offer_locked::<flat::RecoverableObject>;
+    let _ = hold::ContentEvidenceIssuer::begin_offer_locked::<hold::RecoverableObject>;
 }
 
 #[cfg(contract = "basis-evidence-terms")]
-pub fn treat_declaration_as_evidence(spec: flat::data::Spec) {
-    let _: flat::data::Evidence = spec;
-    let _: flat::ContentEvidenceConsent = spec;
-    let _: flat::ContentEvidenceOffer = spec;
+pub fn treat_declaration_as_evidence(spec: hold::data::Spec) {
+    let _: hold::data::Evidence = spec;
+    let _: hold::ContentEvidenceConsent = spec;
+    let _: hold::ContentEvidenceOffer = spec;
 }
 
-pub static CONVERSION: flat::FlatConversion = flat::FlatConversion::new();
-pub static CONTENT: flat::ContentConfirmation = flat::ContentConfirmation::new();
+pub static CONVERSION: hold::FlatConversion = hold::FlatConversion::new();
+pub static CONTENT: hold::ContentConfirmation = hold::ContentConfirmation::new();
 
 #[cfg(contract = "basis-receipt-kinds")]
 pub fn exchange_receipts(
-    conversion: flat::FlatConversion,
-    wider: flat::FlatConversion<32>,
-    content: flat::ContentConfirmation,
+    conversion: hold::FlatConversion,
+    wider: hold::FlatConversion<32>,
+    content: hold::ContentConfirmation,
 ) {
-    let _: flat::FlatConversion = content;
-    let _: flat::ContentConfirmation = conversion;
-    let _: flat::FlatConversion<32> = conversion;
-    let _: flat::FlatConversion = wider;
+    let _: hold::FlatConversion = content;
+    let _: hold::ContentConfirmation = conversion;
+    let _: hold::FlatConversion<32> = conversion;
+    let _: hold::FlatConversion = wider;
 }
 
 #[cfg(contract = "basis-receipt-fields")]
-pub fn open_receipts(conversion: flat::FlatConversion, content: flat::ContentConfirmation) {
+pub fn open_receipts(conversion: hold::FlatConversion, content: hold::ContentConfirmation) {
     let _ = conversion.state;
     let _ = content.state;
 }
 
 #[cfg(contract = "basis-receipt-access")]
-pub fn edit_receipts(conversion: flat::FlatConversion, content: flat::ContentConfirmation) {
+pub fn edit_receipts(conversion: hold::FlatConversion, content: hold::ContentConfirmation) {
     let _ = conversion.inspect(|_| ());
     let _ = content.inspect(|_| ());
-    let _ = conversion.acknowledge_if(flat::Error::Scope, |_| true);
-    let _ = content.acknowledge_if(flat::Error::Gone, |_| true);
+    let _ = conversion.acknowledge_if(hold::Error::Scope, |_| true);
+    let _ = content.acknowledge_if(hold::Error::Gone, |_| true);
 }
 
 pub static CARE: care::CareRequest = care::CareRequest::new();
-pub static SLOT: flat::SlotRequest = flat::SlotRequest::new();
+pub static SLOT: hold::SlotRequest = hold::SlotRequest::new();
 
-pub fn read(slot: flat::SlotRequestId, care: care::CareRequestId) {
+pub fn read(slot: hold::SlotRequestId, care: care::CareRequestId) {
     let _ = slot.receipt();
     let _ = care.observe();
     let _ = care.takeover_recorded();
@@ -82,21 +82,21 @@ pub fn manage_as_issuer(
     queue: cage::Published<copy::QueueOwner<2>>,
     fault: cage::Published<nest::delivery::Owner>,
     control: cage::Published<material::direct::ControlOwner>,
-    flat: cage::Published<flat::FlatObject>,
+    flat: cage::Published<hold::FlatObject>,
 ) {
     let _: unit::PublishedUnit = unit;
     let _: copy::PublishedQueue<2> = queue;
     let _: nest::delivery::PublishedQueue = fault;
     let _: material::direct::PublishedControl = control;
-    let _: flat::FlatIssuer = flat;
+    let _: hold::FlatIssuer = flat;
 }
 
 #[cfg(contract = "basis-unsealed")]
 pub fn forge_issuer(
     unit: cage::Published<unit::UnitCustody>,
     queue: &copy::PublishedQueue<2>,
-    flat: cage::Published<flat::FlatObject>,
-    issuer: &flat::FlatIssuer,
+    flat: cage::Published<hold::FlatObject>,
+    issuer: &hold::FlatIssuer,
 ) {
     let _ = unit.into_issuer((), ());
     let _ = flat.root_issuer((), ());
@@ -106,37 +106,37 @@ pub fn forge_issuer(
 }
 
 #[cfg(contract = "basis-issuer-move")]
-pub fn duplicate_issuer(flat: flat::FlatIssuer, unit: unit::PublishedUnit) {
+pub fn duplicate_issuer(flat: hold::FlatIssuer, unit: unit::PublishedUnit) {
     let _ = (flat, flat);
     let _ = (unit, unit);
 }
 
 #[cfg(contract = "basis-position-roles")]
 pub fn swap_positions(
-    flat: flat::FlatId,
-    decision: flat::data::DecisionId,
-    slot: flat::SlotRequestId,
+    flat: hold::FlatId,
+    decision: hold::data::DecisionId,
+    slot: hold::SlotRequestId,
     nest: nest::NestId,
     deck: nest::DeckId,
 ) {
-    let _: flat::data::DecisionId = flat;
-    let _: flat::data::DecisionId = slot;
-    let _: flat::FlatId = decision;
+    let _: hold::data::DecisionId = flat;
+    let _: hold::data::DecisionId = slot;
+    let _: hold::FlatId = decision;
     let _: nest::DeckId = nest;
     let _: nest::NestId = deck;
 }
 
 #[cfg(contract = "basis-position-keys")]
-pub fn detach_positions(decision: flat::data::DecisionId, nest: nest::NestId) {
+pub fn detach_positions(decision: hold::data::DecisionId, nest: nest::NestId) {
     let _ = decision.0;
     let _ = nest.0;
 }
 
 #[cfg(contract = "basis-position-issuers")]
-pub fn split_positions(decision: flat::data::DecisionId, nest: nest::NestId) {
+pub fn split_positions(decision: hold::data::DecisionId, nest: nest::NestId) {
     let _ = decision.key();
     let _ = decision.local();
-    let _ = flat::data::DecisionId::issued;
+    let _ = hold::data::DecisionId::issued;
     let _ = nest.storage();
     let _ = nest.generation();
 }
@@ -210,11 +210,11 @@ pub fn forge_observation(observation: nest::ViewObservation) {
 }
 
 pub fn discovery(
-    history: flat::ContentHistoryDiscovery,
+    history: hold::ContentHistoryDiscovery,
     access: material::grip::Step,
-    record: limen_server::basis::pend::RecordDiscovery<flat::FlatPermit>,
+    record: limen_server::basis::pend::RecordDiscovery<hold::FlatPermit>,
 ) {
-    if let flat::ContentHistoryDiscovery::Found(decision) = history {
+    if let hold::ContentHistoryDiscovery::Found(decision) = history {
         let _ = decision.id;
     }
     if let material::grip::Step::Found((consumer, id)) = access {
@@ -248,35 +248,35 @@ pub fn exchange_grip(id: material::grip::Id, cell: cell::CellId) {
 
 #[cfg(contract = "basis-discovery")]
 pub fn exchange_discovery(
-    history: flat::ContentHistoryDiscovery,
+    history: hold::ContentHistoryDiscovery,
     access: material::grip::Step,
-    record: limen_server::basis::pend::RecordDiscovery<flat::FlatPermit>,
+    record: limen_server::basis::pend::RecordDiscovery<hold::FlatPermit>,
 ) {
-    let _: flat::ContentHistoryDiscovery = access;
+    let _: hold::ContentHistoryDiscovery = access;
     let _: material::grip::Step = history;
     let _: material::grip::Step = record;
 }
 
 #[cfg(contract = "basis-cursor")]
-pub fn skip_history(mut cursor: flat::ContentHistoryCursor) {
+pub fn skip_history(mut cursor: hold::ContentHistoryCursor) {
     cursor.advance();
     let _ = cursor.position();
 }
 
 #[cfg(contract = "basis-ticket")]
-pub fn interchange(slot: flat::SlotRequestId, care: care::CareRequestId) {
-    let _: flat::SlotRequestId = care;
+pub fn interchange(slot: hold::SlotRequestId, care: care::CareRequestId) {
+    let _: hold::SlotRequestId = care;
     let _: care::CareRequestId = slot;
 }
 
 #[cfg(contract = "basis-action")]
-pub fn wrong_action(slot: flat::SlotRequestId, care: care::CareRequestId) {
+pub fn wrong_action(slot: hold::SlotRequestId, care: care::CareRequestId) {
     let _ = care.cancel();
     let _ = slot.takeover_recorded();
 }
 
 #[cfg(contract = "basis-request")]
-pub fn request_state(care: care::CareRequestId, slot: &flat::FlatStorage) {
+pub fn request_state(care: care::CareRequestId, slot: &hold::FlatStorage) {
     let _ = &SLOT.state;
     let _ = &CARE.state;
     let _ = &slot.state;
@@ -284,17 +284,17 @@ pub fn request_state(care: care::CareRequestId, slot: &flat::FlatStorage) {
 }
 
 #[cfg(contract = "basis-issuer")]
-pub fn original_issuer(slot: flat::SlotRequestId, care: care::CareRequestId) {
-    let _ = flat::FlatId::at;
-    let _ = flat::SlotRequestId::at;
+pub fn original_issuer(slot: hold::SlotRequestId, care: care::CareRequestId) {
+    let _ = hold::FlatId::at;
+    let _ = hold::SlotRequestId::at;
     let _ = care::CareRequestId::at;
     let _ = slot.storage();
     let _ = care.generation();
 }
 
 pub const CELL: material::grip::Pool<1> = material::grip::Pool::new();
-pub const DECISIONS: flat::ContentStorage<1> = flat::ContentStorage::new();
-pub const SLOTS: flat::SlotStorage<1> = flat::SlotStorage::new();
+pub const DECISIONS: hold::ContentStorage<1> = hold::ContentStorage::new();
+pub const SLOTS: hold::SlotStorage<1> = hold::SlotStorage::new();
 pub const SPANS: nest::SpanStorage<1> = nest::SpanStorage::new();
 pub const MEMOS: nest::MemoStorage<1> = nest::MemoStorage::new();
 pub const VIEWS: nest::ViewStorage<1> = nest::ViewStorage::new();
@@ -314,15 +314,15 @@ pub const INSPECTIONS: unit::InspectionStorage<1> = unit::InspectionStorage::new
 pub const OBSERVERS: unit::ObserverStorage<1> = unit::ObserverStorage::new();
 pub static ZERO: care::CareZero = care::CareZero::new();
 pub static COPY: care::CareCopy = care::CareCopy::new();
-pub fn claim(target: &'static flat::RecoveryReceiver) -> Result<flat::FlatRetirement, flat::Error> {
-    let owner = flat::FlatRetirement::with_recovery(target)?;
+pub fn claim(target: &'static hold::RecoveryReceiver) -> Result<hold::FlatRetirement, hold::Error> {
+    let owner = hold::FlatRetirement::with_recovery(target)?;
     let _ = owner.delete_receiver();
     Ok(owner)
 }
 #[cfg(contract = "basis-wrong-storage")]
 pub fn mixed_storage() {
     let _: nest::SpanStorage<1> = MEMOS;
-    let _: flat::SlotStorage<1> = SPANS;
+    let _: hold::SlotStorage<1> = SPANS;
     let _: nest::MemberStorage<1> = DECKS;
     let _: material::grip::Pool<1> = DECISIONS;
     let _: nest::ViewStorage<1> = MEMBERS;
@@ -346,33 +346,33 @@ pub fn read_private_positions() {
     let _ = &COPY.position;
 }
 #[cfg(contract = "basis-table")]
-pub fn create_table(mut s: flat::ContentStorage<1>, mut v: nest::ViewStorage<1>) {
+pub fn create_table(mut s: hold::ContentStorage<1>, mut v: nest::ViewStorage<1>) {
     let _ = s.table(());
     let _ = v.table(());
 }
 #[cfg(contract = "basis-grant")]
-pub fn use_delete_as_a_grant(receiver: &flat::RecoveryDeleteReceiver) {
+pub fn use_delete_as_a_grant(receiver: &hold::RecoveryDeleteReceiver) {
     let _ = receiver.read();
     let _ = receiver.release();
     let _ = receiver.acknowledge();
 }
 
 pub fn take_returned(
-    recovered: flat::RecoverableObject,
-    ordinary: flat::FlatObject,
-) -> [(flat::Flat, flat::FlatDelete); 2] {
+    recovered: hold::RecoverableObject,
+    ordinary: hold::FlatObject,
+) -> [(hold::Flat, hold::FlatDelete); 2] {
     [recovered.into_parts(), ordinary.into_parts()]
 }
 
 #[cfg(contract = "basis-returned")]
-pub fn exchange_roles(recovered: flat::RecoverableObject, ordinary: flat::FlatObject) {
-    let _: flat::FlatObject = recovered;
-    let _: flat::RecoverableObject = ordinary;
+pub fn exchange_roles(recovered: hold::RecoverableObject, ordinary: hold::FlatObject) {
+    let _: hold::FlatObject = recovered;
+    let _: hold::RecoverableObject = ordinary;
 }
 
 #[cfg(contract = "basis-republish")]
 pub fn bypass_group() {
-    let _ = flat::RecoverableObject::publish_in;
+    let _ = hold::RecoverableObject::publish_in;
 }
 
 pub fn original_fault(
@@ -480,15 +480,15 @@ pub fn substitute_terms(copy: cage::CopyReceive) {
 
 #[cfg(contract = "basis-group-roles")]
 pub fn exchange_group_roles(
-    offer: flat::RecoveryOffer,
-    consent: flat::RecoveryConsent,
+    offer: hold::RecoveryOffer,
+    consent: hold::RecoveryConsent,
     issuer: cage::consent::IssueId,
     receipt: cage::consent::ReceiveId,
 ) {
     let _: cage::consent::IssueId = receipt;
     let _: cage::consent::ReceiveId = issuer;
-    let _: flat::RecoveryConsent = offer;
-    let _: flat::RecoveryOffer = consent;
+    let _: hold::RecoveryConsent = offer;
+    let _: hold::RecoveryOffer = consent;
 }
 
 #[cfg(contract = "basis-fault-roles")]

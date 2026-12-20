@@ -76,7 +76,7 @@ pub(super) fn start(
     observer: Permit,
     peer: (DeckId, Permit),
     reserve: pend::HoldingAccess<NestReserve>,
-    window: &flat::RecoveryWindow,
+    window: &hold::RecoveryWindow,
     fill: &recovery_fill::Fill<'_>,
     held: HeldAt,
     publication: Publication,

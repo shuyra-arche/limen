@@ -22,7 +22,7 @@ impl<Permit, S: sealed::Seal<Permit>> Seal<Permit> for S {}
 impl sealed::Seal<super::cage::CageId> for super::cage::DeriveSeal {}
 impl sealed::Seal<super::material::CellPermit> for super::material::DeriveSeal {}
 impl sealed::Seal<super::copy::Permit> for super::copy::DeriveSeal {}
-impl sealed::Seal<super::flat::FlatPermit> for super::flat::DeriveSeal {}
+impl sealed::Seal<super::hold::FlatPermit> for super::hold::DeriveSeal {}
 impl sealed::Seal<super::nest::NestReserve> for super::nest::DeriveSeal {}
 impl sealed::Seal<super::nest::DeckPermit> for super::nest::DeckDeriveSeal {}
 impl sealed::Seal<super::pend::ShutPermit> for super::pend::DeriveSeal {}
@@ -43,7 +43,7 @@ impl sealed::Issue<super::cage::CageId> for super::cage::IssueSeal {}
 impl sealed::Issue<super::material::CellPermit> for super::material::IssueSeal {}
 impl sealed::Issue<super::material::direct::Permit> for super::material::direct::IssueSeal {}
 impl sealed::Issue<super::copy::Permit> for super::copy::IssueSeal {}
-impl sealed::Issue<super::flat::FlatPermit> for super::flat::IssueSeal {}
+impl sealed::Issue<super::hold::FlatPermit> for super::hold::IssueSeal {}
 impl sealed::Issue<super::nest::NestReserve> for super::nest::IssueSeal {}
 impl sealed::Issue<super::nest::DeckPermit> for super::nest::DeckIssueSeal {}
 impl sealed::Issue<super::pend::ShutPermit> for super::pend::IssueSeal {}
@@ -83,8 +83,8 @@ impl sealed::Founding<super::unit::UnitCustody, super::unit::UnitPermit>
     for super::unit::founding::FoundingSeal
 {
 }
-impl sealed::Founding<super::flat::RecoverableObject, super::flat::RecoveryPermit>
-    for super::flat::FoundingSeal
+impl sealed::Founding<super::hold::RecoverableObject, super::hold::RecoveryPermit>
+    for super::hold::FoundingSeal
 {
 }
 
@@ -99,12 +99,12 @@ impl sealed::Receive for super::cage::consent::ReceiveSeal {}
 pub(super) trait RevokeReceived: sealed::RevokeReceived {}
 impl<S: sealed::RevokeReceived> RevokeReceived for S {}
 impl sealed::RevokeReceived for super::cage::consent::ReceiveSeal {}
-impl sealed::Issue<super::flat::data::Spec> for super::flat::EvidenceIssueSeal {}
+impl sealed::Issue<super::hold::data::Spec> for super::hold::EvidenceIssueSeal {}
 
 // Private roots belong to the exact owner retaining their retirement duty.
 pub(super) trait Private<Permit>: sealed::Private<Permit> {}
 impl<Permit, S: sealed::Private<Permit>> Private<Permit> for S {}
-impl sealed::Private<super::flat::FlatPermit> for super::copy::PrivateSeal {}
+impl sealed::Private<super::hold::FlatPermit> for super::copy::PrivateSeal {}
 impl sealed::Private<super::material::CellPermit> for super::copy::PrivateSeal {}
 
 // Copy's two-root Payload is one distinct receiving contract.

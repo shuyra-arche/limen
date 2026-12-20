@@ -5,7 +5,7 @@ use {
     crate::{
         basis::{
             cage::{Delivery, LocalHandle},
-            flat::RecoveryWindow,
+            hold::RecoveryWindow,
             material::table::CellPage,
             nest::{DeckId, Error, NestReserve, Qualification},
             pend::{
@@ -307,7 +307,7 @@ impl super::Custody<'_, '_> {
 /// Progress the original binding from its Flat-side record. The identity
 /// does not authorize new recovery or access to the protected contents.
 pub fn settle_flat_recovery_source(
-    flat: &crate::basis::flat::Flat,
+    flat: &crate::basis::hold::Flat,
     span: SpanId,
     mode: TurnMode,
 ) -> Result<(), Error> {

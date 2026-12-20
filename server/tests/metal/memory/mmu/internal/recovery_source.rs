@@ -6,7 +6,7 @@ use limen_server::cross::custody::internal::{Custody, settle_flat_recovery_sourc
 
 struct Funding {
     home: CageStorage,
-    object: MaybeUninit<ObjectSlot<flat::RecoverableObject>>,
+    object: MaybeUninit<ObjectSlot<hold::RecoverableObject>>,
     roots: ObjectRoots<RECOVERY_ROLE_COUNT>,
     issue: RecoveryIssue,
     roles: [RecoveryReceiver; ROLES],
@@ -37,7 +37,7 @@ impl Funding {
 pub(super) fn closures(
     owner: &mut Custody<'_, '_>,
     address: u64,
-    supply: &'static PendPool<flat::RecoveryPermit>,
+    supply: &'static PendPool<hold::RecoveryPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
 ) {
     static mut FUNDING: [Funding; 3] = [const { Funding::new() }; 3];
@@ -161,7 +161,7 @@ pub(super) fn closures(
             flat.begin_delete(retirement, Fast).unwrap();
             assert_eq!(
                 flat.advance_retirement(retirement, Fast),
-                Err(flat::Error::Conflict)
+                Err(hold::Error::Conflict)
             );
         }
         assert_eq!(flat.recovery_span(), Ok(Some(span)));
@@ -189,7 +189,7 @@ pub(super) fn closures(
         flat.begin_delete(retirement, Fast).unwrap();
         assert_eq!(
             flat.advance_retirement(retirement, Fast),
-            Ok(flat::RetirementProgress::Retired)
+            Ok(hold::RetirementProgress::Retired)
         );
         retirement
             .acknowledge(retirement.receipt().unwrap().unwrap(), Fast)

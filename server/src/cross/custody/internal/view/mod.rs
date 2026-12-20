@@ -9,7 +9,7 @@ use metal::model::{InternalAddress, PhysicalRange};
 use {
     crate::{
         basis::{
-            flat::RecoveryWindow,
+            hold::RecoveryWindow,
             material::{
                 self, Rights, grip,
                 table::{CellPage, TableError},

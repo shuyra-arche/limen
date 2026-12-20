@@ -1,0 +1,445 @@
+//! Original SlotRecord lookup, joint protection and ordinary disposition.
+
+use core::ptr;
+
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{ByteRange, PhysicalRange},
+};
+
+use super::{
+    Error, Flat, FlatId, FlatPermit, FlatRight, SlotOperation, SlotRequestId, SlotResult,
+    TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
+    data::{Data, Publication},
+    maintenance::CareBinding,
+};
+use crate::basis::{
+    cage::Published,
+    cell::CellId,
+    material::{CellLocator, CellObject, CellPermit, CellReturn, Disposition, PrivateCell, grip},
+    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
+};
+
+use crate::utils::identity::treaty::Key;
+
+pub(super) mod index;
+pub(super) mod reference;
+pub(super) mod request;
+use reference::SlotPlan;
+
+pub type HeldAt = crate::basis::flat::HeldAt<FlatId>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SlotObservation<Slot = HeldAt> {
+    pub held: Slot,
+    pub range: PageRange,
+    pub cell: CellId,
+    pub physical: PhysicalRange,
+}
+
+impl SlotObservation<Key<()>> {
+    /// A completed conversion shares the Flat across all its Slots. The
+    /// inserted range supplies the start for the public projection.
+    pub(super) fn observe(self, flat: FlatId) -> SlotObservation {
+        SlotObservation {
+            held: HeldAt::at(flat, (self.range.start(), self.held)),
+            range: self.range,
+            cell: self.cell,
+            physical: self.physical,
+        }
+    }
+}
+
+// Only the instance selects ordinary or recoverable admission. The
+// original Slot owns the actual Care, publication and pending decision.
+// Idle ordinary Slots and new Candidates both start without a publication.
+pub struct SlotRecord {
+    pub(super) range: PageRange,
+    pub(super) cell: Disposition,
+    care: Option<CareBinding>,
+    data: Data,
+}
+
+impl SlotRecord {
+    pub(super) fn care(&self) -> Option<CareBinding> {
+        self.care
+    }
+
+    pub(super) fn care_mut(&mut self) -> Option<&mut CareBinding> {
+        self.care.as_mut()
+    }
+
+    // A content operation needs both the original source's directory
+    // and a live Care. An idle Resident cannot prepare a decision.
+    pub(super) fn data(&self) -> Option<&Data> {
+        self.care.as_ref().map(|_| &self.data)
+    }
+
+    pub(super) fn data_mut(&mut self) -> Option<&mut Data> {
+        self.care.as_ref().map(|_| &mut self.data)
+    }
+
+    pub(super) fn publication(&self, flat: FlatId) -> Option<Publication> {
+        self.data.publication(flat)
+    }
+
+    pub(super) fn bind_care(&mut self, request: super::CareRequestId) {
+        assert!(self.care.is_none() && !self.data.has_pending());
+        self.care = Some(CareBinding::new(request));
+    }
+}
+
+impl super::State {
+    pub(super) fn reopen(&mut self, at: HeldAt) -> CareBinding {
+        let recoverable = self.recoverable().expect("original Flat");
+        let slot = self.original_mut(at).expect("preflighted Slot");
+        assert!(!slot.data.has_pending());
+        assert_eq!(slot.publication(at.flat()).is_some(), recoverable);
+        slot.care.take().expect("original Care")
+    }
+
+    pub(in crate::basis::hold) fn publish_replacement(
+        &mut self,
+        turn: super::TurnScope<'_>,
+        range: PageRange,
+        cell: Disposition,
+    ) -> SlotObservation<Key<()>> {
+        let insertion = self
+            .prepare(turn, range)
+            .expect("preflighted replacement coverage");
+        let (id, physical) = (cell.id(), cell.physical());
+        SlotObservation {
+            held: self.publish(turn, insertion, cell).local().1,
+            range,
+            cell: id,
+            physical,
+        }
+    }
+}
+
+impl Flat {
+    pub(crate) fn prepare_slot(&self, expected: HeldAt) -> Result<SlotPlan, Error> {
+        if expected.flat() != self.id {
+            return Err(Error::Scope);
+        }
+        expected.discover()
+    }
+
+    pub(in crate::basis::hold) fn range(
+        &self,
+        at: PageOffset,
+        cell: CellLocator,
+    ) -> Result<PageRange, Error> {
+        self.layout
+            .place(at, cell.physical().length())
+            .ok_or(Error::Scope)
+    }
+
+    pub(in crate::basis::hold) fn reference(&self, expected: HeldAt) -> Result<CellLocator, Error> {
+        Ok(self.prepare_slot(expected)?.reference())
+    }
+
+    pub fn inspect(&self, at: PageOffset) -> Result<Option<SlotObservation>, Error> {
+        if !self.layout.contains(at) {
+            return Err(Error::Scope);
+        }
+        self.id.storage().state.acquire(|state| {
+            state.check_instance(self.id)?;
+            Ok(state.containing(at))
+        })?
+    }
+
+    /// Move a private Cell into a real SlotRecord, without installing a byte
+    /// grant or acquiring another owner. Failure retains the original input;
+    /// replay uses the historical receipt and does not need the consumed Cell.
+    pub fn hold_private(
+        &self,
+        at: PageOffset,
+        source: &mut Option<PrivateCell>,
+        id: CellId,
+        hold: HoldingAccess<FlatPermit>,
+        ticket: SlotRequestId,
+        mode: TurnMode,
+    ) -> Result<HeldAt, Error> {
+        let input = SlotOperation::hold_private(self.id, at, hold.reference(), id);
+        let result = ticket.attempt(input, || {
+            let private = source.as_ref().ok_or(Error::Gone)?;
+            if private.id() != id {
+                return Err(Error::Scope);
+            }
+            let cell = private.reference();
+            let range = self.range(at, cell)?;
+            // Flat, physical Cell, request and the original HOLD path.
+            let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
+            let mut pins = [const { None }; HOLDING_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
+            self.id.storage().plan(&mut plan);
+            cell.slot().plan(&mut plan);
+            hold.plan(&mut plan)?;
+            ticket.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                if let Some(result) = ticket.check(held, input)? {
+                    return Ok(result);
+                }
+                hold.resolve(held)?
+                    .verify_range(self.id, range, FlatRight::Hold)?;
+                let turn = super::TurnScope::new(held);
+                let position = self.locked(held)?.prepare(turn, range)?;
+                cell.check_open(held)?;
+                let disposition = source
+                    .take()
+                    .expect("preflighted private Cell")
+                    .into_disposition();
+                let state = self.locked(held).expect("validated target Flat");
+                let result = SlotResult::Held(state.publish(turn, position, disposition));
+                ticket.finish(held, input, result);
+                Ok(result)
+            })?
+        })?;
+        let SlotResult::Held(held) = result else {
+            unreachable!("slot request retains its original operation")
+        };
+        Ok(held)
+    }
+
+    /// Place the unique disposition from the original shared Cell object.
+    /// The original Root and prepaid exit do not move to the target Flat.
+    pub fn hold_shared(
+        &self,
+        at: PageOffset,
+        source: &Published<CellObject>,
+        id: CellId,
+        hold: HoldingAccess<FlatPermit>,
+        ticket: SlotRequestId,
+        mode: TurnMode,
+    ) -> Result<HeldAt, Error> {
+        let input =
+            SlotOperation::hold_shared(self.id, at, hold.reference(), source.publication_id(), id);
+        let result = ticket.attempt(input, || {
+            let (cell, returning) = source.discover_disposition(id, mode)?;
+            let range = self.range(at, cell)?;
+            let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
+            let mut pins = [const { None }; HOLDING_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
+            self.id.storage().plan(&mut plan);
+            source.plan_disposition(&mut plan);
+            cell.slot().plan(&mut plan);
+            returning.plan(&mut plan);
+            hold.plan(&mut plan)?;
+            ticket.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                if let Some(result) = ticket.check(held, input)? {
+                    return Ok(result);
+                }
+                hold.resolve(held)?
+                    .verify_range(self.id, range, FlatRight::Hold)?;
+                let turn = super::TurnScope::new(held);
+                let position = self.locked(held)?.prepare(turn, range)?;
+                let disposition = source.place(held, cell, returning)?;
+                let state = self.locked(held).expect("validated target Flat");
+                let result = SlotResult::Held(state.publish(turn, position, disposition));
+                ticket.finish(held, input, result);
+                Ok(result)
+            })?
+        })?;
+        let SlotResult::Held(held) = result else {
+            unreachable!("slot request retains its original operation")
+        };
+        Ok(held)
+    }
+
+    /// Verify full source TRANSFER and destination HOLD windows before
+    /// jointly moving the original Cell and recording its new SlotRecord.
+    pub fn transfer(
+        &self,
+        expected: HeldAt,
+        target: &Self,
+        at: PageOffset,
+        transfer: HoldingAccess<FlatPermit>,
+        hold: HoldingAccess<FlatPermit>,
+        ticket: SlotRequestId,
+        mode: TurnMode,
+    ) -> Result<HeldAt, Error> {
+        let input = SlotOperation::transfer(
+            expected,
+            transfer.reference(),
+            target.id,
+            at,
+            hold.reference(),
+        );
+        if expected.flat() != self.id {
+            return Err(Error::Scope);
+        }
+        let result = ticket.attempt(input, || {
+            if ptr::eq(self.id.storage(), target.id.storage()) {
+                return Err(Error::Scope);
+            }
+            let original_plan = self.prepare_slot(expected)?;
+            let cell = original_plan.reference();
+            let range = target.range(at, cell)?;
+            let mut workspace = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
+            let mut pins = [const { None }; 2 * HOLDING_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
+            original_plan.plan(&mut plan);
+            target.id.storage().plan(&mut plan);
+            transfer.plan(&mut plan)?;
+            hold.plan(&mut plan)?;
+            ticket.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                if let Some(result) = ticket.check(held, input)? {
+                    return Ok(result);
+                }
+                self.locked(held)?.check_ordinary()?;
+                self.check_right(held, expected, transfer.reference(), FlatRight::Transfer)?;
+                hold.resolve(held)?
+                    .verify_range(target.id, range, FlatRight::Hold)?;
+                original_plan.cell(held)?.check_open(held)?;
+                let turn = super::TurnScope::new(held);
+                let (source, destination) = held
+                    .access_pair(&self.id.storage().state, &target.id.storage().state)
+                    .expect("distinct Flat slots");
+                destination.check_instance(target.id)?;
+                let position = destination.prepare(turn, range)?;
+                let original = source.remove(expected);
+                let result = SlotResult::Transferred(destination.publish(turn, position, original));
+                ticket.finish(held, input, result);
+                Ok(result)
+            })?
+        })?;
+        let SlotResult::Transferred(held) = result else {
+            unreachable!("slot request retains its original operation")
+        };
+        Ok(held)
+    }
+
+    /// Select a physical range of the exact logical SlotRecord using the
+    /// independently installed Cell permit. Neither grant substitutes for
+    /// the other, and a later Transfer cannot redirect the preparation.
+    pub fn select_shared(
+        &self,
+        expected: HeldAt,
+        select: HoldingAccess<FlatPermit>,
+        physical: HoldingAccess<CellPermit>,
+        range: ByteRange,
+        request: grip::Spec,
+        receiver: &'static grip::Palm,
+        mode: TurnMode,
+    ) -> Result<grip::Id, Error> {
+        let original = self.prepare_slot(expected)?;
+        let cell = original.reference();
+        let pages = self
+            .layout
+            .select(expected.start, range)
+            .ok_or(Error::Scope)?;
+        let mut workspace = TurnWorkspace::<{ 3 + 2 * HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        original.plan(&mut plan);
+        receiver.plan_shared(&mut plan, cell, physical)?;
+        select.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            original.cell(held)?;
+            self.check_selection(held, expected, pages, select)?;
+            Ok(receiver.prepare_shared(held, cell, range, request, physical)?)
+        })?
+    }
+
+    fn check_selection(
+        &self,
+        held: &mut TurnAccess<'_>,
+        expected: HeldAt,
+        pages: PageRange,
+        select: HoldingAccess<FlatPermit>,
+    ) -> Result<(), Error> {
+        let state = self.locked(held)?;
+        state.check_ordinary()?;
+        if !state.original(expected)?.range.covers(pages) {
+            return Err(Error::Scope);
+        }
+        select
+            .resolve(held)?
+            .verify(expected, pages, FlatRight::Select)
+    }
+
+    /// Permanently shut the physical admission and move the exact Cell to
+    /// its prepaid independent return position in the same joint commit.
+    /// The logical interval can be reused immediately; physical RAM cannot.
+    pub fn release(
+        &self,
+        expected: HeldAt,
+        receiver: &'static CellReturn,
+        release: HoldingAccess<FlatPermit>,
+        ticket: SlotRequestId,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let input = SlotOperation::release(expected, release.reference(), receiver);
+        if expected.flat() != self.id {
+            return Err(Error::Scope);
+        }
+        ticket.attempt(input, || {
+            self.with_slot_plan::<{ 4 + HOLDING_TURNS }, HOLDING_PINS, _>(
+                expected,
+                mode,
+                |plan| {
+                    receiver.plan(plan);
+                    release.plan(plan)?;
+                    ticket.plan(plan);
+                    Ok(())
+                },
+                |held, cell| {
+                    if let Some(result) = ticket.check(held, input)? {
+                        return Ok(result);
+                    }
+                    self.locked(held)?.check_ordinary()?;
+                    self.check_right(held, expected, release.reference(), FlatRight::Release)?;
+                    let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
+                    receiver.check_disposition(held, cell.id(), prepaid)?;
+                    cell.check_open(held)?;
+                    let state = self.locked(held).expect("validated source Flat");
+                    let original = state.remove(expected);
+                    original
+                        .shut_disposition(held)
+                        .expect("preflighted open Cell");
+                    receiver.receive_disposition(held, original);
+                    let result = SlotResult::Released {
+                        held: expected,
+                        cell: cell.id(),
+                    };
+                    ticket.finish(held, input, result);
+                    Ok(result)
+                },
+            )
+        })?;
+        Ok(())
+    }
+
+    // Keep the original SlotRecord identity and the actual Cell protected
+    // together for each bounded joint decision.
+    pub(in crate::basis) fn with_slot<R>(
+        &self,
+        expected: HeldAt,
+        mode: TurnMode,
+        apply: impl FnOnce(&mut TurnAccess<'_>, CellLocator) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        self.with_slot_plan::<2, 0, R>(expected, mode, |_| Ok(()), apply)
+    }
+
+    pub(in crate::basis) fn with_slot_plan<'a, const N: usize, const PINS: usize, R>(
+        &'a self,
+        expected: HeldAt,
+        mode: TurnMode,
+        extend: impl FnOnce(&mut TurnPlan<'a, '_>) -> Result<(), Error>,
+        apply: impl FnOnce(&mut TurnAccess<'_>, CellLocator) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let original = self.prepare_slot(expected)?;
+        let mut workspace = TurnWorkspace::<N>::new();
+        let mut pins = [const { None }; PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        original.plan(&mut plan);
+        extend(&mut plan)?;
+        plan.acquire(mode, |held| {
+            let cell = original.cell(held)?;
+            apply(held, cell)
+        })?
+    }
+}

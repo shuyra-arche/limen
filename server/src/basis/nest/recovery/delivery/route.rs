@@ -1,6 +1,6 @@
 //! The original fault route and both discoverable sides of its registration.
 use super::{Close, Push, Queue};
-use crate::basis::flat::RecoveryWindow;
+use crate::basis::hold::RecoveryWindow;
 use crate::basis::nest::{
     Error, NestId, NestReserve, NestStorage, Phase, SpanId, SpanPhase, bond::Bond,
 };

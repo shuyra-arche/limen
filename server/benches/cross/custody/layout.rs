@@ -10,7 +10,7 @@ use core::{
 use guest::LocalStorage;
 use {
     limen_server::{
-        basis::{cage, care, material, copy, flat, nest, pend, sign, unit},
+        basis::{cage, care, material, copy, hold, nest, pend, sign, unit},
         cross::custody::{external, fixed, internal},
         utils::{
             allocator::treaty as allocator,
@@ -175,28 +175,28 @@ pub fn report() {
         "AllocationConstruction" => allocator::AllocationConstruction,
         "Allowance" => allocator::Allowance,
         "ReturnReceipt" => allocator::ReturnReceipt,
-        "FlatStorage" => flat::FlatStorage,
-        "Flat" => flat::Flat,
-        "SlotStorage<1>" => flat::SlotStorage<1>,
+        "FlatStorage" => hold::FlatStorage,
+        "Flat" => hold::Flat,
+        "SlotStorage<1>" => hold::SlotStorage<1>,
         // Keep the single-slot series for historical comparisons and report
         // a multi-slot pool for the S2 Data/Care representation.
-        "HeldAt" => flat::HeldAt,
-        "SlotStorage<8>" => flat::SlotStorage<8>,
-        "ContentStorage<1>" => flat::ContentStorage<1>,
-        "SlotOperation" => flat::SlotOperation,
-        "SlotRequest" => flat::SlotRequest,
-        "FlatConversion<2>" => flat::FlatConversion<2>,
-        "FlatConversion<32>" => flat::FlatConversion<32>,
+        "HeldAt" => hold::HeldAt,
+        "SlotStorage<8>" => hold::SlotStorage<8>,
+        "ContentStorage<1>" => hold::ContentStorage<1>,
+        "SlotOperation" => hold::SlotOperation,
+        "SlotRequest" => hold::SlotRequest,
+        "FlatConversion<2>" => hold::FlatConversion<2>,
+        "FlatConversion<32>" => hold::FlatConversion<32>,
         "PayloadSlot" => copy::PayloadSlot,
         "CareRequest" => care::CareRequest,
         "CareSlice" => care::CareSlice,
         "CareCopy" => care::CareCopy,
         "CareZero" => care::CareZero,
-        "FlatRetirement" => flat::FlatRetirement,
-        "RecoveryReceiver" => flat::RecoveryReceiver,
-        "FlatReturn" => flat::FlatReturn,
-        "FlatDelete" => flat::FlatDelete,
-        "HoldingSlot<FlatPermit>" => pend::HoldingSlot<flat::FlatPermit>,
+        "FlatRetirement" => hold::FlatRetirement,
+        "RecoveryReceiver" => hold::RecoveryReceiver,
+        "FlatReturn" => hold::FlatReturn,
+        "FlatDelete" => hold::FlatDelete,
+        "HoldingSlot<FlatPermit>" => pend::HoldingSlot<hold::FlatPermit>,
         "PendId" => pend::PendId,
         "EdgeMaterial" => pend::EdgeMaterial,
         "HoldingAccess<CellPermit, Observe>" => pend::HoldingAccess<material::CellPermit,pend::Observe>,
@@ -238,7 +238,7 @@ pub fn report() {
     authority::<()>(&mut output, "Unitless");
     authority::<cage::CageId>(&mut output, "CageId");
     authority::<material::CellPermit>(&mut output, "CellPermit");
-    authority::<flat::FlatPermit>(&mut output, "FlatPermit");
+    authority::<hold::FlatPermit>(&mut output, "FlatPermit");
     authority::<nest::NestId>(&mut output, "NestId");
     authority::<nest::NestReserve>(&mut output, "NestReserve");
     authority::<nest::DeckPermit>(&mut output, "DeckPermit");

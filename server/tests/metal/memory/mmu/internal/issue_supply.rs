@@ -17,16 +17,16 @@ use {
 type Records<P> = Stable<Pend<P>>;
 
 use group::Storage;
-static mut RECOVERY: Storage<Records<flat::RecoveryPermit>> = Storage::new();
+static mut RECOVERY: Storage<Records<hold::RecoveryPermit>> = Storage::new();
 static mut EVIDENCE: Storage<Records<Spec>> = Storage::new();
 static mut EDGES: Storage<EdgeMaterial> = Storage::new();
-static mut RECOVERY_SUPPLY: MaybeUninit<PendPool<flat::RecoveryPermit>> = MaybeUninit::uninit();
+static mut RECOVERY_SUPPLY: MaybeUninit<PendPool<hold::RecoveryPermit>> = MaybeUninit::uninit();
 static mut EVIDENCE_SUPPLY: MaybeUninit<PendPool<Spec>> = MaybeUninit::uninit();
 
 pub(super) struct Funding {
-    pub recovery: &'static PendPool<flat::RecoveryPermit>,
+    pub recovery: &'static PendPool<hold::RecoveryPermit>,
     pub evidence: &'static PendPool<Spec>,
-    records: Group<Records<flat::RecoveryPermit>>,
+    records: Group<Records<hold::RecoveryPermit>>,
     proofs: Group<Records<Spec>>,
     edges: Group<EdgeMaterial>,
 }
@@ -78,7 +78,7 @@ pub(super) unsafe fn fund(
     let records = unsafe { group(&mut *(&raw mut RECOVERY), allowance, page(0), mapped) };
     let proofs = unsafe { group(&mut *(&raw mut EVIDENCE), allowance, page(1), mapped) };
     let edges = unsafe { group(&mut *(&raw mut EDGES), allowance, page(2), mapped) };
-    assert!(records.pool.capacity().unwrap().free >= flat::RECOVERY_ROLE_COUNT);
+    assert!(records.pool.capacity().unwrap().free >= hold::RECOVERY_ROLE_COUNT);
     assert!(proofs.pool.capacity().unwrap().free >= 6);
     let recovery = unsafe {
         (&mut *(&raw mut RECOVERY_SUPPLY)).write(PendPool::new(records.pool, edges.pool))

@@ -2,7 +2,7 @@
 use super::{View, ViewEdit, ViewId, ViewPhase};
 use crate::{
     basis::{
-        flat::RecoveryWindow,
+        hold::RecoveryWindow,
         material::{self, grip},
         nest::{DeckId, Error, LinkId, NestLocator, Phase, PierId, Qualification, State},
         pend::{CHAIN_TURNS, HOLDING_PINS, Registration},

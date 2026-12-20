@@ -15,7 +15,7 @@ use {
     crate::{
         basis::{
             cage::{CageStorage, ObjectProgress, ObjectSlot},
-            flat::RecoveryWindow,
+            hold::RecoveryWindow,
             nest::{
                 self, DeckPermit, FaultNotice, NestReserve, NestStorage, RecoveryAddress,
                 RecoveryDecision, RevocationProgress, delivery,
