@@ -1,12 +1,15 @@
 //! Original participant custody and prepaid outcome of a maintenance receiver.
 mod effect;
-mod settlement;
-use crate::utils::identity::treaty::{Key, Outcome, Use};
+
+use crate::utils::identity::treaty::{Key, Outcome};
 use effect::{COMPLETED, READY};
 
 use core::{
     array,
-    sync::atomic::{AtomicU8, Ordering::Relaxed},
+    sync::atomic::{
+        AtomicU8,
+        Ordering::{Acquire, Relaxed},
+    },
 };
 
 use crate::basis::care::{CareControl, CareCopy, CareZero};
@@ -16,7 +19,7 @@ use crate::{
         care::CareId,
         material::{
             CellLocator, Rights,
-            care::usage::{self, AccessSpec, ReceiverId, Ticket, Work},
+            care::usage::{self, Access, AccessSpec, ReceiverId},
             grip,
         },
         pend::{self, Registration},
@@ -160,97 +163,66 @@ impl PartialEq for CareReceiver {
 
 impl Eq for CareReceiver {}
 
-// The same ordered participants move together. While live the receiver
-// owns all original preparations or all adopted mappings. Discovery and
-// history instead pair each Slot with its exact round and local access.
-#[derive(Clone, Copy)]
-struct Group<const N: usize, S, T> {
-    sides: [S; N],
-    state: T,
-}
-
+// A round supplies the original Cell. The stored local key therefore
+// suffices for replay even after the Slot and Cell have both been reused.
 pub(super) type History = Side<(CareId, Key<()>)>;
 
 impl History {
     fn access(self) -> grip::Id {
-        let (round, key) = self.physical;
-        round.access(key)
+        self.physical.0.access(self.physical.1)
     }
 }
 
-type Access<const N: usize> = Group<N, HeldAt, Use<[Ticket; N], [Work; N]>>;
-type Receipt<const N: usize> = Group<N, History, CareOutcome>;
+// An active receiver owns requests and possibly the entire set of mappings.
+// Its terminal result retains only the original identities and outcome.
+type Position<const N: usize> = Outcome<([HeldAt; N], Access<N>), ([History; N], CareOutcome)>;
 
-// Discovery collects only the original settlement locks. All or none of
-// the physical grants are registered. The final Turn revalidates them.
-type Settlement<const N: usize> = Group<N, History, Option<[Registration; N]>>;
+// This observation only selects the original locks. Under them, recheck
+// both the ordered identities and the presence of every registration.
+struct Settlement<const N: usize> {
+    sides: [History; N],
+    registrations: Option<[Registration; N]>,
+}
 
-impl<const N: usize, T> Group<N, History, T> {
+impl<const N: usize> Settlement<N> {
     fn ids(&self) -> [grip::Id; N] {
         self.sides.map(History::access)
     }
 }
 
-// The original grip::Id values identify this position. The only observers
-// are protected reads. The executor keeps its own independent effect word.
-type Position<const N: usize> = Outcome<Access<N>, Receipt<N>>;
-
-impl<const N: usize> Access<N> {
-    fn ids(&self) -> [grip::Id; N] {
-        match &self.state {
-            Use::Pending(uses) => uses.each_ref().map(Ticket::id),
-            Use::Ready(uses) => uses.each_ref().map(Work::id),
-        }
-    }
-
-    fn sides(&self) -> [Side; N] {
-        array::from_fn(|index| Side {
-            slot: self.sides[index],
-            physical: match &self.state {
-                Use::Pending(uses) => uses[index].spec(),
-                Use::Ready(uses) => uses[index].spec(),
-            },
+impl<const N: usize> Position<N> {
+    fn settlement(&self) -> Result<Settlement<N>, Error> {
+        let (slots, access) = self.pending().ok_or(Error::Gone)?;
+        Ok(Settlement {
+            sides: array::from_fn(|i| Side {
+                slot: slots[i],
+                physical: access.history(i),
+            }),
+            registrations: access.registrations(),
         })
     }
 
-    fn settlement(&self) -> Settlement<N> {
-        Settlement {
-            sides: array::from_fn(|index| Side {
-                slot: self.sides[index],
-                physical: match &self.state {
-                    Use::Pending(uses) => uses[index].history(),
-                    Use::Ready(uses) => uses[index].history(),
-                },
-            }),
-            state: match &self.state {
-                Use::Pending(_) => None,
-                Use::Ready(uses) => Some(uses.each_ref().map(Work::registration)),
-            },
-        }
-    }
-}
-
-impl<const N: usize> Receipt<N> {
-    fn read(position: &Position<N>, uses: [grip::Id; N]) -> Option<Self> {
-        match position {
-            Position::Ready(receipt) if receipt.ids() == uses => Some(*receipt),
-            _ => None,
-        }
+    fn result_for(&self, ids: [grip::Id; N]) -> Option<CareOutcome> {
+        let (original, outcome) = self.ready()?;
+        (original.map(History::access) == ids).then_some(*outcome)
     }
 
     fn replay(
-        position: &Position<N>,
-        uses: [grip::Id; N],
+        &self,
+        ids: [grip::Id; N],
         outcome: CareOutcome,
         matches: impl FnOnce([History; N]) -> bool,
     ) -> Result<bool, Error> {
-        let Some(receipt) = Self::read(position, uses) else {
+        let Some((original, saved)) = self.ready() else {
             return Ok(false);
         };
-        if !matches(receipt.sides) {
+        if original.map(History::access) != ids {
+            return Ok(false);
+        }
+        if !matches(*original) {
             return Err(Error::Scope);
         }
-        if receipt.state != outcome {
+        if *saved != outcome {
             return Err(Error::Conflict);
         }
         Ok(true)
@@ -258,18 +230,18 @@ impl<const N: usize> Receipt<N> {
 }
 
 /// The ordinary ownership transition and independent physical execution word.
-pub struct Operation<const N: usize> {
+pub struct Receiver<const N: usize> {
     position: TurnLock<Position<N>>,
     effect: AtomicU8,
 }
 
-impl<const N: usize> Default for Operation<N> {
+impl<const N: usize> Default for Receiver<N> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const N: usize> Operation<N> {
+impl<const N: usize> Receiver<N> {
     pub const fn new() -> Self {
         Self {
             position: TurnLock::new(Position::Vacant),
@@ -328,19 +300,18 @@ impl<const N: usize> Operation<N> {
                 receiver.id(),
             )?);
         }
-        let mut plans = plans.into_iter();
-        let uses = array::from_fn::<_, N, _>(|index| {
-            let access = cells[index]
-                .publish_access(held, plans.next().flatten().expect("preflighted Cell"));
-            sides[index].slot.attach_receiver(held, receiver);
-            access
-        });
-        let ids = uses.each_ref().map(Ticket::id);
+        let access = Access::publish(
+            held,
+            cells,
+            plans.map(|plan| plan.expect("preflighted Cell")),
+        );
+        let slots = sides.each_ref().map(|side| side.slot);
+        for slot in slots {
+            slot.attach_receiver(held, receiver);
+        }
+        let ids = access.ids();
         self.effect.store(READY, Relaxed);
-        *self.position(held) = Position::Pending(Access {
-            sides: sides.each_ref().map(|side| side.slot),
-            state: Use::Pending(uses),
-        });
+        *self.position(held) = Position::Pending((slots, access));
         for ((flat, boundary), cancellation) in flats.into_iter().zip(boundaries).zip(cancellations)
         {
             flat.publish_content_access_locked(held, boundary, cancellation);
@@ -351,14 +322,14 @@ impl<const N: usize> Operation<N> {
     pub(super) fn active_ids(&self) -> Result<Option<[grip::Id; N]>, Error> {
         Ok(self
             .position
-            .acquire(|position| position.pending().map(Access::ids))?)
+            .acquire(|position| position.pending().map(|(_, access)| access.ids()))?)
     }
 
     pub(super) fn original_operation(&self, access: grip::Id) -> Result<[grip::Id; N], Error> {
         self.position.acquire(|position| {
             let ids = match position {
-                Position::Ready(receipt) => receipt.ids(),
-                _ => position.pending().ok_or(Error::Gone)?.ids(),
+                Position::Ready((original, _)) => original.map(History::access),
+                _ => position.pending().ok_or(Error::Gone)?.1.ids(),
             };
             ids.contains(&access).then_some(ids).ok_or(Error::Scope)
         })?
@@ -370,11 +341,14 @@ impl<const N: usize> Operation<N> {
         controls: &[CareControl; N],
     ) -> Result<[Side; N], Error> {
         self.position.acquire(|position| {
-            let access = position.pending().ok_or(Error::Gone)?;
+            let (slots, access) = position.pending().ok_or(Error::Gone)?;
             if access.ids() != uses {
                 return Err(Error::Scope);
             }
-            let sides = access.sides();
+            let sides: [Side; N] = array::from_fn(|index| Side {
+                slot: slots[index],
+                physical: access.spec(index),
+            });
             if sides
                 .iter()
                 .zip(controls)
@@ -387,27 +361,23 @@ impl<const N: usize> Operation<N> {
     }
 
     fn access_for_registration(&self, original: Registration) -> Result<Option<grip::Id>, Error> {
-        Ok(self.position.acquire(|position| match position {
-            Position::Pending(Access {
-                state: Use::Ready(uses),
-                ..
-            }) => uses
-                .iter()
-                .find(|access| access.registration() == original)
-                .map(Work::id),
-            _ => None,
+        Ok(self.position.acquire(|position| {
+            let (_, access) = position.pending()?;
+            let registrations = access.registrations()?;
+            let index = registrations.iter().position(|edge| *edge == original)?;
+            Some(access.ids()[index])
         })?)
     }
 
     pub(super) fn outcome(&self, uses: [grip::Id; N]) -> Result<Option<CareOutcome>, Error> {
         Ok(self
             .position
-            .acquire(|position| Receipt::read(position, uses).map(|receipt| receipt.state))?)
+            .acquire(|position| position.result_for(uses))?)
     }
 
     pub(super) fn forget(&self, uses: [grip::Id; N]) -> Result<(), Error> {
         self.position.acquire(|position| {
-            Receipt::read(position, uses).ok_or(Error::Scope)?;
+            position.result_for(uses).ok_or(Error::Scope)?;
             assert!(position.forget(|_| None));
             Ok(())
         })?
@@ -423,40 +393,186 @@ impl<const N: usize> Operation<N> {
         CareReceiver: From<&'static Self>,
     {
         let receiver = CareReceiver::from(self);
-        let position = self.position(held);
-        let access = position.pending().ok_or(Error::Gone)?;
+        let (slots, access) = self.position(held).pending().ok_or(Error::Gone)?;
         if access.ids() != uses {
             return Err(Error::Scope);
         }
-        if !matches!(access.state, Use::Pending(_)) {
+        if access.has_material() {
             return Err(Error::Conflict);
         }
-        for (slot, cell) in access.sides.into_iter().zip(cells) {
+        for (slot, cell) in (*slots).into_iter().zip(cells) {
             slot.check_receiver(held, cell, Some(receiver))?;
         }
-        let Some(Access {
-            sides,
-            state: Use::Pending(uses),
-        }) = self.position(held).take_pending()
-        else {
-            unreachable!("preflighted receiver");
-        };
-        let uses = match usage::accept_all(held, cells, receiver.id(), uses) {
-            Ok(uses) => uses,
-            Err((error, uses)) => {
-                // Custody only moved into this protected local operation.
-                // Restore the original receiver before releasing its Turn.
-                *self.position(held) = Position::Pending(Access {
-                    sides,
-                    state: Use::Pending(uses),
-                });
-                return Err(error.into());
+
+        // TurnAccess cannot lend the receiver and its Cells simultaneously.
+        // Restore the same requests before leaving this Turn on either path.
+        let (slots, mut access) = self
+            .position(held)
+            .take_pending()
+            .expect("checked receiver");
+        let rights = array::from_fn(|i| receiver.rights(i));
+        let result = access.accept_all(held, cells, receiver.id(), rights);
+        *self.position(held) = Position::Pending((slots, access));
+        Ok(result?)
+    }
+}
+
+impl<const N: usize> Receiver<N>
+where
+    CareReceiver: From<&'static Self>,
+{
+    /// Settle an explicit cancel or finish using only the original
+    /// receiver boundaries. Admission authority is not required to end
+    /// an effect, and replay still names the exact original operation.
+    pub(in crate::basis::care) fn settle<const TURNS: usize>(
+        &'static self,
+        uses: [grip::Id; N],
+        outcome: CareOutcome,
+        mode: TurnMode,
+        matches: impl Fn([History; N]) -> bool,
+    ) -> Result<(), Error> {
+        let original = self.position.acquire(|position| {
+            if position.replay(uses, outcome, &matches)? {
+                return Ok(None);
             }
+            let original = position.settlement()?;
+            if original.ids() != uses || !matches(original.sides) {
+                return Err(Error::Scope);
+            }
+            Ok(Some(original))
+        })??;
+        let Some(original) = original else {
+            return Ok(());
         };
-        *self.position(held) = Position::Pending(Access {
-            sides,
-            state: Use::Ready(uses),
-        });
+        let attempt = self.settle_observed::<TURNS>(&original, outcome, mode);
+        // The observed participants may already have retired.
+        if attempt.is_err()
+            && self
+                .position
+                .acquire(|position| position.replay(uses, outcome, matches))??
+        {
+            return Ok(());
+        }
+        attempt
+    }
+
+    // Collect only the receiver, exact original Slot/Cell pairs and
+    // retained physical branches. No admission chain or copied byte grant
+    // enters this settlement frame.
+    #[inline(never)]
+    fn settle_observed<const TURNS: usize>(
+        &'static self,
+        original: &Settlement<N>,
+        outcome: CareOutcome,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let mut candidates = [None; N];
+        for (candidate, side) in candidates.iter_mut().zip(original.sides) {
+            *candidate = Some(side.slot.discover()?);
+        }
+        let candidates = candidates.map(|candidate| candidate.expect("one original plan per side"));
+        let mut work = TurnWorkspace::<TURNS>::new();
+        let mut pins = [const { None }; N];
+        let mut plan = work.plan_with_pins(&mut pins);
+        self.plan(&mut plan);
+        for registration in original.registrations.into_iter().flatten() {
+            registration.plan_retirement(&mut plan)?;
+        }
+        for candidate in candidates {
+            candidate.plan(&mut plan);
+        }
+        plan.acquire(mode, |held| {
+            let cells = candidates.map(|candidate| candidate.reference());
+            self.settle_locked(held, cells, original, outcome)
+        })?
+    }
+
+    fn settle_locked(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        cells: [CellLocator; N],
+        original: &Settlement<N>,
+        outcome: CareOutcome,
+    ) -> Result<(), Error> {
+        let position = self.position(held);
+        if let Some(saved) = position.result_for(original.ids()) {
+            return if saved == outcome {
+                Ok(())
+            } else {
+                Err(Error::Conflict)
+            };
+        }
+        let current = position.settlement()?;
+        if current.sides != original.sides {
+            return Err(Error::Scope);
+        }
+        if current.registrations != original.registrations {
+            return Err(TurnAcquireError::Busy.into());
+        }
+        match (current.registrations, outcome) {
+            (None, CareOutcome::Cancelled) => {}
+            (Some(_), CareOutcome::Completed) if self.effect.load(Acquire) == COMPLETED => {}
+            _ => return Err(Error::Conflict),
+        }
+        let receiver = CareReceiver::from(self);
+        for (side, cell) in current.sides.into_iter().zip(cells) {
+            side.slot.check_receiver(held, cell, Some(receiver))?;
+        }
+        let (slots, mut access) = self
+            .position(held)
+            .take_pending()
+            .expect("checked receiver");
+        let result = match outcome {
+            CareOutcome::Cancelled => access.cancel_all(held, cells, receiver.id()),
+            // SAFETY: the Acquire above observed this exact effect's final write.
+            CareOutcome::Completed => unsafe { access.finish_all(held, cells, receiver.id()) },
+        };
+        if let Err(error) = result {
+            *self.position(held) = Position::Pending((slots, access));
+            return Err(error.into());
+        }
+        for slot in slots {
+            slot.detach_receiver(held, receiver);
+        }
+        *self.position(held) = Position::Ready((current.sides, outcome));
         Ok(())
+    }
+
+    pub(in crate::basis::care) fn recover<const TURNS: usize>(
+        &'static self,
+        access: grip::Id,
+        mode: TurnMode,
+    ) -> Result<CareOutcome, Error> {
+        let original = self.position.acquire(|position| {
+            if let Position::Ready((sides, outcome)) = position {
+                return if sides.iter().any(|side| side.access() == access) {
+                    Ok(Err(*outcome))
+                } else {
+                    Err(Error::Scope)
+                };
+            }
+            let original = position.settlement()?;
+            if !original.ids().contains(&access) {
+                return Err(Error::Scope);
+            }
+            if original.registrations.is_some() && self.effect.load(Acquire) != COMPLETED {
+                return Err(TurnAcquireError::Busy.into());
+            }
+            Ok(Ok(original))
+        })??;
+        let original = match original {
+            Ok(original) => original,
+            Err(outcome) => return Ok(outcome),
+        };
+        let outcome = match original.registrations {
+            None => CareOutcome::Cancelled,
+            Some(_) => CareOutcome::Completed,
+        };
+        match self.settle_observed::<TURNS>(&original, outcome, mode) {
+            Ok(()) => Ok(outcome),
+            // Another recovery may have retired the original Slots
+            // between observation and collection of the original Cells.
+            Err(error) => self.outcome(original.ids()).ok().flatten().ok_or(error),
+        }
     }
 }

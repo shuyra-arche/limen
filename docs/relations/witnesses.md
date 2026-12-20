@@ -16,7 +16,7 @@ Check the assertions in the linked routine as well.
 | H03 | [`same_flat_slot_rejects_old_held_at_while_original_returns_are_pending`](../../server/tests/basis/hold/instance_reuse.rs#L56) | `basis/hold/instance_reuse` |
 | H04 | [`delete_rechecks_the_first_remaining_range_after_a_blocked_return_and_an_independent_exit`](../../server/tests/basis/hold/instance_reuse.rs#L135) | `basis/hold/instance_reuse` |
 | H05 | [`flat_transfers_original_disposition_and_preserves_preparations`](../../server/tests/utils/allocator/source.rs#L1073) | `utils/allocator/source` |
-| H06 | [`shared_cell_can_leave_both_flats_after_the_original_cage_retires`](../../server/tests/basis/hold/shared.rs#L606) | `basis/hold/shared` |
+| H06 | [`shared_cell_can_leave_both_flats_after_the_original_cage_retires`](../../server/tests/basis/hold/shared.rs#L613) | `basis/hold/shared` |
 | H07 | [`cancellation_blocks_reuse_until_the_last_waiter_returns`](../../server/tests/basis/hold/result.rs#L5) | `basis/hold/result` |
 | H08 | [`only_a_readable_result_survives_settlement_and_waiters_block_acknowledgement`](../../server/tests/basis/hold/result.rs#L28) | `basis/hold/result` |
 | H09 | [`exhausted_observers_leave_work_and_the_prior_count_intact`](../../server/tests/basis/hold/result.rs#L59) | `basis/hold/result` |

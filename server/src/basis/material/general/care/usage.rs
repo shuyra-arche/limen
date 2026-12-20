@@ -61,47 +61,37 @@ pub(in crate::basis) struct AccessSpec {
     pub range: ByteRange,
 }
 
-/// Only publication can exchange a preflight for a local access key.
-/// The receiver is already registered at the original Cell. Acceptance
-/// exchanges the admitted right for the actual mapping and registration.
-pub(in crate::basis) struct Access<P, M> {
+/// Valid only in the Turn which checked this exact round and exception.
+pub(in crate::basis) struct Plan<'held> {
     spec: AccessSpec,
-    position: P,
-    material: M,
+    generation: Generation,
+    receiver: ReceiverId,
+    _turn: TurnScope<'held>,
 }
 
-pub(in crate::basis) type Plan<'held> = Access<(Generation, ReceiverId, TurnScope<'held>), Rights>;
-/// A prepaid position and the requested rights. No bytes have moved yet.
-pub(in crate::basis) type Ticket = Access<Key<()>, Rights>;
-/// The original retained mapping and its physical registration travel together.
-pub(in crate::basis) type Work = Access<Key<()>, (RetainedRange<'static>, RegisteredUse)>;
+struct Request {
+    spec: AccessSpec,
+    position: Key<()>,
+}
 
-impl<M> Access<Key<()>, M> {
-    pub(in crate::basis) fn id(&self) -> grip::Id {
+impl Request {
+    fn id(&self) -> grip::Id {
         self.spec.round.access(self.position)
     }
-
-    pub(in crate::basis) fn spec(&self) -> AccessSpec {
-        self.spec
-    }
-
-    /// The round supplies the Cell scope of this local exception key.
-    pub(in crate::basis) fn history(&self) -> (CareId, Key<()>) {
-        (self.spec.round, self.position)
-    }
 }
 
-impl Work {
-    pub(in crate::basis) fn registration(&self) -> Registration {
-        self.material.1.locator()
-    }
+/// The original mapping and the edge that keeps its physical grant alive
+/// always move together. Only this owner can construct or return them.
+struct Material {
+    mapping: RetainedRange<'static>,
+    usage: RegisteredUse,
+}
 
-    /// A temporary checked byte span. The caller must establish exclusive
-    /// execution of the actual effect and retain this accepted access until
-    /// it has published completion.
-    pub(in crate::basis) fn bytes(&self) -> Option<RetainedBytes> {
-        self.material.0.bytes_in(self.spec.range)
-    }
+/// The same ordered requests survive admission. All mappings change hands
+/// together, including when the two grants draw on a single edge pool.
+pub(in crate::basis) struct Access<const N: usize> {
+    requests: [Request; N],
+    materials: Option<[Material; N]>,
 }
 
 fn check_authority(
@@ -181,87 +171,65 @@ impl CellLocator {
         check_mode(&state, rights)?;
         Ok(Plan {
             spec,
-            position: (
-                state.exception.next_exception()?,
-                receiver,
-                TurnScope::new(held),
-            ),
-            material: rights,
+            generation: state.exception.next_exception()?,
+            receiver,
+            _turn: TurnScope::new(held),
         })
     }
 
-    /// Publish a preflighted access in the same joint Turn as the receiver.
-    pub(in crate::basis) fn publish_access<'held>(
-        self,
-        held: &mut TurnAccess<'held>,
-        plan: Plan<'held>,
-    ) -> Ticket {
+    fn publish_access<'held>(self, held: &mut TurnAccess<'held>, plan: Plan<'held>) -> Request {
         let state = self
             .maintained(held, plan.spec.round)
             .expect("preflighted round");
         let store = state.exception;
-        let (generation, receiver, _) = plan.position;
-        assert_eq!(store.next_exception(), Ok(generation));
-        store.advance(generation, Some(receiver));
+        assert_eq!(store.next_exception(), Ok(plan.generation));
+        store.advance(plan.generation, Some(plan.receiver));
         let slot = Slot::new(state.grips.capacity()).expect("prepaid exception position");
-        Ticket {
+        Request {
             spec: plan.spec,
-            position: Key::new((), slot, generation),
-            material: plan.material,
+            position: Key::new((), slot, plan.generation),
         }
     }
 
     fn check_acceptance(
         self,
         held: &mut TurnAccess<'_>,
+        rights: Rights,
         receiver: ReceiverId,
-        access: &Ticket,
+        access: &Request,
     ) -> Result<(), Error> {
         let spec = access.spec;
         self.check_maintenance_control(held, spec.round, spec.control)?;
-        check_authority(held, self, spec, access.material, receiver)?;
+        check_authority(held, self, spec, rights, receiver)?;
         let state = self.maintained(held, spec.round)?;
         state.check_exception(access.id(), receiver)?;
-        check_mode(&state, access.material)
+        check_mode(&state, rights)
     }
 
-    /// Move the original material after all sides are checked in this Turn.
-    fn accept_work(
-        self,
-        held: &mut TurnAccess<'_>,
-        prepared: Ticket,
-        registration: RegisteredUse,
-    ) -> Work {
-        let state = self
-            .maintained(held, prepared.spec().round)
-            .expect("preflighted round");
-        let GeneralMaterial::Retained(storage) =
+    fn take_mapping(self, held: &mut TurnAccess<'_>, round: CareId) -> RetainedRange<'static> {
+        let state = self.maintained(held, round).expect("preflighted round");
+        let GeneralMaterial::Retained(mapping) =
             mem::replace(state.material, GeneralMaterial::WithCareReceiver)
         else {
             unreachable!("preflighted retained mapping");
         };
-        Work {
-            spec: prepared.spec,
-            position: prepared.position,
-            material: (storage, registration),
-        }
+        mapping
     }
 
-    /// The original receiver and every side were checked in this Turn.
-    /// For an adopted access the caller also observed actual completion.
-    fn settle<M>(
+    // Both exits consume the original stable boundary, even on cancellation.
+    fn settle(
         self,
         held: &mut TurnAccess<'_>,
         receiver: ReceiverId,
-        access: Access<Key<()>, M>,
-        recover: impl FnOnce(M) -> Option<RetainedRange<'static>>,
+        request: &Request,
+        mapping: Option<RetainedRange<'static>>,
     ) {
-        let id = access.id();
+        let id = request.id();
         let state = self
-            .maintained(held, access.spec().round)
+            .maintained(held, request.spec.round)
             .expect("preflighted round");
-        if let Some(storage) = recover(access.material) {
-            *state.material = GeneralMaterial::Retained(storage);
+        if let Some(mapping) = mapping {
+            *state.material = GeneralMaterial::Retained(mapping);
         }
         assert_eq!(
             state
@@ -301,122 +269,164 @@ pub(in crate::basis) fn check_distinct<const N: usize>(
     Ok(())
 }
 
-/// Check every exact side before transferring any physical mapping. Rejection
-/// returns every original preparation to the caller, still unconsumed.
-pub(in crate::basis) fn accept_all<const N: usize>(
-    held: &mut TurnAccess<'_>,
-    cells: [CellLocator; N],
-    receiver: ReceiverId,
-    issued: [Ticket; N],
-) -> Result<[Work; N], (Error, [Ticket; N])> {
-    let checked = (|| {
+impl<const N: usize> Access<N> {
+    pub(in crate::basis) fn publish<'held>(
+        held: &mut TurnAccess<'held>,
+        cells: [CellLocator; N],
+        plans: [Plan<'held>; N],
+    ) -> Self {
+        let mut cells = cells.into_iter();
+        let requests = plans.map(|plan| {
+            cells
+                .next()
+                .expect("one Cell per plan")
+                .publish_access(held, plan)
+        });
+        Self {
+            requests,
+            materials: None,
+        }
+    }
+
+    pub(in crate::basis) fn ids(&self) -> [grip::Id; N] {
+        self.requests.each_ref().map(Request::id)
+    }
+
+    pub(in crate::basis) fn spec(&self, index: usize) -> AccessSpec {
+        self.requests[index].spec
+    }
+
+    pub(in crate::basis) fn history(&self, index: usize) -> (CareId, Key<()>) {
+        let request = &self.requests[index];
+        (request.spec.round, request.position)
+    }
+
+    pub(in crate::basis) fn has_material(&self) -> bool {
+        self.materials.is_some()
+    }
+
+    pub(in crate::basis) fn registrations(&self) -> Option<[Registration; N]> {
+        self.materials
+            .as_ref()
+            .map(|materials| materials.each_ref().map(|m| m.usage.locator()))
+    }
+
+    /// The caller must claim exclusive execution before using these spans.
+    pub(in crate::basis) fn bytes(&self) -> Result<Option<[RetainedBytes; N]>, Error> {
+        let Some(materials) = &self.materials else {
+            return Ok(None);
+        };
+        let mut spans = [const { None }; N];
+        for ((span, request), material) in spans.iter_mut().zip(&self.requests).zip(materials) {
+            *span = Some(
+                material
+                    .mapping
+                    .bytes_in(request.spec.range)
+                    .ok_or(Error::Scope)?,
+            );
+        }
+        Ok(Some(spans.map(|span| span.expect("checked retained span"))))
+    }
+
+    /// No Cell gives up its mapping until every grant and the combined
+    /// demand on each shared pool have passed under the same protection.
+    pub(in crate::basis) fn accept_all(
+        &mut self,
+        held: &mut TurnAccess<'_>,
+        cells: [CellLocator; N],
+        receiver: ReceiverId,
+        rights: [Rights; N],
+    ) -> Result<(), Error> {
+        if self.materials.is_some() {
+            return Err(Error::Access);
+        }
         check_distinct(&cells)?;
-        let mut uses: [Option<PreparedUse>; N] = [const { None }; N];
-        for (index, (cell, access)) in cells.into_iter().zip(&issued).enumerate() {
-            cell.check_acceptance(held, receiver, access)?;
+        let mut uses = [const { None }; N];
+        for (index, (cell, request)) in cells.into_iter().zip(&self.requests).enumerate() {
+            cell.check_acceptance(held, rights[index], receiver, request)?;
             uses[index] = Some(
-                access
+                request
                     .spec
                     .authority
-                    .prepare_use(held, access.id().consumer::<Work>())?,
+                    .prepare_use(held, request.id().consumer::<Material>())?,
             );
         }
         PreparedUse::check_group(held, uses.iter().flatten())?;
-        Ok(uses)
-    })();
-    let uses = match checked {
-        Ok(uses) => uses,
-        Err(error) => return Err((error, issued)),
-    };
-    // Distinct Cell slots and nonoverlapping extents were checked above.
-    // Each exact physical permit was then checked against its Cell; a branch
-    // cannot authorize two Cells. Their pools can still coincide, which is
-    // why aggregate supply was checked separately before publication.
-    let mut issued = issued.into_iter();
-    let mut uses = uses.into_iter();
-    Ok(core::array::from_fn(|index| {
-        let registration = uses
-            .next()
-            .expect("checked original use position")
-            .expect("checked physical use")
-            .publish(held);
-        cells[index].accept_work(
-            held,
-            issued.next().expect("checked original side"),
-            registration,
-        )
-    }))
-}
 
-/// Cancel all original preparations together. A rejected side leaves every
-/// registration and physical mapping in its original owner.
-pub(in crate::basis) fn cancel_all<const N: usize>(
-    held: &mut TurnAccess<'_>,
-    cells: [CellLocator; N],
-    receiver: ReceiverId,
-    issued: [Ticket; N],
-) -> Result<(), (Error, [Ticket; N])> {
-    let checked = (|| {
+        let mut uses = uses.into_iter();
+        self.materials = Some(core::array::from_fn(|index| {
+            let usage = uses
+                .next()
+                .flatten()
+                .expect("checked physical use")
+                .publish(held);
+            let mapping = cells[index].take_mapping(held, self.requests[index].spec.round);
+            Material { mapping, usage }
+        }));
+        Ok(())
+    }
+
+    // Separate the two exit frames to bound the AArch64 Debug dispatcher stack.
+    #[inline(never)]
+    pub(in crate::basis) fn cancel_all(
+        &self,
+        held: &mut TurnAccess<'_>,
+        cells: [CellLocator; N],
+        receiver: ReceiverId,
+    ) -> Result<(), Error> {
+        if self.materials.is_some() {
+            return Err(Error::Access);
+        }
         check_distinct(&cells)?;
-        for (cell, access) in cells.into_iter().zip(&issued) {
-            let state = cell.maintained(held, access.spec.round)?;
+        for (cell, request) in cells.into_iter().zip(&self.requests) {
+            let state = cell.maintained(held, request.spec.round)?;
             if !matches!(
-                state.check_exception(access.id(), receiver)?,
+                state.check_exception(request.id(), receiver)?,
                 GeneralMaterial::Retained(_)
             ) {
                 return Err(Error::Access);
             }
         }
+        for (cell, request) in cells.into_iter().zip(&self.requests) {
+            cell.settle(held, receiver, request, None);
+        }
         Ok(())
-    })();
-    if let Err(error) = checked {
-        return Err((error, issued));
     }
-    for (cell, access) in cells.into_iter().zip(issued) {
-        cell.settle(held, receiver, access, |_| None);
-    }
-    Ok(())
-}
 
-/// Return every original mapping only after all sides pass settlement checks.
-/// Rejection returns the full accepted custody, without settling either side.
-///
-/// # Safety
-/// The exact original receiver has observed completion of the byte effect.
-/// Nothing can access any of these mappings after that completion publication.
-pub(in crate::basis) unsafe fn finish_all<const N: usize>(
-    held: &mut TurnAccess<'_>,
-    cells: [CellLocator; N],
-    receiver: ReceiverId,
-    adopted: [Work; N],
-) -> Result<(), (Error, [Work; N])> {
-    let checked = (|| {
+    /// # Safety
+    /// The receiver observed completion of this exact operation. All byte
+    /// accesses ended before the executor published completion.
+    #[inline(never)]
+    pub(in crate::basis) unsafe fn finish_all(
+        &mut self,
+        held: &mut TurnAccess<'_>,
+        cells: [CellLocator; N],
+        receiver: ReceiverId,
+    ) -> Result<(), Error> {
+        let materials = self.materials.as_ref().ok_or(Error::Access)?;
         check_distinct(&cells)?;
-        for (cell, access) in cells.into_iter().zip(&adopted) {
-            let state = cell.maintained(held, access.spec.round)?;
+        for ((cell, request), material) in cells.into_iter().zip(&self.requests).zip(materials) {
+            let state = cell.maintained(held, request.spec.round)?;
             if !matches!(
-                state.check_exception(access.id(), receiver)?,
+                state.check_exception(request.id(), receiver)?,
                 GeneralMaterial::WithCareReceiver
             ) {
                 return Err(Error::Access);
             }
-            if !access.registration().registered(held)? {
+            if material.usage.locator().target(held)? != Some(request.id().consumer::<Material>()) {
                 return Err(Error::Scope);
             }
         }
+
+        let materials = self.materials.take().expect("checked original mappings");
+        for ((cell, request), material) in cells.into_iter().zip(&self.requests).zip(materials) {
+            cell.settle(held, receiver, request, Some(material.mapping));
+            material
+                .usage
+                .locator()
+                .unregister(held)
+                .expect("original maintenance physical registration");
+        }
         Ok(())
-    })();
-    if let Err(error) = checked {
-        return Err((error, adopted));
     }
-    for (cell, access) in cells.into_iter().zip(adopted) {
-        // Completion covers the entire batch, whose exact registrations were
-        // checked above under this uninterrupted Turn.
-        let registration = access.registration();
-        cell.settle(held, receiver, access, |(storage, _)| Some(storage));
-        registration
-            .unregister(held)
-            .expect("original maintenance physical registration");
-    }
-    Ok(())
 }

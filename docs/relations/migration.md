@@ -97,10 +97,12 @@ exits. A later preparation in the same Palm has a different identity.
 
 `Grip` and `grip::Hint` are internal. A Hint only selects the participants
 to protect. Acceptance rechecks the original identity, source, receiver,
-extent and audience under that protection. In the separate Care path,
-`Ticket` carries a reserved position and rights. `Work` carries the actual
-mapping and Pend registration. The Cell's material location distinguishes
-the two cases while the public `CarePhase::Accessing` covers both.
+extent and audience under that protection. For Zero and Copy, keep using the
+original receiver and ordered access IDs. The receiver keeps each request
+through admission. It derives the required rights from the operation and
+side, then acquires every mapping and Pend registration together. Both
+ownership arrangements report the same public `CarePhase::Accessing`.
+See [Zero, Copy and recovery](../memory-maintenance.md#zero-copy-and-recovery).
 
 The change leaves `Range`, `Memo`, the generic `identity::treaty::Use`
 and Pend's own registration types in their existing roles.

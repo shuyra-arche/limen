@@ -158,7 +158,7 @@ are `3485d7ce463505955d21a6ece093f29084cbd7e6` and
   Flats and the original transfer receipts. [Address search](../../server/tests/basis/mapping/nest.rs)
   respects the guard and checked arithmetic at the last aligned address.
 - A [delayed Zero cancellation](../../server/tests/basis/hold/shared.rs#L570)
-  cannot withdraw its replacement. Mixing [Copy generations](../../server/tests/utils/allocator/source.rs#L3929)
+  cannot withdraw its replacement. Mixing [Copy generations](../../server/tests/utils/allocator/source.rs#L3953)
   cannot accept either side. These two assertions also ran with the original
   receivers on the starting implementation.
 - After [source withdrawal](../../server/tests/basis/mapping/pager/binding.rs#L120),

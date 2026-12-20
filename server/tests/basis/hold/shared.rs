@@ -582,6 +582,13 @@ fn check_maintenance(
     assert!(funding.root(object, grant.pend_id()).reclaim(Fast).is_err());
     assert!((0..16).any(|_| unsafe { original.advance_revocation(&sweep, Fast) }.unwrap()));
     assert_eq!(zero.receipt(cleared), Ok(Some(CareOutcome::Completed)));
+    assert_eq!(zero.observe(), Ok(None));
+    assert_eq!(
+        zero.cancel(flat, held, round, cleared, Fast),
+        Err(hold::Error::Conflict)
+    );
+    assert_eq!(zero.acknowledge(access), Err(hold::Error::Scope));
+    zero.finish(flat, held, round, cleared, Fast).unwrap();
     zero.acknowledge(cleared).unwrap();
     funding.root(object, grant.pend_id()).reclaim(Fast).unwrap();
     assert_eq!(

@@ -3813,6 +3813,24 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
             }
             assert_eq!(pool.capacity().unwrap().free, original - 2);
         }
+        // The request survives adoption. A second accept or a cancellation
+        // must leave both mappings and the original registration pair intact.
+        assert_eq!(
+            copy.accept(
+                &source_flat,
+                &target_flat,
+                ids,
+                [source_control, target_control],
+                Fast
+            ),
+            Err(hold::Error::Conflict)
+        );
+        assert_eq!(
+            copy.cancel(&source_flat, &target_flat, ids, Fast),
+            Err(hold::Error::Conflict)
+        );
+        assert_eq!(copy.observe(), Ok(Some(ids)));
+        check();
         revoke_source_control.revoke().unwrap();
         assert_eq!(
             copy.finish(&source_flat, &target_flat, ids, Fast),
@@ -3853,6 +3871,12 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
             // The claim completed the byte effect, but neither original
             // Cell has received its material until the joint settlement.
             assert_eq!(resident.receipt(ids), Ok(None));
+            assert_eq!(
+                resident.cancel(&source_flat, &target_flat, ids, Fast),
+                Err(hold::Error::Conflict)
+            );
+            assert_eq!(resident.acknowledge(ids), Err(hold::Error::Scope));
+            assert_eq!(resident.original_pair(ids[0]), Ok(ids));
             for (flat, at, round, access) in [
                 (&source_flat, from, read_round, ids[0]),
                 (&target_flat, to, write_round, ids[1]),

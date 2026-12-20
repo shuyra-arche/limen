@@ -2,7 +2,7 @@
 
 use super::{
     CareControl, CareOutcome, CareReceiver, CareSlice,
-    receiver::{Operation, Side},
+    receiver::{Receiver, Side},
 };
 use crate::basis::hold::{Error, Flat};
 use crate::{
@@ -21,7 +21,7 @@ mod tests;
 pub(crate) use tests::while_copy_executing;
 
 /// A permanent ordered [source, destination] receiver and its exact history.
-pub type CareCopy = Operation<2>;
+pub type CareCopy = Receiver<2>;
 
 impl CareCopy {
     /// Select this exact receiver and maintenance round as the byte audience.

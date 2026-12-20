@@ -1,15 +1,12 @@
 //! Claim and complete one physical effect for the original accepted work.
-use super::{CareOutcome, Operation, Receipt, Use};
+use super::{CareOutcome, Receiver};
 use core::sync::atomic::{
     AtomicU8,
     Ordering::{Acquire, Release},
 };
 use {
     crate::{
-        basis::{
-            hold::Error,
-            material::{self, grip},
-        },
+        basis::{hold::Error, material::grip},
         utils::sync::treaty::TurnAcquireError,
     },
     metal::memory::access::treaty::ram::RetainedBytes,
@@ -50,35 +47,29 @@ impl EffectClaim<2> {
     }
 }
 
-impl<const N: usize> Operation<N> {
+impl<const N: usize> Receiver<N> {
     pub(in crate::basis::care) fn claim(
         &'static self,
         ids: [grip::Id; N],
     ) -> Result<Option<EffectClaim<N>>, Error> {
         self.position.acquire(|position| {
-            if let Some(receipt) = Receipt::read(position, ids) {
-                return match receipt.state {
+            if let Some(outcome) = position.result_for(ids) {
+                return match outcome {
                     CareOutcome::Completed => Ok(None),
                     CareOutcome::Cancelled => Err(Error::Conflict),
                 };
             }
-            let active = position.pending().ok_or(Error::Gone)?;
+            let (_, active) = position.pending().ok_or(Error::Gone)?;
             if active.ids() != ids {
                 return Err(Error::Scope);
             }
-            let Use::Ready(uses) = &active.state else {
-                return Err(Error::Conflict);
-            };
-            let mut spans = [const { None }; N];
-            for (span, access) in spans.iter_mut().zip(uses) {
-                *span = Some(access.bytes().ok_or(material::Error::Scope)?);
-            }
+            let spans = active.bytes()?.ok_or(Error::Conflict)?;
             match self
                 .effect
                 .compare_exchange(READY, EXECUTING, Acquire, Acquire)
             {
                 Ok(_) => Ok(Some(EffectClaim {
-                    spans: spans.map(|span| span.expect("checked retained span")),
+                    spans,
                     effect: &self.effect,
                 })),
                 Err(COMPLETED) => Ok(None),

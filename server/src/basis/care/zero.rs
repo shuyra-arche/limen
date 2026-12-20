@@ -1,6 +1,6 @@
 //! One authorized Zero operation on an exact holding.
 
-use super::{CareControl, CareOutcome, CareReceiver, CareSlice, receiver::Operation};
+use super::{CareControl, CareOutcome, CareReceiver, CareSlice, receiver::Receiver};
 use crate::basis::hold::{Error, Flat, HeldAt};
 use crate::{
     basis::{
@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Prepaid position and history for one original zero operation.
-pub type CareZero = Operation<1>;
+pub type CareZero = Receiver<1>;
 
 impl CareZero {
     /// Select this exact zero receiver and maintenance round for WRITE.

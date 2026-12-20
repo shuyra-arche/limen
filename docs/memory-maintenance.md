@@ -79,31 +79,43 @@ Released or Converted result, original boundary and takeover outcome.
 
 ## Zero, Copy and recovery
 
-`CareZero` and `CareCopy` use `care/receiver/` with one or two ordered sides.
-The original receiver admits `prepare`, `accept`, `cancel` and `finish`.
-Prepare checks each logical and physical grant, range and prior boundary.
-Each side covers at most 4096 bytes. Copy requires equal lengths and
-disjoint physical Cells. A linear issued use carries the access specification
-to the receiver. The Cell retains the mapping and one exact receiver identity
-at its independent exception position. Accept validates the entire batch
-before moving any mapping. A rejected batch returns every original input
-to the same receiver under the Turn.
+Follow one Copy from [prepare](../server/src/basis/care/copy.rs#L106)
+to [admission](../server/src/basis/material/general/care/usage.rs#L333),
+[execution](../server/src/basis/care/receiver/effect.rs#L51) and
+[settlement](../server/src/basis/care/receiver/mod.rs#L490).
+Zero follows the same path with a single write side. Copy reads the first
+side and writes the second. The receiver derives these rights again at
+admission. Each side covers at most 4096 bytes. Copy requires equal lengths
+and disjoint physical Cells.
 
-| Cell phase | Receiver state | Physical mapping owner |
+Preparation checks each logical and physical grant, range and prior boundary.
+A Cell reserves its exception position for the receiver and keeps its mapping.
+The [receiver](../server/src/basis/care/receiver/mod.rs#L178) holds the original
+slots and [requests](../server/src/basis/material/general/care/usage.rs#L92)
+through admission. A single optional array pairs each mapping with its Pend
+registration. If the two grants share a pool with only one free edge, admission
+fails before either mapping moves. Both requests remain available for retry
+or cancellation.
+
+| Receiver owns | Mapping owner | Legal next step |
 | --- | --- | --- |
-| Accessing | Prepared | Cell |
-| Accessing | Accepted, effect Ready or Executing | Receiver |
-| Accessing | Accepted, effect Completed | Receiver until settlement |
-| Synchronizing at the exact access ID | Just settled, Completed or Cancelled receipt | Cell |
+| Original requests alone | Cells | Accept or cancel the entire operation |
+| Requests and all material, effect Ready | Receiver | Claim execution once |
+| Requests and all material, effect Executing | Receiver | Wait for the executor |
+| Requests and all material, effect Completed | Receiver | Finish the entire operation |
+| Ordered history and outcome | Cells at settlement | Replay or acknowledge the result |
 
-The executor claims Ready once and runs outside ordinary Turns. It publishes
-Completed with Release ordering after its last byte access. Settlement
-observes it with Acquire ordering, matches all original sides and registrations,
-returns mappings and clears the receiver links. Either Slot can rediscover
-the whole operation. Recover may cancel an exact preparation or settle a
-completed effect after revocation. Only a qualified executor may run Ready.
-The receiver receipt retains the original Slot, round and access per side
-until acknowledgement, including after the Cells retire.
+The executor runs outside ordinary Turns and publishes Completed with Release
+ordering after its last byte access. Finish observes completion with Acquire,
+rechecks every original registration target, returns the mappings and clears
+the receiver links. Either Slot can rediscover the whole operation after
+revocation. Recovery can cancel a preparation or finish a completed effect.
+Only a qualified executor may run an unclaimed effect.
+
+Cancel and finish both move the Cells to Synchronizing. The outcome records
+whether the byte operation ran. Replay checks the
+original slots, rounds and access keys even after the Cells retire. Only the
+matching acknowledgement frees the result position.
 
 ## Replacement, content history and DELETE
 
