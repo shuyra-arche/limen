@@ -61,6 +61,28 @@ a Memo. A reader can continue using a physical slice after a logical move.
 Those three decisions need different evidence. Registering all three in one
 interval index would reject legal overlap and lose the original reader.
 
+### Follow a Cell access
+
+Start with [Palm preparation](../../server/src/basis/material/grip/mod.rs#L137).
+The holding supplies the byte range and rights. [Admission](../../server/src/basis/material/general/mod.rs#L73)
+checks the live Cell generation and lends its open storage for the same Turn.
+A pending preparation can still be cancelled.
+
+[Acceptance](../../server/src/basis/material/grip/access.rs#L208) checks the
+physical use with the other grants. The [book](../../server/src/basis/material/grip/book.rs#L239)
+checks the exact Palm, source, range, rights and exclusivity before changing
+the endpoint. The consumer keeps the original Grip until
+[settlement](../../server/src/basis/material/grip/access.rs#L471).
+
+[Closing admission](../../server/src/basis/material/general/mod.rs#L86) leaves
+existing registrations intact. The [scan](../../server/src/basis/material/grip/scan.rs#L133)
+cancels a pending Palm or finds the consumer responsible for an accepted use.
+[Physical retirement](../../server/src/basis/material/general/mod.rs#L101) waits
+for both ordinary and maintenance uses to drain. A failed attempt leaves the
+[return position](../../server/src/basis/material/general/disposition.rs#L228)
+intact. The [two-Palm test](../../server/tests/basis/material/mod.rs#L878)
+checks this after each attempt and follows the original allocation through refund.
+
 ### Map and Project
 
 Map creates a Memo and its first View. Project adds a View to an existing

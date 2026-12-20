@@ -13,7 +13,7 @@ to the earlier revision. Use separate Cargo target directories.
 
 ### Failure and retry
 
-- [Private cancellation](../../server/tests/basis/material/mod.rs#L403)
+- [Private cancellation](../../server/tests/basis/material/mod.rs#L411)
   can be pending beside the withdrawal of another View. Presenting
   the wrong Grip leaves both intact. Acceptance changes the owner
   without relocating the stored translation.
@@ -313,7 +313,7 @@ at [`0b4438b0`](https://github.com/shuyra-arche/limen/tree/0b4438b092db0643aa754
 The storage and stack comparisons in the later sections cover the earlier
 Flat and Nest review. Keep its CSV and test counts with that revision.
 
-- Run the [receiver reuse test](../../server/tests/basis/material/mod.rs#L775)
+- Run the [receiver reuse test](../../server/tests/basis/material/mod.rs#L783)
   with the original holding still live. Reusing the same Palm, byte range
   and source must invalidate the old Hint and cancel request.
 - Run the [RV64 byte request](../../server/tests/metal/memory/mmu/riscv64/internal/owned/direct_bytes.rs#L176)

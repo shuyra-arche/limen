@@ -118,15 +118,12 @@ impl Scan {
         if next >= store.capacity() {
             return Ok(Discovery::End);
         }
-        let Some((key, record)) = store.entries.published_at(next) else {
+        let Some((key, owner)) = store.owner_at(next) else {
             return Ok(Discovery::More);
         };
         // next() checked both the enclosing slot and the Cell generation
         // under this protection. The table supplies the original use key.
-        Ok(Discovery::Found((
-            Id(key.in_scope(self.cell())),
-            &record.owner,
-        )))
+        Ok(Discovery::Found((Id(key.in_scope(self.cell())), owner)))
     }
 
     /// Cancel a real unaccepted preparation or discover an accepted

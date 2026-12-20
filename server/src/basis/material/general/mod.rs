@@ -1,4 +1,7 @@
+//! Ordinary Cell admission, drainage and release of the original allocation.
+use super::{CellId, CellLocator, CellStorage, CellTurn, Disposition, TurnAccess};
 use super::{Error, Generation, Plot, RetainedRange, grip};
+use crate::utils::allocator::treaty::Retired;
 use crate::utils::identity::treaty::LocalPosition;
 
 mod admission;
@@ -19,6 +22,11 @@ pub(super) struct GeneralRecord {
     pub(super) admission: Admission<care::Care>,
 }
 
+// A maintenance round borrows these same two positions separately.
+fn accesses_drained(grips: &grip::Book, exception: &care::usage::Exception) -> bool {
+    grips.is_empty() && exception.state.is_none()
+}
+
 impl GeneralStorage {
     pub(super) fn new<const N: usize>(storage: &'static mut grip::Pool<N>) -> Result<Self, Error> {
         // The exception follows the ordinary positions in the access key namespace.
@@ -36,7 +44,7 @@ impl GeneralStorage {
     }
 
     fn drained(&self) -> bool {
-        self.grips.is_empty() && self.exception.state.is_none()
+        accesses_drained(&self.grips, &self.exception)
     }
 
     pub(super) fn record(&self) -> Result<&GeneralRecord, Error> {
@@ -54,6 +62,75 @@ pub(super) enum Material {
     /// require an independently registered View in the Deck.
     Unmapped,
     WithCareReceiver,
+}
+
+impl CellLocator {
+    pub(in crate::basis) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.open_general(&mut self.slot().locked(held)).map(|_| ())
+    }
+
+    // Keep the checked generation and admission tied to the same Cell borrow.
+    pub(super) fn open_general<'a>(
+        self,
+        held: &'a mut CellTurn<'_>,
+    ) -> Result<&'a mut GeneralStorage, Error> {
+        let slot = self.state(held)?.general_mut()?;
+        if !slot.record()?.admission.is_open() {
+            return Err(Error::Shut);
+        }
+        Ok(slot)
+    }
+}
+
+impl Disposition {
+    pub(in crate::basis) fn shut_disposition(
+        &self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        let mut cell = self.slot().locked(held);
+        self.state(&mut cell)?
+            .general_mut()?
+            .record_mut()?
+            .admission
+            .shut()
+    }
+
+    /// End the original general physical use only after every registered
+    /// access has settled. The caller owns this exact disposition and
+    /// retains the original Cell Turn until it publishes the return.
+    pub(in crate::basis::material) unsafe fn retire_general(
+        &self,
+        held: &mut CellTurn<'_>,
+    ) -> Result<Retired, Error> {
+        let slot = self.state(held)?.general_mut().map_err(|_| Error::Access)?;
+        let record = slot.record()?;
+        if !slot.drained() || matches!(record.storage, Material::WithCareReceiver) {
+            return Err(Error::Access);
+        }
+        let GeneralRecord {
+            plot: allocation, ..
+        } = slot.record.take().expect("validated Cell");
+        Ok(unsafe { allocation.retire() })
+    }
+}
+
+impl CellStorage {
+    /// Confirm that the original generation no longer owns physical
+    /// material. A later instance in the same slot is not this Cell.
+    pub(in crate::basis) fn check_retired(
+        &self,
+        held: &mut TurnAccess<'_>,
+        id: CellId,
+    ) -> Result<(), Error> {
+        if !id.names_storage(self) {
+            return Err(Error::Scope);
+        }
+        let state = held.access(&self.0).ok_or(Error::Scope)?;
+        if state.generation == Some(id.generation) && state.is_live() {
+            return Err(Error::Access);
+        }
+        Ok(())
+    }
 }
 
 mod construction;

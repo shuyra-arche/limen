@@ -199,7 +199,8 @@ impl ByteRequest {
             }
             permit.narrow(range, request)?;
             let audience = request.audience.expect("direct byte audience");
-            cell.check_open(held)?;
+            let mut locked = cell.slot().locked(held);
+            let slot = cell.open_general(&mut locked)?;
             let extent = cell
                 .physical()
                 .start()
@@ -207,13 +208,7 @@ impl ByteRequest {
                 .and_then(|start| start.range(range.length()))
                 .ok_or(Error::Scope)?;
             let id = {
-                let mut locked = cell.slot().locked(held);
-                let slot = cell.state(&mut locked)?.general_mut()?;
-                let record = slot.record()?;
-                if !record.admission.is_open() {
-                    return Err(Error::Shut);
-                }
-                let GeneralMaterial::Retained(storage) = &record.storage else {
+                let GeneralMaterial::Retained(storage) = &slot.record()?.storage else {
                     return Err(Error::Access);
                 };
                 if !storage

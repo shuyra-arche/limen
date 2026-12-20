@@ -94,6 +94,11 @@ impl Fixture {
     }
 
     fn finish(self, grants: &[(PooledRecord<CellPermit>, HoldingAccess<CellPermit>)]) {
+        self.close(grants);
+        self.refund();
+    }
+
+    fn close(&self, grants: &[(PooledRecord<CellPermit>, HoldingAccess<CellPermit>)]) {
         for (record, grant) in grants {
             grant.release().unwrap();
             record.reclaim(TurnMode::Fast).unwrap();
@@ -113,6 +118,9 @@ impl Fixture {
             (0..16)
                 .any(|_| self.home.advance_close(TurnMode::Fast).unwrap() == CloseProgress::Retired)
         );
+    }
+
+    fn refund(self) {
         let mut retired = None;
         unsafe { self.returning.retire(self.id, &mut retired, TurnMode::Fast) }.unwrap();
         let mut receipt = None;
@@ -864,4 +872,53 @@ fn final_cell_issue_can_return_but_cannot_reopen_the_same_storage() {
     })
     .unwrap();
     assert_eq!(allowance.balance(), Ok(before));
+}
+
+#[test]
+fn a_closed_cell_keeps_its_disposition_until_the_last_palm_leaves() {
+    std::thread::spawn(|| {
+        crate::utils::sync::local::supply::<8>();
+        let allowance = cell_allowance();
+        let before = allowance.balance().unwrap();
+        let fixture = Fixture::publish(ordinary_slot(), &allowance);
+        let funding = fund_pend_pool();
+        let grant = fixture.grant(funding.supply);
+        let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
+        let [first, second] = [(); 2].map(|_| {
+            let palm = &*Box::leak(Box::new(grip::Palm::new()));
+            let id = palm
+                .prepare(
+                    grant.1,
+                    range,
+                    grip::Spec::for_direct_bytes(fixture.consumer, Rights::READ),
+                    TurnMode::Fast,
+                )
+                .unwrap();
+            (palm, id)
+        });
+        fixture.close(&[grant]);
+        let mut scan = fixture.returning.closed_accesses(fixture.id).unwrap();
+        for (palm, id) in [first, second] {
+            let mut returned = None;
+            assert_eq!(
+                unsafe {
+                    fixture
+                        .returning
+                        .retire(fixture.id, &mut returned, TurnMode::Fast)
+                },
+                Err(Error::Access)
+            );
+            assert!(returned.is_none());
+            assert_eq!(fixture.returning.observe(), Ok(Some(fixture.id)));
+            assert!(matches!(scan.advance(TurnMode::Fast), Ok(grip::Step::More)));
+            assert_eq!(palm.observe(), Ok(None));
+            assert!(matches!(palm.discover_access(id), Err(Error::Scope)));
+        }
+        assert!(matches!(scan.advance(TurnMode::Fast), Ok(grip::Step::End)));
+        fixture.refund();
+        funding.finish();
+        assert_eq!(allowance.balance(), Ok(before));
+    })
+    .join()
+    .unwrap();
 }

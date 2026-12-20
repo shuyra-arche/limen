@@ -139,7 +139,7 @@ fn phase(cell: CellId, care: &Care, grips: &grip::Book, exception: &usage::Excep
 
 impl Maintained<'_> {
     fn drained(&self) -> bool {
-        self.grips.is_empty() && self.exception.state.is_none()
+        super::accesses_drained(self.grips, self.exception)
     }
 
     fn phase(&self) -> CarePhase {
@@ -222,9 +222,8 @@ impl CellLocator {
         mode: CareMode,
         current: HoldingIdentity,
     ) -> Result<CareId, Error> {
-        self.check_open(held)?;
-        let state = held.access(&self.slot().0).expect("original Cell");
-        let slot = state.general_mut()?;
+        let mut locked = self.slot().locked(held);
+        let slot = self.open_general(&mut locked)?;
         slot.exception.next_exception()?;
         let record = slot.record_mut()?;
         if !matches!(record.storage, GeneralMaterial::Retained(_)) {
