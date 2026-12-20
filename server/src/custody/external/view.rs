@@ -156,7 +156,7 @@ impl Custody {
         // Hold this exclusive borrow from the capacity check through
         // joint publication. No private claim survives this operation.
         let mut effects = work.borrow();
-        let effect = effects.vacant()?;
+        let effect = effects.vacancy()?;
         // Exclusive idle custody excludes old uses, installations and table edits.
         let prepared = unsafe {
             custody.prepare_idle_page(
@@ -193,7 +193,7 @@ impl Custody {
                 |checked, id, held| {
                     // The original idle tree excludes every native walker.
                     let leaf = unsafe { checked.publish(held) };
-                    let published = effects.publish(effect, id, Some(leaf));
+                    let published = effect.publish(id, Some(leaf));
                     ControlFlow::Continue(Some(published))
                 },
             )
@@ -331,7 +331,7 @@ impl Custody {
             return Err(Error::Busy);
         }
         let mut effects = work.borrow();
-        let effect = effects.vacant()?;
+        let effect = effects.vacancy()?;
         source.while_reserved(reservation, || {
             // Source quiescence and the idle original tree exclude any native walker.
             let prepared = unsafe { custody.prepare_idle_page(address, physical, native, mode) }
@@ -366,7 +366,7 @@ impl Custody {
                     |held| prepared.check(held).map_err(Error::Table),
                     |checked, id, held| {
                         let leaf = unsafe { checked.publish(held) };
-                        let published = effects.publish(effect, id, Some(leaf));
+                        let published = effect.publish(id, Some(leaf));
                         ControlFlow::Continue(Some(published))
                     },
                 )

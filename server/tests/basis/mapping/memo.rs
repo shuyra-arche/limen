@@ -307,10 +307,16 @@ fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
     let (a, b) = {
         let mut effects = supply.borrow();
         let a: EffectPosition = (first, effects.vacant().unwrap());
+        // Native discovery can fail after choosing a position. Releasing
+        // just the borrow must leave the identical vacancy available.
+        {
+            let _vacant = effects.vacancy().unwrap();
+        }
+        assert_eq!(effects.vacant(), Ok(a.1));
         assert_eq!(effects.retained(a), Err(Error::State));
-        assert_eq!(effects.publish(a.1, first, 11), a.1);
+        assert_eq!(effects.vacancy().unwrap().publish(first, 11), a.1);
         let b: EffectPosition = (other, effects.vacant().unwrap());
-        assert_eq!(effects.publish(b.1, other, 22), b.1);
+        assert_eq!(effects.vacancy().unwrap().publish(other, 22), b.1);
         assert_eq!(effects.vacant(), Err(Error::Capacity));
         effects.begin_edit(a).unwrap();
         *effects.editing_mut(a) = 33;
@@ -337,7 +343,7 @@ fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
     assert_eq!(effects.editing(), None);
     assert_eq!(effects.retained(b), Ok(&22));
     assert_eq!(effects.vacant(), Ok(a.1));
-    assert_eq!(effects.publish(a.1, replacement, 44), a.1);
+    assert_eq!(effects.vacancy().unwrap().publish(replacement, 44), a.1);
     assert_eq!(effects.begin_edit(a), Err(Error::State));
     assert_eq!(effects.editing(), None);
     let current: EffectPosition = (replacement, a.1);

@@ -112,10 +112,9 @@ impl Editor<'_, '_, '_> {
         if let Some(grant) = authorization {
             grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
-        let translation = self
-            .prepare_native(address, physical, leaf, privilege, mode)
+        let translation = Self::prepare_native(self.root, address, physical, leaf, privilege, mode)
             .map_err(Error::Table)?;
-        self.work.stage(slot, input.id(), translation);
+        slot.stage(input.id(), translation);
         let result = plan
             .acquire(mode, |held| {
                 let root = &*self.root;
@@ -131,7 +130,8 @@ impl Editor<'_, '_, '_> {
                     held,
                     |_| {
                         root.installed().ok_or(Error::Scope)?;
-                        let translation = work.staged(input.id())?;
+                        let staged = work.staged(input.id())?;
+                        let translation = staged.native();
                         if translation.phase() != TranslationPhase::Prepared
                             || translation.physical() != physical
                             || crate::basis::nest::logical_range(translation.range()) != range
@@ -140,9 +140,9 @@ impl Editor<'_, '_, '_> {
                         {
                             return Err(Error::Cell(material::Error::Scope));
                         }
-                        Ok(work)
+                        Ok(staged)
                     },
-                    |work, id, _| core::ops::ControlFlow::Break(work.accept(input.id(), id)),
+                    |staged, id, _| core::ops::ControlFlow::Break(staged.accept(id)),
                 )
             })
             .map_err(Error::from)

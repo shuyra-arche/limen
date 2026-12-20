@@ -291,7 +291,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
             let local = {
                 let effects = &mut owner;
                 let local = effects.vacant().unwrap();
-                effects.stage(local, current, 5);
+                effects.free_effect().unwrap().stage(current, 5);
                 let interrupted = effects.cancel(|native| {
                     *native = 7;
                     Err(mapping::Error::Busy)
@@ -302,8 +302,11 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
             let effects = &mut owner;
             assert!(effects.has_preparation());
             assert_eq!(effects.vacant(), Err(mapping::Error::Capacity));
-            assert_eq!(effects.staged(original), Err(mapping::Error::Scope));
-            assert_eq!(effects.staged(current), Ok(&7));
+            assert!(matches!(
+                effects.staged(original),
+                Err(mapping::Error::Scope)
+            ));
+            assert_eq!(*effects.staged(current).unwrap().native(), 7);
             effects
                 .cancel(|native| {
                     assert_eq!(*native, 7);
@@ -315,7 +318,10 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
                 Err(mapping::Error::State)
             );
             assert_eq!(effects.vacant(), Ok(local));
-            assert_eq!(effects.staged(current), Err(mapping::Error::Scope));
+            assert!(matches!(
+                effects.staged(current),
+                Err(mapping::Error::Scope)
+            ));
         }
         // Hold either the local key or the enclosing instance fixed. Neither
         // an obsolete generation nor another Cell may resolve or cancel it.
@@ -426,14 +432,28 @@ fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
     let view = ViewId::at(DeckId::test_at(NestId::unused(), key), (key, key));
     for private_first in [false, true] {
         let mut effects = Box::leak(Box::new(EffectStorage::<u64, 2>::new())).bind();
-        let local = effects.free_effect().unwrap();
-        effects.stage(local, earlier, 10);
-        let ticket: EffectPosition = (view, effects.accept(earlier, view));
+        let local = effects.vacant().unwrap();
+        effects.free_effect().unwrap().stage(earlier, 10);
+        // Refusal after inspecting the native work must preserve the
+        // original request, including when another Grip is presented.
+        assert_eq!(*effects.staged(earlier).unwrap().native(), 10);
+        assert!(matches!(
+            effects.staged(current),
+            Err(mapping::Error::Scope)
+        ));
+        assert!(effects.has_preparation());
+        assert!(matches!(effects.free_effect(), Err(mapping::Error::Busy)));
+        let ticket: EffectPosition = (view, effects.staged(earlier).unwrap().accept(view));
         assert_eq!(ticket.1, local);
+        assert!(matches!(
+            effects.staged(earlier),
+            Err(mapping::Error::Scope)
+        ));
+        assert_eq!(effects.retained(ticket), Ok(&10));
         assert!(!effects.has_preparation());
-        let pending = effects.free_effect().unwrap();
+        let pending = effects.vacant().unwrap();
         assert_ne!(pending, local);
-        effects.stage(pending, current, 20);
+        effects.free_effect().unwrap().stage(current, 20);
         assert_eq!(
             effects.cancel(|native| {
                 *native += 1;
@@ -445,9 +465,12 @@ fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
         effects.require_removal(ticket);
         *effects.editing_mut(ticket) += 2;
         assert_eq!(effects.vacant(), Err(mapping::Error::Capacity));
-        assert_eq!(effects.free_effect(), Err(mapping::Error::Busy));
-        assert_eq!(effects.staged(earlier), Err(mapping::Error::Scope));
-        assert_eq!(effects.staged(current), Ok(&21));
+        assert!(matches!(effects.free_effect(), Err(mapping::Error::Busy)));
+        assert!(matches!(
+            effects.staged(earlier),
+            Err(mapping::Error::Scope)
+        ));
+        assert_eq!(*effects.staged(current).unwrap().native(), 21);
         assert_eq!(effects.retained(ticket), Ok(&12));
         let finish = |native: &mut u64| {
             assert_eq!(*native, 21);
@@ -456,21 +479,25 @@ fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
         if private_first {
             effects.cancel(finish).unwrap();
             assert_eq!(effects.vacant(), Ok(pending));
-            assert_eq!(effects.free_effect(), Err(mapping::Error::Busy));
+            assert!(matches!(effects.free_effect(), Err(mapping::Error::Busy)));
             assert!(effects.removing(view));
             assert_eq!(effects.retained(ticket), Ok(&12));
             effects.settle(ticket);
         } else {
             effects.settle(ticket);
             assert_eq!(effects.vacant(), Ok(local));
-            assert_eq!(effects.free_effect(), Err(mapping::Error::Busy));
-            assert_eq!(effects.staged(current), Ok(&21));
+            assert!(matches!(effects.free_effect(), Err(mapping::Error::Busy)));
+            assert_eq!(*effects.staged(current).unwrap().native(), 21);
             effects.cancel(finish).unwrap();
         }
-        assert_eq!(effects.free_effect(), Ok(local));
+        assert!(effects.free_effect().is_ok());
+        assert_eq!(effects.vacant(), Ok(local));
         assert!(!effects.has_preparation());
         assert_eq!(effects.editing(), None);
-        assert_eq!(effects.staged(current), Err(mapping::Error::Scope));
+        assert!(matches!(
+            effects.staged(current),
+            Err(mapping::Error::Scope)
+        ));
         assert_eq!(effects.retained(ticket), Err(mapping::Error::State));
     }
     first.cancel(earlier, TurnMode::Fast).unwrap();

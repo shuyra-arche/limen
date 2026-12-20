@@ -43,7 +43,25 @@ done
 
 compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format json
     --target "$target" -D warnings -C panic=abort --extern "limen_server=$artifact" --extern "metal=$metal"
-    "${dependencies[@]}" --out-dir "$scratch" server/tests/entry/boot/contracts.rs)
+    "${dependencies[@]}" --out-dir "$scratch")
+# A capacity check and a checked private request borrow their exact
+# positions until transfer. No second writer or repeated transfer is legal.
+effects=("${compile[@]}" server/tests/custody/effect.rs)
+"${effects[@]}"
+for probe in alias:E0499 replay:E0382; do
+    if "${effects[@]}" --cfg "${probe%:*}" 2>"$scratch/effect.jsonl"; then
+        printf 'Unexpected native effect access for %s\n' "$probe" >&2
+        exit 1
+    fi
+    if ! jq -es --arg code "${probe#*:}" '
+        [.[] | select(.level == "error" and .code != null) | .code.code]
+        | length == 3 and all(. == $code)' "$scratch/effect.jsonl" >/dev/null; then
+        cat "$scratch/effect.jsonl" >&2
+        exit 1
+    fi
+done
+
+compile+=(server/tests/entry/boot/contracts.rs)
 "${compile[@]}"
 for contract in receiver role mapping material grant mapping-move material-move \
     return-authority return-clone return-construction pend-pool-lifetime pend-edge-lifetime pend-pool-permit pend-scope-lifetime \

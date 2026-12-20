@@ -148,7 +148,7 @@ impl Custody<'_, '_> {
 
 impl Editor<'_, '_, '_> {
     fn prepare_native(
-        &mut self,
+        root: &mut Usage<'_, '_, CellPage>,
         address: InternalAddress,
         physical: PhysicalRange,
         access: LeafAccess,
@@ -160,7 +160,7 @@ impl Editor<'_, '_, '_> {
             Privilege::User => Usage::prepare_user_translation,
         };
         prepare(
-            self.root,
+            root,
             address,
             physical.start(),
             physical.length(),
@@ -361,16 +361,16 @@ impl Editor<'_, '_, '_> {
         if let Some(span) = span {
             span.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
-        let translation = self
-            .prepare_native(
-                super::range(relation.range).start(),
-                physical,
-                leaf,
-                privilege,
-                mode,
-            )
-            .map_err(Error::Table)?;
-        self.work.stage(effect, input.id(), translation);
+        let translation = Self::prepare_native(
+            self.root,
+            super::range(relation.range).start(),
+            physical,
+            leaf,
+            privilege,
+            mode,
+        )
+        .map_err(Error::Table)?;
+        effect.stage(input.id(), translation);
         let result = plan
             .acquire(mode, |held| {
                 let root = &*self.root;
@@ -387,7 +387,8 @@ impl Editor<'_, '_, '_> {
                     held,
                     |_| {
                         root.installed().ok_or(Error::Scope)?;
-                        let translation = work.staged(input.id())?;
+                        let staged = work.staged(input.id())?;
+                        let translation = staged.native();
                         if crate::basis::nest::logical_range(translation.range()) != relation.range
                             || translation.physical() != physical
                             || translation.access() != leaf
@@ -396,9 +397,9 @@ impl Editor<'_, '_, '_> {
                         {
                             return Err(Error::Scope);
                         }
-                        Ok(work)
+                        Ok(staged)
                     },
-                    |work, id, _| core::ops::ControlFlow::Break(work.accept(input.id(), id)),
+                    |staged, id, _| core::ops::ControlFlow::Break(staged.accept(id)),
                 )
             })
             .map_err(Error::from)
