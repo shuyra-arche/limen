@@ -2,9 +2,9 @@
 
 use crate::{
     basis::{
-        care::{CareId, CareMode, CareReceiver},
+        care::{CareId, CareMode, CarePhase, CareReceiver},
         material::{CareExit, CellLocator, Disposition, grip},
-        pend::{HOLDING_TURNS, HoldingIdentity},
+        pend::HOLDING_TURNS,
     },
     utils::sync::treaty::{TurnAccess, TurnMode},
 };
@@ -14,7 +14,7 @@ use super::{Error, Flat, FlatPermit, FlatRight, HeldAt, TurnScope, data::Boundar
 mod control;
 pub use control::CareControl;
 use control::Successor;
-pub(crate) use control::maintenance_successor;
+use metal::memory::access::treaty::ram::synchronize_coherent;
 mod ordinary;
 mod request;
 mod resident;
@@ -62,6 +62,27 @@ pub(super) struct PreparedExit<'held> {
 }
 
 impl<'held> PreparedExit<'held> {
+    /// Finish the preflighted physical round. The original Flat still
+    /// owns its Care binding until any Data decision has been committed.
+    pub(super) fn commit_cell(
+        &self,
+        held: &mut TurnAccess<'held>,
+        cell: CellLocator,
+    ) -> Result<(), Error> {
+        let CareReceipt {
+            round,
+            after,
+            result,
+            ..
+        } = self.receipt;
+        let exit = match result {
+            CareResult::Opened => CareExit::Open,
+            CareResult::Released | CareResult::Converted => CareExit::Shut,
+        };
+        cell.finish_maintenance_exit(held, round, after, exit)
+            .map_err(Error::from)
+    }
+
     pub(super) fn removal(
         &self,
         content: Option<&super::data::SettledContent<'held>>,
@@ -75,14 +96,6 @@ impl<'held> PreparedExit<'held> {
             assert_eq!(boundary.after, self.receipt.after);
         }
         (self.receipt.held, self.ticket)
-    }
-}
-
-impl CareRequestId {
-    /// Withdraw an unbegun consent by its original controller. Offer identity
-    /// survives revocation of the grant or retirement of the original Slot.
-    pub fn cancel(self, current: impl Into<CareControl>) -> Result<(), Error> {
-        self.cancel_offer(current.into().identity())
     }
 }
 
@@ -115,23 +128,6 @@ impl Flat {
         original.bind_care(request);
     }
 
-    fn begin_consented(
-        &self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        cell: CellLocator,
-        ticket: CareRequestId,
-        current: HoldingIdentity,
-        successor: Successor,
-    ) -> Result<CareId, Error> {
-        let offer = ticket.consented_offer(held, at, current, successor)?;
-        self.check_unmaintained(held, at)?;
-        let round = cell.begin_maintenance(held, offer.mode, current)?;
-        self.bind_request(held, at, ticket);
-        ticket.start(held, offer, round);
-        Ok(round)
-    }
-
     fn bound_care(
         &self,
         held: &mut TurnAccess<'_>,
@@ -145,22 +141,6 @@ impl Flat {
             return Err(Error::Scope);
         }
         Ok(binding)
-    }
-
-    fn succeed_held(
-        &self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        cell: CellLocator,
-        round: Option<CareId>,
-        ticket: CareRequestId,
-        proposed: CareControl,
-    ) -> Result<(), Error> {
-        let Some(round) = round else {
-            return ticket.consent(held, at, proposed.successor());
-        };
-        self.bound_care(held, at, cell, ticket)?
-            .takeover(held, cell, round, proposed)
     }
 
     // Observe the active request by reference. Only the exact preflighted
@@ -257,27 +237,6 @@ impl Flat {
             Ok(())
         })
     }
-
-    /// Finish the preflighted physical round. The original Flat still
-    /// owns its Care binding until any Data decision has been committed.
-    pub(super) fn commit_cell_exit<'held>(
-        held: &mut TurnAccess<'held>,
-        cell: CellLocator,
-        prepared: &PreparedExit<'held>,
-    ) -> Result<(), Error> {
-        let CareReceipt {
-            round,
-            after,
-            result,
-            ..
-        } = prepared.receipt;
-        let exit = match result {
-            CareResult::Opened => CareExit::Open,
-            CareResult::Released | CareResult::Converted => CareExit::Shut,
-        };
-        cell.finish_maintenance_exit(held, round, after, exit)
-            .map_err(Error::from)
-    }
 }
 
 impl HeldAt {
@@ -325,6 +284,77 @@ impl HeldAt {
 }
 
 impl CareId {
+    pub fn phase(self, flat: &Flat, expected: HeldAt, mode: TurnMode) -> Result<CarePhase, Error> {
+        flat.with_slot(expected, mode, |held, cell| {
+            Ok(cell.maintenance_phase(held, self)?)
+        })
+    }
+
+    /// Capture the Cell's exact round through the original Slot.
+    pub fn observe_quiescence(
+        self,
+        flat: &Flat,
+        expected: HeldAt,
+        after: Option<grip::Id>,
+        mode: TurnMode,
+    ) -> Result<crate::basis::care::CareObservation, Error> {
+        flat.with_slot(expected, mode, |held, cell| {
+            Ok(cell.quiescence_observation(held, self, after)?)
+        })
+    }
+
+    /// Reacquire the single original Draining cursor, including after
+    /// the discovery worker was interrupted. No new access is issued.
+    pub fn accesses(
+        self,
+        flat: &Flat,
+        expected: HeldAt,
+        mode: TurnMode,
+    ) -> Result<grip::Scan, Error> {
+        flat.with_slot(expected, mode, |held, cell| {
+            cell.maintenance_phase(held, self)?;
+            Ok(grip::Scan::maintaining(self, cell.slot(), held)?)
+        })
+    }
+
+    /// Advance one original drain or visibility step. The actual empty
+    /// AccessStore admits Synchronizing; a separate qualified coherent
+    /// memory barrier outside Turns admits Quiescent for that same round.
+    ///
+    /// # Safety
+    /// Only coherent Normal CPU RAM is admitted by this local profile.
+    /// The original owner excludes all independent accesses (including
+    /// remote processors, devices and noncoherent aliases) and keeps
+    /// the backing mapping valid. All previously accepted accesses must
+    /// complete their own actual retirement contracts. A fence is not
+    /// a substitute for those contracts or any required cache maintenance.
+    pub unsafe fn advance(
+        self,
+        flat: &Flat,
+        expected: HeldAt,
+        mode: TurnMode,
+    ) -> Result<CarePhase, Error> {
+        use core::ops::ControlFlow::{Break, Continue};
+
+        // A drain which just became empty still returns Synchronizing.
+        // Only a subsequent call may perform the barrier outside the Turn.
+        let step = flat.with_slot(expected, mode, |held, cell| {
+            Ok(match cell.maintenance_phase(held, self)? {
+                CarePhase::Draining { .. } => Break(cell.advance_drain(held, self)?),
+                CarePhase::Synchronizing { after } => Continue(after),
+                other => Break(other),
+            })
+        })?;
+        let after = match step {
+            Break(phase) => return Ok(phase),
+            Continue(after) => after,
+        };
+        synchronize_coherent();
+        flat.with_slot(expected, mode, |held, cell| {
+            Ok(unsafe { cell.finish_synchronization(held, self, after) }?)
+        })
+    }
+
     /// Recover the original in-flight receiver through the Slot and check
     /// its registration with the Cell. An independent worker can settle it
     /// after either controller or the initiating caller disappears.

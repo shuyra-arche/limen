@@ -51,7 +51,7 @@ pub use data::{
 pub(super) use data::{EvidenceIssueSeal, FoundingSeal};
 pub use data::{RecoveryWindow, ResidentPage};
 pub use identity::FlatId;
-pub(crate) use maintenance::{PAIR_MAINTENANCE_TURNS, maintenance_successor};
+pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
 pub use request::{SlotOperation, SlotReceipt, SlotRequest, SlotRequestId, SlotResult};
 pub use retirement::{
     DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn, RecoveryDeleteReceiver,

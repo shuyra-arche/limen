@@ -1125,15 +1125,37 @@ fn resume_after_takeover(
     let ticket = request
         .prepare_resident(flat, held, current, successor.reference(), Fast)
         .unwrap();
+    assert_eq!(ticket.observe(), Ok(CareRequestState::Offered));
+    assert_eq!(
+        ticket.begin_resident(flat, held, current, Fast),
+        Err(hold::Error::Conflict)
+    );
     ticket.accept_resident(flat, held, successor, Fast).unwrap();
+    // Retries of the same offer and consent cannot reopen the proposal
+    // or spend the separately held right to take over the active round.
+    assert_eq!(
+        request.prepare_resident(flat, held, current, successor.reference(), Fast),
+        Ok(ticket)
+    );
+    ticket.accept_resident(flat, held, successor, Fast).unwrap();
+    assert_eq!(ticket.observe(), Ok(CareRequestState::Consented));
     let maintenance = ticket.begin_resident(flat, held, current, Fast).unwrap();
     assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
+    assert_eq!(ticket.takeover_recorded(), Ok(false));
+    assert_eq!(
+        ticket.accept_resident(flat, held, successor, Fast),
+        Err(hold::Error::Conflict)
+    );
     assert_eq!(ticket.takeover_recorded(), Ok(false));
     ticket
         .takeover_resident(flat, held, maintenance, successor, Fast)
         .unwrap();
     assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
     assert_eq!(ticket.takeover_recorded(), Ok(true));
+    assert_eq!(
+        ticket.takeover_resident(flat, held, maintenance, successor, Fast),
+        Err(hold::Error::Scope)
+    );
     assert_eq!(
         unsafe { maintenance.advance(flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })

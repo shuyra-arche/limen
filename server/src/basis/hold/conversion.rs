@@ -314,7 +314,7 @@ impl Flat {
                     let output_slots = conversion::check_outputs(held, outputs)?;
                     let ready = allocator.preflight(held, inputs)?;
 
-                    Self::commit_cell_exit(held, cell, &exit)?;
+                    exit.commit_cell(held, cell)?;
                     let original = self.consume_maintained(held, exit, None);
                     // All source, Cell, Flat, and resident result checks precede the
                     // first write, and the output slots stay in this same Turn.
@@ -464,7 +464,7 @@ impl Flat {
 
                     let originals = array::from_fn(|index| {
                         let exit = exits[index].take().expect("preflighted exit");
-                        Self::commit_cell_exit(held, cells[index], &exit)
+                        exit.commit_cell(held, cells[index])
                             .expect("all preflighted boundaries remain protected");
                         self.consume_maintained(held, exit, None)
                     });

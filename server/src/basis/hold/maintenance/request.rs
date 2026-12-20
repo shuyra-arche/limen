@@ -1,23 +1,24 @@
-//! Resident consent, active request and historical maintenance result.
+//! Consent belongs to one request generation. Freeze binds that generation
+//! to the Slot and transfers current control to the Cell. Only a successful
+//! physical handoff consumes the original successor's consent.
 
 use crate::{
     basis::{
-        care::{CareId, CareMode, CarePhase},
+        care::{CareId, CareMode},
         material::{CellLocator, grip},
-        pend::HoldingIdentity,
+        pend::{HoldingAccess, HoldingIdentity, Observe},
     },
     utils::{
         identity::treaty::{Outcome, Use},
-        sync::treaty::{TurnAccess, TurnMode},
+        sync::treaty::TurnAccess,
     },
 };
 
-use super::control::Successor;
+use super::{CareControl, FlatPermit, Successor};
 use crate::basis::hold::{
     Error, Flat, HeldAt,
     result::{Prepaid, Request, RequestId},
 };
-use metal::memory::access::treaty::ram::synchronize_coherent;
 
 /// Prepaid storage for one offer, active request or unacknowledged result.
 pub type CareRequest = Request<Work, CareReceipt>;
@@ -26,7 +27,7 @@ pub type CareRequestId = RequestId<Work, CareReceipt>;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct Offer {
     held: HeldAt,
-    pub(in crate::basis::hold) mode: CareMode,
+    mode: CareMode,
     current: HoldingIdentity,
     successor: Successor,
 }
@@ -37,29 +38,6 @@ pub struct Offer {
 pub struct Active {
     round: CareId,
     takeover: Outcome<Successor, ()>,
-}
-
-impl super::CareBinding {
-    /// The original Slot and the acting successor have been checked.
-    /// A rejected physical handoff leaves the consent pending.
-    pub(super) fn takeover(
-        self,
-        held: &mut TurnAccess<'_>,
-        cell: CellLocator,
-        round: CareId,
-        successor: super::CareControl,
-    ) -> Result<(), Error> {
-        let ticket = self.request();
-        if ticket.active(held, round)?.takeover.pending() != Some(&successor.successor()) {
-            return Err(Error::Scope);
-        }
-        cell.takeover_maintenance(held, round, successor.identity())?;
-        let Work::Active(active) = ticket.position(held).work_mut(ticket.generation()) else {
-            unreachable!("checked active request");
-        };
-        active.takeover.resolve(());
-        Ok(())
-    }
 }
 
 impl Active {
@@ -154,7 +132,7 @@ impl CareRequestId {
         request.read(self.generation()).ok_or(Error::Scope)
     }
 
-    pub(super) fn consent(
+    fn consent(
         self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
@@ -172,22 +150,61 @@ impl CareRequestId {
         Ok(())
     }
 
-    /// Match both roots revalidated by Flat in this same Turn to the
-    /// actual offer and consent.
-    pub(super) fn consented_offer(
+    /// The Slot and both live roots were rechecked by the ordinary
+    /// or Resident admission path in this same Turn. No request changes
+    /// until the original physical Cell accepts the freeze.
+    pub(super) fn begin_consented(
         self,
         held: &mut TurnAccess<'_>,
+        flat: &Flat,
         at: HeldAt,
+        cell: CellLocator,
         current: HoldingIdentity,
         successor: Successor,
-    ) -> Result<Offer, Error> {
+    ) -> Result<CareId, Error> {
         let Use::Pending(Work::Consented(offer)) = self.read(self.position(held))? else {
             return Err(Error::Conflict);
         };
         if offer.held != at || offer.current != current || offer.successor != successor {
             return Err(Error::Scope);
         }
-        Ok(*offer)
+        let offer = *offer;
+        flat.check_unmaintained(held, at)?;
+        let round = cell.begin_maintenance(held, offer.mode, current)?;
+        flat.bind_request(held, at, self);
+        let work = self.position(held).work_mut(self.generation());
+        assert!(matches!(work, Work::Consented(original) if *original == offer));
+        *work = Work::Active(Active {
+            round,
+            takeover: Outcome::Pending(offer.successor),
+        });
+        Ok(round)
+    }
+
+    /// Consent can be repeated until Begin. Taking over instead names an
+    /// active round and consumes exactly the successor accepted before it.
+    pub(super) fn succeed_held(
+        self,
+        held: &mut TurnAccess<'_>,
+        flat: &Flat,
+        at: HeldAt,
+        cell: CellLocator,
+        round: Option<CareId>,
+        successor: CareControl,
+    ) -> Result<(), Error> {
+        let Some(round) = round else {
+            return self.consent(held, at, successor.successor());
+        };
+        flat.bound_care(held, at, cell, self)?;
+        if self.active(held, round)?.takeover.pending() != Some(&successor.successor()) {
+            return Err(Error::Scope);
+        }
+        cell.takeover_maintenance(held, round, successor.identity())?;
+        let Work::Active(active) = self.position(held).work_mut(self.generation()) else {
+            unreachable!("checked active request");
+        };
+        active.takeover.resolve(());
+        Ok(())
     }
 
     pub(super) fn control_successor(self) -> Result<Successor, Error> {
@@ -199,15 +216,14 @@ impl CareRequestId {
             })?
     }
 
-    pub(super) fn start(self, held: &mut TurnAccess<'_>, offer: Offer, round: CareId) {
-        let work = self.position(held).work_mut(self.generation());
-        assert!(matches!(work, Work::Consented(original) if *original == offer));
-        *work = Work::Active(Active {
-            round,
-            takeover: Outcome::Pending(offer.successor),
-        });
+    pub(crate) fn ordinary_successor(self) -> Result<HoldingAccess<FlatPermit, Observe>, Error> {
+        match self.control_successor()? {
+            Successor::Ordinary(reference) => Ok(reference),
+            Successor::Recovery(_) => Err(Error::Scope),
+        }
     }
 
+    // A Candidate or an accepted DELETE has its own withdrawal path.
     pub(in crate::basis::hold) fn start_independent(
         self,
         held: &mut TurnAccess<'_>,
@@ -269,10 +285,8 @@ impl CareRequestId {
 
     /// An unbegun offer carries no accepted obligation and can be withdrawn
     /// by the original offerer even when the Slot or its grant is gone.
-    pub(in crate::basis::hold) fn cancel_offer(
-        self,
-        current: HoldingIdentity,
-    ) -> Result<(), Error> {
+    pub fn cancel(self, current: impl Into<CareControl>) -> Result<(), Error> {
+        let current = current.into().identity();
         self.storage()
             .state
             .acquire(|request| match self.read(request)? {
@@ -296,76 +310,5 @@ impl CareRequestId {
                 }
                 _ => Err(Error::Scope),
             })?
-    }
-}
-
-impl CareId {
-    pub fn phase(self, flat: &Flat, expected: HeldAt, mode: TurnMode) -> Result<CarePhase, Error> {
-        flat.with_slot(expected, mode, |held, cell| {
-            Ok(cell.maintenance_phase(held, self)?)
-        })
-    }
-
-    /// Capture the Cell's exact round through the original Slot.
-    pub fn observe_quiescence(
-        self,
-        flat: &Flat,
-        expected: HeldAt,
-        after: Option<grip::Id>,
-        mode: TurnMode,
-    ) -> Result<crate::basis::care::CareObservation, Error> {
-        flat.with_slot(expected, mode, |held, cell| {
-            Ok(cell.quiescence_observation(held, self, after)?)
-        })
-    }
-
-    /// Reacquire the single original Draining cursor, including after
-    /// the discovery worker was interrupted. No new access is issued.
-    pub fn accesses(
-        self,
-        flat: &Flat,
-        expected: HeldAt,
-        mode: TurnMode,
-    ) -> Result<grip::Scan, Error> {
-        flat.with_slot(expected, mode, |held, cell| {
-            cell.maintenance_phase(held, self)?;
-            Ok(grip::Scan::maintaining(self, cell.slot(), held)?)
-        })
-    }
-
-    /// Advance one original drain or visibility step. The actual empty
-    /// AccessStore admits Synchronizing; a separate qualified coherent
-    /// memory barrier outside Turns admits Quiescent for that same round.
-    ///
-    /// # Safety
-    /// Only coherent Normal CPU RAM is admitted by this local profile.
-    /// The original owner excludes all independent accesses (including
-    /// remote processors, devices and noncoherent aliases) and keeps
-    /// the backing mapping valid. All previously accepted accesses must
-    /// complete their own actual retirement contracts. A fence is not
-    /// a substitute for those contracts or any required cache maintenance.
-    pub unsafe fn advance(
-        self,
-        flat: &Flat,
-        expected: HeldAt,
-        mode: TurnMode,
-    ) -> Result<CarePhase, Error> {
-        let (phase, synchronize) = flat.with_slot(expected, mode, |held, cell| {
-            let phase = cell.maintenance_phase(held, self)?;
-            if matches!(phase, CarePhase::Draining { .. }) {
-                return Ok((cell.advance_drain(held, self)?, false));
-            }
-            Ok((phase, matches!(phase, CarePhase::Synchronizing { .. })))
-        })?;
-        if !synchronize {
-            return Ok(phase);
-        }
-        let CarePhase::Synchronizing { after } = phase else {
-            unreachable!("original visibility boundary");
-        };
-        synchronize_coherent();
-        flat.with_slot(expected, mode, |held, cell| {
-            Ok(unsafe { cell.finish_synchronization(held, self, after) }?)
-        })
     }
 }

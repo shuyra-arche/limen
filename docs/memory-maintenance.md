@@ -48,10 +48,10 @@ The following describes the Rust implementation.
 
 ## Slot operations and maintenance
 
-`hold/request.rs` and `hold/maintenance/request/` specialize the same prepaid
+`hold/request.rs` and `hold/maintenance/request.rs` specialize the same prepaid
 request and ticket. The owner admits the exact input and chooses its result.
-The Flat state, requests and synchronous receipts all use the same protected
-position. Conversion and confirmation each need one independently occupied
+Flat state, requests and synchronous receipts use separate instances of the
+same protected position type. Conversion and confirmation each need one independently occupied
 receipt, while only the requests retain observers across cancellation.
 Hold and Transfer replace a destination coordinate with the newly issued
 HeldAt. Release adds the original Cell identity. The retained operation
@@ -68,9 +68,17 @@ request and physical drain together. The Cell owns the current controller.
 An unconsumed successor observation must still locate the consenting
 installation when the caller disappears. It cannot act as a holding.
 
+[Begin](../server/src/basis/hold/maintenance/request.rs#L156) consumes a
+consented offer only after the Cell accepts the freeze.
+[Takeover](../server/src/basis/hold/maintenance/request.rs#L186) consumes
+the promised succession only after the Cell changes controller. Repeating
+consent never changes the controller. A refused takeover leaves it available
+for another attempt. [Advancement](../server/src/basis/hold/maintenance/mod.rs#L331)
+returns after each drain step. The next call performs the visibility barrier
+outside the Turn and rechecks the original round and last access.
+
 Draining, Synchronizing and Quiescent permit takeover. Accessing keeps the
-original operation through settlement. A refused physical handoff preserves
-the accepted consent. Candidate and DELETE rounds have no successor.
+original operation through settlement. Candidate and DELETE rounds have no successor.
 Their allowed exits follow the actual disposition and the appointed owner.
 A byte access consumes a Quiescent boundary and invalidates a prepared
 decision for that boundary. Gate exit rechecks the exact round and last

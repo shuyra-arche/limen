@@ -98,7 +98,7 @@ impl Flat {
                     range,
                 )?;
                 let successor = CareControl::recovery(held, self.id, *successor, issue)?;
-                self.succeed_held(held, expected, cell, round, ticket, successor)
+                ticket.succeed_held(held, self, expected, cell, round, successor)
             },
         )
     }
@@ -203,7 +203,7 @@ impl CareRequestId {
             mode,
             |plan| self.plan(plan),
             |held, cell, current| {
-                flat.begin_consented(held, expected, cell, self, current, original)
+                self.begin_consented(held, flat, expected, cell, current, original)
             },
         )
     }

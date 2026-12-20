@@ -96,7 +96,7 @@ impl CareRequestId {
         expected: HeldAt,
         mode: TurnMode,
     ) -> Result<CareId, Error> {
-        let successor = hold::maintenance_successor(self)?;
+        let successor = self.ordinary_successor()?;
         let source = HoldingSource::from(source).discover()?;
         let original = flat.prepare_slot(expected)?;
         let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();

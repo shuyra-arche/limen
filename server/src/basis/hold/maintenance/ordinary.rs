@@ -1,7 +1,7 @@
 //! Ordinary Slot maintenance admission, control and release.
 use super::{
     Boundary, CareId, CareMode, CareRequest, CareRequestId, CareResult, Error, Flat, FlatPermit,
-    FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, Successor, control,
+    FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, Successor,
 };
 use crate::basis::{
     hold::SlotPlan,
@@ -56,7 +56,7 @@ impl Flat {
         let cell = original.cell(held)?;
         let expected = original.at();
         let (current, successor) = self.ordinary_controllers(held, expected, current, successor)?;
-        self.begin_consented(held, expected, cell, ticket, current, successor)
+        ticket.begin_consented(held, self, expected, cell, current, successor)
     }
 }
 
@@ -104,7 +104,7 @@ impl Flat {
                     state.check_open()?;
                 }
                 self.check_right(held, expected, successor.reference(), FlatRight::Maintain)?;
-                self.succeed_held(held, expected, cell, round, ticket, successor.into())
+                ticket.succeed_held(held, self, expected, cell, round, successor.into())
             },
         )
     }
@@ -155,7 +155,7 @@ impl CareRequestId {
         current: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<CareId, Error> {
-        let successor = control::maintenance_successor(self)?;
+        let successor = self.ordinary_successor()?;
         flat.with_controllers(
             expected,
             current,
@@ -212,7 +212,7 @@ impl CareRequestId {
                     current.into(),
                     CareResult::Opened,
                 )?;
-                Flat::commit_cell_exit(held, cell, &exit)?;
+                exit.commit_cell(held, cell)?;
                 flat.finish_open(held, exit);
                 Ok(())
             },
@@ -260,7 +260,7 @@ impl CareRequestId {
                     current.into(),
                     CareResult::Released,
                 )?;
-                Flat::commit_cell_exit(held, cell, &exit)?;
+                exit.commit_cell(held, cell)?;
                 let disposition = flat.consume_maintained(held, exit, None);
                 receiver.receive_disposition(held, disposition);
                 Ok(())

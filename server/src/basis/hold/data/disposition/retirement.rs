@@ -193,7 +193,7 @@ impl Flat {
                 self.check_settlement(held, cell, boundary, ticket, delete)?
             }
         };
-        Self::commit_cell_exit(held, cell, &exit)?;
+        exit.commit_cell(held, cell)?;
         let turn = TurnScope::new(held);
         let settled = self
             .locked(held)
@@ -234,7 +234,7 @@ impl Flat {
                 }
                 let cancellation = data.plan_cancel(index, turn, boundary.held, boundary)?;
                 let exit = self.check_settlement(held, cell, boundary, ticket, delete)?;
-                Self::commit_cell_exit(held, cell, &exit)?;
+                exit.commit_cell(held, cell)?;
                 let turn = TurnScope::new(held);
                 let state = self.locked(held).expect("preflighted original Flat");
                 let settled = state.finish_candidate_withdrawal(turn, boundary, cancellation);

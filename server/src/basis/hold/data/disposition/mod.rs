@@ -132,7 +132,7 @@ impl Flat {
                     control,
                     commit.result(),
                 )?;
-                Self::commit_cell_exit(held, cell, &exit)?;
+                exit.commit_cell(held, cell)?;
                 let turn = TurnScope::new(held);
                 let state = self.locked(held).expect("preflighted original Flat");
                 let (index, data) = state

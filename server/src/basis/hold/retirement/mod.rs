@@ -211,7 +211,7 @@ impl Flat {
             returning.check_disposition(held, cell.id(), prepaid)?;
             let disposition = if let Some((ticket, boundary)) = maintenance {
                 let exit = self.check_settlement(held, cell, boundary, ticket, delete)?;
-                Self::commit_cell_exit(held, cell, &exit)?;
+                exit.commit_cell(held, cell)?;
                 let settled = content.map(|cancellation| {
                     self.locked(held)
                         .expect("original Flat still protected")

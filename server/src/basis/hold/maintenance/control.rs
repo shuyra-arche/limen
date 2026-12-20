@@ -10,7 +10,6 @@ use super::super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, HeldAt, RecoveryHolding, RecoveryReference,
     RecoveryRole,
 };
-use super::CareRequestId;
 
 // The same two origins can be used with an observation or actual
 // operating credentials. Neither reference can reinstall a holding.
@@ -75,15 +74,6 @@ impl CareControl {
             Authority::Recovery((holding, ..)) => holding.plan(plan)?,
         }
         Ok(())
-    }
-}
-
-pub(crate) fn maintenance_successor(
-    ticket: CareRequestId,
-) -> Result<HoldingAccess<FlatPermit, Observe>, Error> {
-    match ticket.control_successor()? {
-        Successor::Ordinary(reference) => Ok(reference),
-        Successor::Recovery(..) => Err(Error::Scope),
     }
 }
 
