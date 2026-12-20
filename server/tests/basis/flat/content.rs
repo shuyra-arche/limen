@@ -14,10 +14,11 @@ use {
     crate::{
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+            care::{CareRequest, CareSlice, CareZero},
             cell::{CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, grip},
             flat::{
-                CareRequest, CareSlice, CareZero, FlatPermit, FlatRetirement, FlatRight,
-                FlatStorage, RetirementProgress, SlotOperation, SlotRequest, SlotStorage,
+                FlatPermit, FlatRetirement, FlatRight, FlatStorage, RetirementProgress,
+                SlotOperation, SlotRequest, SlotStorage,
             },
             pend::{
                 HoldingSlot, RootSupply,
@@ -254,8 +255,9 @@ pub(in crate::basis::flat) fn boundaries()
             Fast,
         )
         .unwrap();
-    let access = flat
-        .prepare_zero(
+    let access = receiver
+        .prepare(
+            &flat,
             CareSlice {
                 held,
                 round: maintenance,
@@ -264,11 +266,11 @@ pub(in crate::basis::flat) fn boundaries()
                 authority,
                 range: bytes,
             },
-            receiver,
             Fast,
         )
         .unwrap();
-    flat.cancel_zero(held, maintenance, access, receiver, Fast)
+    receiver
+        .cancel(&flat, held, maintenance, access, Fast)
         .unwrap();
     authority.release().unwrap();
     funding
@@ -299,7 +301,7 @@ pub(in crate::basis::flat) fn boundaries()
         Fast,
     )
     .unwrap();
-    let crate::basis::flat::CareRequestState::Done(released) = ticket.observe().unwrap() else {
+    let crate::basis::care::CareRequestState::Done(released) = ticket.observe().unwrap() else {
         panic!("original maintenance result");
     };
     ticket.acknowledge(released).unwrap();

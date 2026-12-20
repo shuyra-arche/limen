@@ -3,11 +3,9 @@
 use crate::{
     basis::{
         cage::{self, CageOwner, LocalHandle, LocalReceive},
+        care::{CareRequest, CareRequestId},
         cell::{CareId, CareMode},
-        flat::{
-            self, CareRequest, CareRequestId, Flat, FlatIssuer, FlatPermit, HeldAt,
-            PAIR_MAINTENANCE_TURNS,
-        },
+        flat::{self, Flat, FlatIssuer, FlatPermit, HeldAt, PAIR_MAINTENANCE_TURNS},
         pend::{self, DeliveryMode, HOLDING_PINS, HoldingAccess, Observe},
     },
     utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},

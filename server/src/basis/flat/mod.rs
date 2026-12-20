@@ -20,26 +20,21 @@ use crate::utils::{
 mod authority;
 mod construction;
 pub use construction::{FlatObject, FlatObjectSlot};
-mod care;
+pub(in crate::basis) mod maintenance;
+
 mod conversion;
 pub mod data;
 mod slot;
-pub(crate) use care::PAIR_MAINTENANCE_TURNS;
+pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
 mod result;
 mod storage;
 use storage::State;
 mod retirement;
 pub(in crate::basis) mod snapshot;
 
+use super::care::{CareControl, CareReceiver, CareRequest, CareRequestId, CareResult};
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
-pub(crate) use care::maintenance_successor;
-#[cfg(test)]
-pub(crate) use care::while_copy_executing;
-pub use care::{
-    CareControl, CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId,
-    CareRequestState, CareResult, CareSlice, CareZero, cancel_maintenance_offer,
-};
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};
 pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
@@ -54,6 +49,7 @@ pub use data::{
 };
 pub(super) use data::{EvidenceIssueSeal, FoundingSeal};
 pub use data::{RecoveryWindow, ResidentPage};
+pub(crate) use maintenance::maintenance_successor;
 pub use retirement::{
     DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn, RecoveryDeleteReceiver,
     RetirementMaintenance, RetirementProgress,

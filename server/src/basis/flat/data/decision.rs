@@ -195,14 +195,14 @@ pub(super) struct ContentPreparation<'held> {
 
 /// The original decision keeps its immutable terms through this Turn.
 /// Cancellation conveys no permission to publish a content result.
-pub(in crate::basis::flat) struct Settlement<'turn, Exit> {
+pub(in crate::basis) struct Settlement<'turn, Exit> {
     id: DecisionId,
     exit: Exit,
     _turn: TurnScope<'turn>,
 }
 
 pub(super) type ContentCommit<'turn> = Settlement<'turn, CareResult>;
-pub(in crate::basis::flat) type ContentCancellation<'turn> = Settlement<'turn, ()>;
+pub(in crate::basis) type ContentCancellation<'turn> = Settlement<'turn, ()>;
 
 type Admission<'turn> = Result<ContentCommit<'turn>, ContentError>;
 

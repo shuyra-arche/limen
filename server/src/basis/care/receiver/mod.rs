@@ -9,7 +9,7 @@ use core::{
     sync::atomic::{AtomicU8, Ordering::Relaxed},
 };
 
-use crate::basis::flat::care::{CareControl, CareCopy, CareZero};
+use crate::basis::care::{CareControl, CareCopy, CareZero};
 use crate::basis::flat::{Error, Flat, HeldAt, data::Boundary};
 use crate::{
     basis::{
@@ -24,42 +24,6 @@ use crate::{
         TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
     },
 };
-
-impl HeldAt {
-    fn check_receiver(
-        self,
-        held: &mut TurnAccess<'_>,
-        cell: CellLocator,
-        expected: Option<CareReceiver>,
-    ) -> Result<(), Error> {
-        self.candidate(cell).cell(held)?;
-        let binding = self.locked(held)?.care().ok_or(Error::Scope)?;
-        if binding.receiver != expected {
-            return Err(if expected.is_none() {
-                Error::Conflict
-            } else {
-                Error::Scope
-            });
-        }
-        Ok(())
-    }
-
-    fn attach_receiver(self, held: &mut TurnAccess<'_>, receiver: CareReceiver) {
-        self.locked(held)
-            .expect("preflighted Slot")
-            .care_mut()
-            .expect("preflighted maintenance")
-            .attach(receiver);
-    }
-
-    fn detach_receiver(self, held: &mut TurnAccess<'_>, receiver: CareReceiver) {
-        self.locked(held)
-            .expect("preflighted Slot")
-            .care_mut()
-            .expect("preflighted maintenance")
-            .detach(receiver);
-    }
-}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct Side<P = AccessSpec> {
@@ -115,7 +79,7 @@ impl CareReceiver {
 
     // Cell compares this stable nonzero receiver address with its original round
     // and grip::Id. Recovery takes the actual reference from the checked Slot.
-    pub(in crate::basis::flat) fn id(self) -> ReceiverId {
+    pub(in crate::basis) fn id(self) -> ReceiverId {
         match self {
             Self::Zero(receiver) => ReceiverId::of(receiver),
             Self::Copy(receiver) => ReceiverId::of(receiver),
@@ -322,7 +286,7 @@ impl<const N: usize> Operation<N> {
             .expect("original maintenance receiver")
     }
 
-    pub(super) fn prepare<'held>(
+    pub(super) fn prepare_held<'held>(
         &'static self,
         held: &mut TurnAccess<'held>,
         flats: [&Flat; N],
@@ -448,7 +412,7 @@ impl<const N: usize> Operation<N> {
         })?
     }
 
-    pub(super) fn accept(
+    pub(super) fn accept_held(
         &'static self,
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
@@ -493,29 +457,5 @@ impl<const N: usize> Operation<N> {
             state: Use::Ready(uses),
         });
         Ok(())
-    }
-}
-
-impl Flat {
-    /// Recover the original in-flight receiver through the Slot and check
-    /// its registration with the Cell. An independent worker can settle it
-    /// after either controller or the initiating caller disappears.
-    pub fn maintenance_receiver(
-        &self,
-        expected: HeldAt,
-        id: CareId,
-        access: grip::Id,
-        mode: TurnMode,
-    ) -> Result<CareReceiver, Error> {
-        self.with_slot(expected, mode, |held, cell| {
-            let receiver = self
-                .locked(held)?
-                .original(expected)?
-                .care()
-                .and_then(|binding| binding.receiver)
-                .ok_or(Error::Scope)?;
-            cell.check_maintenance_receiver(held, id, access, receiver.id())?;
-            Ok(receiver)
-        })
     }
 }

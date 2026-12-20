@@ -7,14 +7,14 @@ use super::{
 use crate::{
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot, Published},
+        care::{CareOutcome, CareRequest, CareRequestState, CareResult, CareSlice, CareZero},
         cell::{
             CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
             Error as CellError, Rights, direct::ByteRequest, grip,
         },
         flat::{
-            self, CareOutcome, CareRequest, CareRequestState, CareResult, CareSlice, CareZero,
-            Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, RetirementProgress, SlotOperation,
-            SlotResult,
+            self, Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, RetirementProgress,
+            SlotOperation, SlotResult,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
@@ -496,7 +496,7 @@ fn check_maintenance(
         range: bytes,
     };
     assert_eq!(
-        flat.prepare_zero(slice(ordinary, None), zero, Fast),
+        zero.prepare(flat, slice(ordinary, None), Fast),
         Err(flat::Error::Cell(CellError::Scope))
     );
     let input = Box::leak(Box::new(grip::Palm::new()));
@@ -507,26 +507,26 @@ fn check_maintenance(
     assert_eq!(input.observe(), Ok(None));
     // A live successor has consented, but does not control the original round.
     assert_eq!(
-        flat.prepare_zero(
+        zero.prepare(
+            flat,
             CareSlice {
                 control: successor,
                 ..slice(grant, None)
             },
-            zero,
             Fast
         ),
         Err(flat::Error::Cell(CellError::Scope))
     );
     assert_eq!(zero.observe(), Ok(None));
-    let access = flat.prepare_zero(slice(grant, None), zero, Fast).unwrap();
+    let access = zero.prepare(flat, slice(grant, None), Fast).unwrap();
     assert_eq!(
-        flat.accept_zero(held, round, access, successor, zero, Fast),
+        zero.accept(flat, held, round, access, successor, Fast),
         Err(flat::Error::Scope)
     );
     assert_eq!(zero.observe(), Ok(Some(access)));
     revoke.revoke().unwrap();
     assert!(
-        flat.accept_zero(held, round, access, current, zero, Fast)
+        zero.accept(flat, held, round, access, current, Fast)
             .is_err()
     );
     assert_eq!(zero.observe(), Ok(Some(access)));
@@ -534,9 +534,9 @@ fn check_maintenance(
         .maintenance_receiver(held, round, access, Fast)
         .unwrap();
     assert_eq!(original.recover(access, Fast), Ok(CareOutcome::Cancelled));
-    assert_eq!(flat.cancel_zero(held, round, access, zero, Fast), Ok(()));
+    assert_eq!(zero.cancel(flat, held, round, access, Fast), Ok(()));
     assert_eq!(
-        flat.finish_zero(held, round, access, zero, Fast),
+        zero.finish(flat, held, round, access, Fast),
         Err(flat::Error::Conflict)
     );
     zero.acknowledge(access).unwrap();
@@ -559,14 +559,22 @@ fn check_maintenance(
         .unwrap();
     // The cancelled original already consumed the old after boundary.
     assert_eq!(
-        flat.prepare_zero(slice(grant, None), zero, Fast),
+        zero.prepare(flat, slice(grant, None), Fast),
         Err(flat::Error::Cell(CellError::Access))
     );
     assert_eq!(zero.observe(), Ok(None));
-    let cleared = flat
-        .prepare_zero(slice(grant, Some(access)), zero, Fast)
+    let cleared = zero
+        .prepare(flat, slice(grant, Some(access)), Fast)
         .unwrap();
-    flat.accept_zero(held, round, cleared, current, zero, Fast)
+    // A delayed cancellation cannot withdraw a replacement on the same
+    // receiver, even with the same controller and maintenance round.
+    assert_ne!(cleared, access);
+    assert_eq!(
+        zero.cancel(flat, held, round, access, Fast),
+        Err(flat::Error::Scope)
+    );
+    assert_eq!(zero.observe(), Ok(Some(cleared)));
+    zero.accept(flat, held, round, cleared, current, Fast)
         .unwrap();
     grant.release().unwrap();
     let sweep = revoke.revoke().unwrap();

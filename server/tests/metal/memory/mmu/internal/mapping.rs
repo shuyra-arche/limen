@@ -36,12 +36,7 @@ use {
                 CellStorage, Rights, grip,
                 table::{CellPage, TableError},
             },
-            flat::{
-                self, CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId,
-                CareRequestState, CareResult, CareSlice, CareZero, Flat, FlatDelete, FlatIssuer,
-                FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase as FlatPhase,
-                SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage,
-            },
+            care::{CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice, CareZero}, flat::{self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase as FlatPhase, SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage},
             nest::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress},
             pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
@@ -2704,7 +2699,7 @@ unsafe fn check_effects(
     };
     metal::boot::treaty::write("PASS maintenance staging publication\n");
     assert_eq!(
-        flat.prepare_copy(source, flat, source, copy, Fast),
+        copy.prepare(flat, source, flat, source, Fast),
         Err(flat::Error::Scope)
     );
     let wrong = CareSlice {
@@ -2712,7 +2707,7 @@ unsafe fn check_effects(
         ..destination
     };
     assert_eq!(
-        flat.prepare_copy(source, staging_flat, wrong, copy, Fast),
+        copy.prepare(flat, source, staging_flat, wrong, Fast),
         Err(flat::Error::Scope)
     );
     assert_eq!(copy.observe(), Ok(None));
@@ -2725,8 +2720,7 @@ unsafe fn check_effects(
         Ok(CarePhase::Quiescent { after: None })
     );
 
-    let canceled = flat
-        .prepare_copy(source, staging_flat, destination, copy, Fast)
+    let canceled = copy.prepare(flat, source, staging_flat, destination, Fast)
         .unwrap();
     assert_eq!(unsafe { copy.copy(canceled) }, Err(flat::Error::Conflict));
     let CareReceiver::Copy(recovered) = flat
@@ -2735,7 +2729,7 @@ unsafe fn check_effects(
     else {
         panic!("original prepared copy receiver must remain discoverable");
     };
-    flat.cancel_copy(staging_flat, canceled, recovered, Fast)
+    recovered.cancel(flat, staging_flat, canceled, Fast)
         .unwrap();
     assert_eq!(copy.observe(), Ok(None));
     assert_eq!(copy.receipt(canceled), Ok(Some(CareOutcome::Cancelled)));
@@ -2755,37 +2749,24 @@ unsafe fn check_effects(
         })
     );
 
-    let saved = flat
-        .prepare_copy(source, staging_flat, destination, copy, Fast)
+    let saved = copy.prepare(flat, source, staging_flat, destination, Fast)
         .unwrap();
     assert_ne!(saved[0], canceled[0]);
     assert_ne!(saved[1], canceled[1]);
     assert_eq!(copy.observe(), Ok(Some(saved)));
     assert_eq!(copy.acknowledge(canceled), Err(flat::Error::Scope));
     assert_eq!(
-        flat.accept_copy(
-            staging_flat,
-            [saved[1], saved[0]],
-            [source.control, destination.control],
-            copy,
-            Fast
-        ),
+        copy.accept(flat, staging_flat, [saved[1], saved[0]], [source.control, destination.control], Fast),
         Err(flat::Error::Scope)
     );
-    flat.accept_copy(
-        staging_flat,
-        saved,
-        [source.control, destination.control],
-        copy,
-        Fast,
-    )
+    copy.accept(flat, staging_flat, saved, [source.control, destination.control], Fast)
     .unwrap();
     assert_eq!(
-        flat.finish_copy(staging_flat, saved, copy, Fast),
+        copy.finish(flat, staging_flat, saved, Fast),
         Err(flat::Error::Conflict)
     );
     assert_eq!(
-        flat.cancel_copy(staging_flat, saved, copy, Fast),
+        copy.cancel(flat, staging_flat, saved, Fast),
         Err(flat::Error::Conflict)
     );
     assert_eq!(
@@ -2825,7 +2806,7 @@ unsafe fn check_effects(
     };
     unsafe { recovered.copy(saved) }.unwrap();
     unsafe { recovered.copy(saved) }.unwrap();
-    flat.finish_copy(staging_flat, saved, recovered, Fast)
+    recovered.finish(flat, staging_flat, saved, Fast)
         .unwrap();
     assert_eq!(copy.observe(), Ok(None));
     assert_eq!(copy.receipt(saved), Ok(Some(CareOutcome::Completed)));
@@ -2869,21 +2850,17 @@ unsafe fn check_effects(
         ..source
     };
     assert_eq!(
-        flat.prepare_zero(
-            CareSlice {
+        zero.prepare(flat, CareSlice {
                 range: bytes,
                 ..zero_slice
-            },
-            zero,
-            Fast
-        ),
+            }, Fast),
         Err(flat::Error::Cell(cell::Error::Scope))
     );
-    let cleared = flat.prepare_zero(zero_slice, zero, Fast).unwrap();
-    flat.accept_zero(held, round, cleared, control, zero, Fast)
+    let cleared = zero.prepare(flat, zero_slice, Fast).unwrap();
+    zero.accept(flat, held, round, cleared, control, Fast)
         .unwrap();
     unsafe { zero.clear(cleared) }.unwrap();
-    flat.finish_zero(held, round, cleared, zero, Fast).unwrap();
+    zero.finish(flat, held, round, cleared, Fast).unwrap();
     assert_eq!(zero.receipt(cleared), Ok(Some(CareOutcome::Completed)));
     zero.acknowledge(cleared).unwrap();
     assert_eq!(
@@ -2926,21 +2903,12 @@ unsafe fn check_effects(
     source.range = restore_range;
     source.authority = restore_authority;
     destination.authority = read_authority;
-    let restored = staging_flat
-        .prepare_copy(destination, flat, source, copy, Fast)
+    let restored = copy.prepare(staging_flat, destination, flat, source, Fast)
         .unwrap();
-    staging_flat
-        .accept_copy(
-            flat,
-            restored,
-            [destination.control, source.control],
-            copy,
-            Fast,
-        )
+    copy.accept(staging_flat, flat, restored, [destination.control, source.control], Fast)
         .unwrap();
     unsafe { copy.copy(restored) }.unwrap();
-    staging_flat
-        .finish_copy(flat, restored, copy, Fast)
+    copy.finish(staging_flat, flat, restored, Fast)
         .unwrap();
     assert_eq!(copy.receipt(restored), Ok(Some(CareOutcome::Completed)));
     copy.acknowledge(restored).unwrap();
@@ -3142,7 +3110,7 @@ unsafe fn check_flat_reuse(
             Fast,
         )
         .unwrap();
-    limen_server::basis::flat::cancel_maintenance_offer(ticket, control).unwrap();
+    limen_server::basis::care::cancel_maintenance_offer(ticket, control).unwrap();
     old_permit.release().unwrap();
     flat_authority::root(flat_supply, &original.publication, old_permit.pend_id())
         .reclaim(Fast)

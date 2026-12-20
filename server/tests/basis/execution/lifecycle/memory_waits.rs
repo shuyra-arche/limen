@@ -15,12 +15,7 @@ use {
                 CareMode, CareObservation, CarePhase, CellId, CellObject, CellPermit, CellReturn,
                 CellStorage, Error as CellError, grip,
             },
-            flat::{
-                self, CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult,
-                CareSlice, CareZero, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight,
-                FlatStorage, HeldAt, SlotOperation, SlotRequest, SlotRequestId, SlotResult,
-                SlotStorage,
-            },
+            care::{CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice, CareZero}, flat::{self, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt, SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage},
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
             room::Occupancy,
             sign::{WaitOutcome, WaitResult},
@@ -498,19 +493,14 @@ fn check_maintenance(
             Fast,
         )
         .unwrap();
-    let access = flat
-        .prepare_zero(
-            CareSlice {
+    let access = ZERO.prepare(flat, CareSlice {
                 held,
                 round,
                 after: None,
                 control: current,
                 authority: physical,
                 range: bytes,
-            },
-            &ZERO,
-            Fast,
-        )
+            }, Fast)
         .unwrap();
     reap(
         runtime,
@@ -529,7 +519,7 @@ fn check_maintenance(
         result(WaitOutcome::Event),
     );
     quiet(runtime);
-    flat.cancel_zero(held, round, access, &ZERO, Fast).unwrap();
+    ZERO.cancel(flat, held, round, access, Fast).unwrap();
     quiet(runtime);
     assert_eq!(ZERO.receipt(access), Ok(Some(CareOutcome::Cancelled)));
     ZERO.acknowledge(access).unwrap();

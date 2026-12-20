@@ -10,14 +10,14 @@ use crate::{
             CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot,
             Published,
         },
+        care::{CareRequest, CareRequestState, CareResult},
         cell::{
             CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
             Error as CellError, PrivateCell, Rights, direct::ByteRequest, grip,
         },
         flat::{
-            self, CareRequest, CareRequestState, CareResult, ConversionReceipt, ConversionSource,
-            Flat, FlatConversion, FlatDelete, FlatIssuer, FlatObject, FlatPermit, FlatRight,
-            HeldAt, SlotOperation,
+            self, ConversionReceipt, ConversionSource, Flat, FlatConversion, FlatDelete,
+            FlatIssuer, FlatObject, FlatPermit, FlatRight, HeldAt, SlotOperation,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },

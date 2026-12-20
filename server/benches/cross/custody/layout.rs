@@ -10,7 +10,7 @@ use core::{
 use guest::LocalStorage;
 use {
     limen_server::{
-        basis::{cage, cell, copy, flat, nest, pend, sign, unit},
+        basis::{cage, care, cell, copy, flat, nest, pend, sign, unit},
         cross::custody::{external, fixed, internal},
         utils::{
             allocator::treaty as allocator,
@@ -188,10 +188,10 @@ pub fn report() {
         "FlatConversion<2>" => flat::FlatConversion<2>,
         "FlatConversion<32>" => flat::FlatConversion<32>,
         "PayloadSlot" => copy::PayloadSlot,
-        "CareRequest" => flat::CareRequest,
-        "CareSlice" => flat::CareSlice,
-        "CareCopy" => flat::CareCopy,
-        "CareZero" => flat::CareZero,
+        "CareRequest" => care::CareRequest,
+        "CareSlice" => care::CareSlice,
+        "CareCopy" => care::CareCopy,
+        "CareZero" => care::CareZero,
         "FlatRetirement" => flat::FlatRetirement,
         "RecoveryReceiver" => flat::RecoveryReceiver,
         "FlatReturn" => flat::FlatReturn,

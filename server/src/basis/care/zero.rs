@@ -1,7 +1,7 @@
-//! One authorized Zero operation and its Flat entry points.
+//! One authorized Zero operation on an exact holding.
 
-use super::super::{Error, Flat, HeldAt};
 use super::{CareControl, CareOutcome, CareReceiver, CareSlice, receiver::Operation};
+use crate::basis::flat::{Error, Flat, HeldAt};
 use crate::{
     basis::{
         cell::{CareId, CellLocator, CellPermit, Rights, grip},
@@ -42,19 +42,17 @@ impl CareZero {
         }
         Ok(())
     }
-}
 
-impl Flat {
     fn with_maintenance_authority<R>(
-        &self,
+        &'static self,
+        flat: &Flat,
         expected: HeldAt,
         control: CareControl,
         authority: HoldingAccess<CellPermit>,
-        receiver: &'static CareZero,
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellLocator) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.with_slot_plan::<{ 3 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
+        flat.with_slot_plan::<{ 3 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
             expected,
             mode,
             |plan| {
@@ -62,11 +60,11 @@ impl Flat {
                 authority
                     .plan(plan)
                     .map_err(crate::basis::cell::Error::from)?;
-                receiver.plan(plan);
+                self.plan(plan);
                 Ok(())
             },
             |held, cell| {
-                self.check_maintenance_access_locked(held, expected, control)?;
+                flat.check_maintenance_access_locked(held, expected, control)?;
                 apply(held, cell)
             },
         )
@@ -75,22 +73,22 @@ impl Flat {
     /// Prepare one bounded zero operation under the real current physical
     /// byte grant. It consumes the old stable boundary and reserves the
     /// original exception slot, without exposing any storage.
-    pub fn prepare_zero(
-        &self,
+    pub fn prepare(
+        &'static self,
+        flat: &Flat,
         slice: CareSlice<impl Into<CareControl>>,
-        receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<grip::Id, Error> {
         let after = slice.after;
         let (side, control) = slice.observe_control();
         self.with_maintenance_authority(
+            flat,
             side.slot,
             control,
             side.physical.authority,
-            receiver,
             mode,
             |held, cell| {
-                let [access] = receiver.prepare(held, [self], &[side], [after], [cell])?;
+                let [access] = self.prepare_held(held, [flat], &[side], [after], [cell])?;
                 Ok(access)
             },
         )
@@ -98,68 +96,68 @@ impl Flat {
 
     /// Accept the exact prepared zero only while the original physical
     /// byte grant is still live. The receiver retains the actual mapping.
-    pub fn accept_zero(
-        &self,
+    pub fn accept(
+        &'static self,
+        flat: &Flat,
         expected: HeldAt,
         id: CareId,
         access: grip::Id,
         control: impl Into<CareControl>,
-        receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let control = control.into();
-        let [original] = receiver.original_sides([access], &[control])?;
+        let [original] = self.original_sides([access], &[control])?;
         if original.slot != expected || original.physical.round != id {
             return Err(Error::Scope);
         }
         self.with_maintenance_authority(
+            flat,
             expected,
             control,
             original.physical.authority,
-            receiver,
             mode,
-            |held, cell| receiver.accept(held, [cell], [access]),
+            |held, cell| self.accept_held(held, [cell], [access]),
         )
     }
 
-    pub fn cancel_zero(
-        &self,
+    pub fn cancel(
+        &'static self,
+        flat: &Flat,
         expected: HeldAt,
         id: CareId,
         access: grip::Id,
-        receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.settle_zero(expected, id, access, receiver, CareOutcome::Cancelled, mode)
+        self.settle_zero(flat, expected, id, access, CareOutcome::Cancelled, mode)
     }
 
     /// Finish the original completed operation even when its grant or
     /// Flat ordinary admission has closed. The next synchronization
     /// must match this exact grip::Id.
-    pub fn finish_zero(
-        &self,
+    pub fn finish(
+        &'static self,
+        flat: &Flat,
         expected: HeldAt,
         id: CareId,
         access: grip::Id,
-        receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.settle_zero(expected, id, access, receiver, CareOutcome::Completed, mode)
+        self.settle_zero(flat, expected, id, access, CareOutcome::Completed, mode)
     }
 
     fn settle_zero(
-        &self,
+        &'static self,
+        flat: &Flat,
         expected: HeldAt,
         id: CareId,
         access: grip::Id,
-        receiver: &'static CareZero,
         outcome: CareOutcome,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        if expected.flat() != self.id {
+        if expected.flat() != flat.id() {
             return Err(Error::Scope);
         }
-        receiver.settle::<5>([access], outcome, mode, |[side]| {
+        self.settle::<5>([access], outcome, mode, |[side]| {
             side.slot == expected && side.physical.0 == id
         })
     }

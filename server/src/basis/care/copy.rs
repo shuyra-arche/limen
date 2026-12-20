@@ -1,10 +1,10 @@
 //! Two independently authorized and physically disjoint maintenance sides.
 
-use super::super::{Error, Flat};
 use super::{
     CareControl, CareOutcome, CareReceiver, CareSlice,
     receiver::{Operation, Side},
 };
+use crate::basis::flat::{Error, Flat};
 use crate::{
     basis::{
         cell::{CareId, CellLocator, Rights, grip},
@@ -14,7 +14,7 @@ use crate::{
 };
 
 #[cfg(test)]
-#[path = "../../../../tests/basis/flat/maintenance_copy.rs"]
+#[path = "../../../tests/basis/care/copy.rs"]
 mod tests;
 #[cfg(test)]
 pub(crate) use tests::while_copy_executing;
@@ -55,23 +55,21 @@ impl CareCopy {
         }
         Ok(())
     }
-}
 
-impl Flat {
     /// Protect the two real Flat/Slot and Cell positions and both
     /// independently held physical grants for admission. A same-Flat
     /// operation uses the same actual Turn only once.
     fn with_copy<R>(
-        &self,
-        destination: &Self,
+        &'static self,
+        flat: &Flat,
+        destination: &Flat,
         sides: &[Side; 2],
-        receiver: &'static CareCopy,
         controls: &[CareControl; 2],
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, [CellLocator; 2]) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let [read, write] = sides;
-        let source = self.prepare_slot(read.slot)?;
+        let source = flat.prepare_slot(read.slot)?;
         let target = destination.prepare_slot(write.slot)?;
         let first = source.reference();
         let second = target.reference();
@@ -84,7 +82,7 @@ impl Flat {
         let mut plan = workspace.plan_with_pins(&mut pins);
         source.plan(&mut plan);
         target.plan(&mut plan);
-        receiver.plan(&mut plan);
+        self.plan(&mut plan);
         for side in sides {
             side.physical
                 .authority
@@ -96,7 +94,7 @@ impl Flat {
         }
         plan.acquire(mode, |held| {
             let cells = [source.cell(held)?, target.cell(held)?];
-            self.check_maintenance_access_locked(held, read.slot, controls[0])?;
+            flat.check_maintenance_access_locked(held, read.slot, controls[0])?;
             destination.check_maintenance_access_locked(held, write.slot, controls[1])?;
             apply(held, cells)
         })?
@@ -104,12 +102,12 @@ impl Flat {
 
     /// Prepare one Read/Write copy between two exact, separately
     /// quiescent maintained Cells. Neither side is published on rejection.
-    pub fn prepare_copy(
-        &self,
+    pub fn prepare(
+        &'static self,
+        flat: &Flat,
         read: CareSlice<impl Into<CareControl>>,
-        destination: &Self,
+        destination: &Flat,
         write: CareSlice<impl Into<CareControl>>,
-        receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<[grip::Id; 2], Error> {
         let after = [read.after, write.after];
@@ -117,82 +115,65 @@ impl Flat {
         let (write, write_control) = write.observe_control();
         let sides = [read, write];
         self.with_copy(
+            flat,
             destination,
             &sides,
-            receiver,
             &[read_control, write_control],
             mode,
-            |held, cells| receiver.prepare(held, [self, destination], &sides, after, cells),
+            |held, cells| self.prepare_held(held, [flat, destination], &sides, after, cells),
         )
     }
 
     /// Revalidate both actual physical grants and preparations before
     /// transferring either original working mapping into the receiver.
-    pub fn accept_copy(
-        &self,
-        destination: &Self,
+    pub fn accept(
+        &'static self,
+        flat: &Flat,
+        destination: &Flat,
         accesses: [grip::Id; 2],
         controls: [impl Into<CareControl>; 2],
-        receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let controls = controls.map(Into::into);
-        let sides = receiver.original_sides(accesses, &controls)?;
-        self.with_copy(
-            destination,
-            &sides,
-            receiver,
-            &controls,
-            mode,
-            |held, cells| receiver.accept(held, cells, accesses),
-        )
+        let sides = self.original_sides(accesses, &controls)?;
+        self.with_copy(flat, destination, &sides, &controls, mode, |held, cells| {
+            self.accept_held(held, cells, accesses)
+        })
     }
 
-    pub fn cancel_copy(
-        &self,
-        destination: &Self,
+    pub fn cancel(
+        &'static self,
+        flat: &Flat,
+        destination: &Flat,
         accesses: [grip::Id; 2],
-        receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.settle_copy(
-            destination,
-            accesses,
-            receiver,
-            CareOutcome::Cancelled,
-            mode,
-        )
+        self.settle_copy(flat, destination, accesses, CareOutcome::Cancelled, mode)
     }
 
     /// Settle both original accepted uses after actual copy completion.
     /// Their independent next synchronization boundaries are retained in
     /// the respective Cells, even after ordinary Flat or grant closure.
-    pub fn finish_copy(
-        &self,
-        destination: &Self,
+    pub fn finish(
+        &'static self,
+        flat: &Flat,
+        destination: &Flat,
         accesses: [grip::Id; 2],
-        receiver: &'static CareCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.settle_copy(
-            destination,
-            accesses,
-            receiver,
-            CareOutcome::Completed,
-            mode,
-        )
+        self.settle_copy(flat, destination, accesses, CareOutcome::Completed, mode)
     }
 
     fn settle_copy(
-        &self,
-        destination: &Self,
+        &'static self,
+        flat: &Flat,
+        destination: &Flat,
         accesses: [grip::Id; 2],
-        receiver: &'static CareCopy,
         outcome: CareOutcome,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        receiver.settle::<9>(accesses, outcome, mode, |sides| {
-            [self.id, destination.id] == sides.map(|side| side.slot.flat())
+        self.settle::<9>(accesses, outcome, mode, |sides| {
+            [flat.id(), destination.id()] == sides.map(|side| side.slot.flat())
         })
     }
 }

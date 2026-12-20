@@ -15,15 +15,7 @@ use {
                 self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
                 CellStorage, Rights, grip,
             },
-            flat::{
-                self, CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId,
-                CareRequestState, CareResult, CareSlice, ContentConfirmation, ContentEvidenceIssue,
-                ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement,
-                FlatRight, FlatStorage, HeldAt, Phase, Publication, RECOVERY_ROLE_COUNT,
-                RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotOperation, SlotRequest,
-                SlotResult, SlotStorage,
-                data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec},
-            },
+            care::{CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice}, flat::{self, ContentConfirmation, ContentEvidenceIssue, ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase, Publication, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotOperation, SlotRequest, SlotResult, SlotStorage, data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec}},
             nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
             pend::{
                 self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
@@ -289,15 +281,13 @@ fn cancel_failed_copy(
     target: &Flat,
     mut write: Maintained,
 ) -> (Maintained, Maintained) {
-    let ids = source
-        .prepare_copy(read, target, write, &COPY, Fast)
+    let ids = COPY.prepare(source, read, target, write, Fast)
         .unwrap();
     assert!(
-        source
-            .accept_copy(target, ids, [write.control, read.control], &COPY, Fast)
+        COPY.accept(source, target, ids, [write.control, read.control], Fast)
             .is_err()
     );
-    source.cancel_copy(target, ids, &COPY, Fast).unwrap();
+    COPY.cancel(source, target, ids, Fast).unwrap();
     assert_eq!(COPY.receipt(ids), Ok(Some(CareOutcome::Cancelled)));
     COPY.acknowledge(ids).unwrap();
     for ((flat, held, round), id) in [
@@ -320,14 +310,12 @@ fn cancel_failed_copy(
 unsafe fn copy(source: &Flat, read: Maintained, target: &Flat, write: Maintained) -> [grip::Id; 2] {
     #[cfg(target_arch = "riscv64")]
     let (read, write) = cancel_failed_copy(source, read, target, write);
-    let ids = source
-        .prepare_copy(read, target, write, &COPY, Fast)
+    let ids = COPY.prepare(source, read, target, write, Fast)
         .unwrap();
-    source
-        .accept_copy(target, ids, [read.control, write.control], &COPY, Fast)
+    COPY.accept(source, target, ids, [read.control, write.control], Fast)
         .unwrap();
     unsafe { COPY.copy(ids) }.unwrap();
-    source.finish_copy(target, ids, &COPY, Fast).unwrap();
+    COPY.finish(source, target, ids, Fast).unwrap();
     assert_eq!(COPY.receipt(ids), Ok(Some(CareOutcome::Completed)));
     COPY.acknowledge(ids).unwrap();
     for ((flat, part), id) in [(source, read), (target, write)].into_iter().zip(ids) {

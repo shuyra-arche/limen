@@ -55,7 +55,7 @@ impl CareControl {
         Ok(Self(Authority::Recovery((holding, issue, identity))))
     }
 
-    pub(in crate::basis::flat) fn identity(self) -> HoldingIdentity {
+    pub(in crate::basis) fn identity(self) -> HoldingIdentity {
         match self.0 {
             Authority::Ordinary(holding) => holding.identity(),
             Authority::Recovery((_, _, identity)) => identity,
@@ -114,7 +114,7 @@ impl Flat {
         })?
     }
 
-    pub(super) fn check_maintenance_access_locked(
+    pub(in crate::basis) fn check_maintenance_access_locked(
         &self,
         held: &mut TurnAccess<'_>,
         expected: HeldAt,

@@ -7,7 +7,9 @@ use crate::utils::{
     index::lane::{Insertion, Lane, Ranged, RegionStorage},
 };
 
-use super::super::{Error, FlatId, State, TurnScope, care::PreparedExit, data::SettledContent};
+use super::super::{
+    Error, FlatId, State, TurnScope, data::SettledContent, maintenance::PreparedExit,
+};
 use super::{CareBinding, Cell, Data, HeldAt, SlotObservation, SlotRecord};
 
 impl Ranged for SlotRecord {

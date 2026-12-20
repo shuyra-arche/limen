@@ -10,8 +10,8 @@ use {
 use super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, SlotOperation, SlotRequestId, SlotResult,
     TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
-    care::CareBinding,
     data::{Data, Publication},
+    maintenance::CareBinding,
 };
 use crate::basis::{
     cage::Published,
@@ -453,7 +453,7 @@ impl Flat {
 
     // Keep the original SlotRecord identity and the actual Cell protected
     // together for each bounded joint decision.
-    pub(in crate::basis::flat) fn with_slot<R>(
+    pub(in crate::basis) fn with_slot<R>(
         &self,
         expected: HeldAt,
         mode: TurnMode,
@@ -462,7 +462,7 @@ impl Flat {
         self.with_slot_plan::<2, 0, R>(expected, mode, |_| Ok(()), apply)
     }
 
-    pub(in crate::basis::flat) fn with_slot_plan<'a, const N: usize, const PINS: usize, R>(
+    pub(in crate::basis) fn with_slot_plan<'a, const N: usize, const PINS: usize, R>(
         &'a self,
         expected: HeldAt,
         mode: TurnMode,

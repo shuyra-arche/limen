@@ -11,16 +11,16 @@ use crate::{
         cage::{
             CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, consent::Revoker,
         },
+        care::{CareRequest, CareRequestState, CareResult, CareZero},
         cell::{
             CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
             direct::ByteRequest, grip,
         },
         flat::{
-            self, CareRequest, CareRequestState, CareResult, CareZero, ContentConfirmation,
-            ContentConfirmationReceipt, ContentEvidenceIssue, ContentEvidenceReceiver,
-            ContentHistoryDiscovery, ContentStorage, Flat, FlatDelete, FlatPermit, FlatRight,
-            RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotOperation,
-            SlotRequest,
+            self, ContentConfirmation, ContentConfirmationReceipt, ContentEvidenceIssue,
+            ContentEvidenceReceiver, ContentHistoryDiscovery, ContentStorage, Flat, FlatDelete,
+            FlatPermit, FlatRight, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue,
+            RecoveryReceiver, SlotOperation, SlotRequest,
             data::{Action, Boundary, DecisionState, Evidence, Spec},
         },
         pend::{self, HoldingSlot, RootSupply},

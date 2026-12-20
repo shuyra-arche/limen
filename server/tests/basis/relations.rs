@@ -2,7 +2,7 @@
 //! Compiled by the existing boot and resource compiler fixture.
 #[cfg(contract = "basis-room-roles")]
 use limen_server::basis::room;
-use limen_server::basis::{cage, cell, copy, flat, nest, sign, unit};
+use limen_server::basis::{cage, care, cell, copy, flat, nest, sign, unit};
 pub fn declaration(
     offer: flat::ContentEvidenceOffer,
 ) -> Result<(flat::FlatId, flat::data::Spec), limen_server::basis::pend::Error> {
@@ -55,10 +55,10 @@ pub fn edit_receipts(conversion: flat::FlatConversion, content: flat::ContentCon
     let _ = content.acknowledge_if(flat::Error::Gone, |_| true);
 }
 
-pub static CARE: flat::CareRequest = flat::CareRequest::new();
+pub static CARE: care::CareRequest = care::CareRequest::new();
 pub static SLOT: flat::SlotRequest = flat::SlotRequest::new();
 
-pub fn read(slot: flat::SlotRequestId, care: flat::CareRequestId) {
+pub fn read(slot: flat::SlotRequestId, care: care::CareRequestId) {
     let _ = slot.receipt();
     let _ = care.observe();
     let _ = care.takeover_recorded();
@@ -264,19 +264,19 @@ pub fn skip_history(mut cursor: flat::ContentHistoryCursor) {
 }
 
 #[cfg(contract = "basis-ticket")]
-pub fn interchange(slot: flat::SlotRequestId, care: flat::CareRequestId) {
+pub fn interchange(slot: flat::SlotRequestId, care: care::CareRequestId) {
     let _: flat::SlotRequestId = care;
-    let _: flat::CareRequestId = slot;
+    let _: care::CareRequestId = slot;
 }
 
 #[cfg(contract = "basis-action")]
-pub fn wrong_action(slot: flat::SlotRequestId, care: flat::CareRequestId) {
+pub fn wrong_action(slot: flat::SlotRequestId, care: care::CareRequestId) {
     let _ = care.cancel();
     let _ = slot.takeover_recorded();
 }
 
 #[cfg(contract = "basis-request")]
-pub fn request_state(care: flat::CareRequestId, slot: &flat::FlatStorage) {
+pub fn request_state(care: care::CareRequestId, slot: &flat::FlatStorage) {
     let _ = &SLOT.state;
     let _ = &CARE.state;
     let _ = &slot.state;
@@ -284,10 +284,10 @@ pub fn request_state(care: flat::CareRequestId, slot: &flat::FlatStorage) {
 }
 
 #[cfg(contract = "basis-issuer")]
-pub fn original_issuer(slot: flat::SlotRequestId, care: flat::CareRequestId) {
+pub fn original_issuer(slot: flat::SlotRequestId, care: care::CareRequestId) {
     let _ = flat::FlatId::at;
     let _ = flat::SlotRequestId::at;
-    let _ = flat::CareRequestId::at;
+    let _ = care::CareRequestId::at;
     let _ = slot.storage();
     let _ = care.generation();
 }
@@ -312,8 +312,8 @@ pub const TICK: sign::TickGrants<1> = sign::TickGrants::new();
 pub const SUPERVISOR: unit::MemberStorage<1> = unit::MemberStorage::new();
 pub const INSPECTIONS: unit::InspectionStorage<1> = unit::InspectionStorage::new();
 pub const OBSERVERS: unit::ObserverStorage<1> = unit::ObserverStorage::new();
-pub static ZERO: flat::CareZero = flat::CareZero::new();
-pub static COPY: flat::CareCopy = flat::CareCopy::new();
+pub static ZERO: care::CareZero = care::CareZero::new();
+pub static COPY: care::CareCopy = care::CareCopy::new();
 pub fn claim(target: &'static flat::RecoveryReceiver) -> Result<flat::FlatRetirement, flat::Error> {
     let owner = flat::FlatRetirement::with_recovery(target)?;
     let _ = owner.delete_receiver();
@@ -332,8 +332,8 @@ pub fn mixed_storage() {
     let _: unit::InspectionStorage<1> = OBSERVERS;
     let _: sign::TickGrants<1> = SUPERVISOR;
     let _: copy::QueueGrants<1> = INSPECTIONS;
-    let _: &'static flat::CareCopy = &ZERO;
-    let _: &'static flat::CareZero = &COPY;
+    let _: &'static care::CareCopy = &ZERO;
+    let _: &'static care::CareZero = &COPY;
 }
 #[cfg(contract = "basis-fields")]
 pub fn read_private_positions() {

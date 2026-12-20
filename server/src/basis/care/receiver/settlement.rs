@@ -17,7 +17,7 @@ where
     /// Settle an explicit cancel or finish using only the original
     /// receiver boundaries. Admission authority is not required to end
     /// an effect, and replay still names the exact original operation.
-    pub(in crate::basis::flat::care) fn settle<const TURNS: usize>(
+    pub(in crate::basis::care) fn settle<const TURNS: usize>(
         &'static self,
         uses: [grip::Id; N],
         outcome: CareOutcome,
@@ -184,7 +184,7 @@ where
         Ok(())
     }
 
-    pub(in crate::basis::flat::care) fn recover<const TURNS: usize>(
+    pub(in crate::basis::care) fn recover<const TURNS: usize>(
         &'static self,
         access: grip::Id,
         mode: TurnMode,

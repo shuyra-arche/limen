@@ -15,7 +15,7 @@ use crate::basis::{
 };
 
 impl Flat {
-    pub(in crate::basis::flat) fn plan_content_access_locked<'turn>(
+    pub(in crate::basis) fn plan_content_access_locked<'turn>(
         &self,
         held: &mut TurnAccess<'turn>,
         boundary: Boundary,
@@ -31,7 +31,7 @@ impl Flat {
         Ok(data.plan_cancel(index, turn, boundary.held, boundary)?)
     }
 
-    pub(in crate::basis::flat) fn publish_content_access_locked<'turn>(
+    pub(in crate::basis) fn publish_content_access_locked<'turn>(
         &self,
         held: &mut TurnAccess<'turn>,
         boundary: Boundary,

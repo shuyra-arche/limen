@@ -6,11 +6,7 @@ use {
     limen_server::{
         basis::{
             cell::{CellStorage, grip},
-            flat::{
-                self, CareCopy, CareRequest, CareZero, ContentStorage, ConversionReceipt,
-                ConversionSource, FlatConversion, FlatPermit, FlatRetirement, FlatRight,
-                FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage,
-            },
+            care::{CareCopy, CareRequest, CareZero}, flat::{self, ContentStorage, ConversionReceipt, ConversionSource, FlatConversion, FlatPermit, FlatRetirement, FlatRight, FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage},
             pend::{HoldingSlot, initial::InitialSpend},
         },
         entry::boot::Boot,
@@ -344,7 +340,7 @@ pub(crate) fn check(boot: &Boot<'_>) {
         SlotStorage<32>,
         ContentStorage<1>,
         ContentStorage<32>,
-        flat::CareReceiver,
+        crate::basis::care::CareReceiver,
         flat::ContentEvidenceReceiver,
         flat::RecoveryReceiver,
         flat::RecoveryDeleteReceiver,

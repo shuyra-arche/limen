@@ -7,7 +7,7 @@ use crate::basis::cell::CellLocator;
 // A HeldAt already names the original storage. It neither grants nor
 // retains the Slot. Discovery and the joint Turn both recheck the key.
 impl HeldAt {
-    pub(in crate::basis::flat) fn discover(self) -> Result<SlotPlan, Error> {
+    pub(in crate::basis) fn discover(self) -> Result<SlotPlan, Error> {
         self.flat().storage().state.acquire(|state| {
             state.check_instance(self.flat())?;
             Ok(self.candidate(state.original(self)?.cell.reference()))
@@ -42,7 +42,7 @@ impl SlotPlan {
         self.slot
     }
 
-    pub(in crate::basis::flat) fn reference(self) -> CellLocator {
+    pub(in crate::basis) fn reference(self) -> CellLocator {
         self.cell
     }
 
@@ -51,10 +51,7 @@ impl SlotPlan {
         self.cell.slot().plan(plan);
     }
 
-    pub(in crate::basis::flat) fn cell(
-        self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<CellLocator, Error> {
+    pub(in crate::basis) fn cell(self, held: &mut TurnAccess<'_>) -> Result<CellLocator, Error> {
         if self.slot.locked(held)?.cell.id() != self.cell.id() {
             return Err(Error::Scope);
         }

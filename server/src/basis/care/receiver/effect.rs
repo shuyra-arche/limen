@@ -21,14 +21,14 @@ pub(super) const COMPLETED: u8 = 2;
 /// The single executor owns these exact byte spans until it consumes them.
 /// Dropping the claim does not certify a byte effect or return material.
 #[must_use]
-pub(in crate::basis::flat::care) struct EffectClaim<const N: usize> {
+pub(in crate::basis::care) struct EffectClaim<const N: usize> {
     spans: [RetainedBytes; N],
     effect: &'static AtomicU8,
 }
 
 impl EffectClaim<1> {
     /// The original coherent mapping must remain exclusive for the write.
-    pub(in crate::basis::flat::care) unsafe fn clear(self) {
+    pub(in crate::basis::care) unsafe fn clear(self) {
         let Self {
             spans: [bytes],
             effect,
@@ -40,7 +40,7 @@ impl EffectClaim<1> {
 
 impl EffectClaim<2> {
     /// Both original coherent mappings must remain exclusive and disjoint.
-    pub(in crate::basis::flat::care) unsafe fn copy(self) {
+    pub(in crate::basis::care) unsafe fn copy(self) {
         let Self {
             spans: [source, destination],
             effect,
@@ -51,7 +51,7 @@ impl EffectClaim<2> {
 }
 
 impl<const N: usize> Operation<N> {
-    pub(in crate::basis::flat::care) fn claim(
+    pub(in crate::basis::care) fn claim(
         &'static self,
         ids: [grip::Id; N],
     ) -> Result<Option<EffectClaim<N>>, Error> {

@@ -127,18 +127,9 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
         authority: physical,
         range: fill.bytes,
     };
-    let accesses = fill
-        .stage
-        .prepare_copy(fill.backing, flat, input, &COPY, Fast)
+    let accesses = COPY.prepare(fill.stage, fill.backing, flat, input, Fast)
         .unwrap();
-    fill.stage
-        .accept_copy(
-            flat,
-            accesses,
-            [fill.backing.control, fill.control],
-            &COPY,
-            Fast,
-        )
+    COPY.accept(fill.stage, flat, accesses, [fill.backing.control, fill.control], Fast)
         .unwrap();
     physical.release().unwrap();
     let sweep = revoke.revoke().unwrap();

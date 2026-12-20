@@ -1,16 +1,13 @@
 //! Flat maintenance admission and its concrete protected transitions.
 
-use metal::model::ByteRange;
+use crate::basis::care::CareReceiver;
 
 use crate::{
     basis::{
-        cell::{
-            CareExit, CareId, CareMode, Cell, CellLocator, CellPermit, care::usage::AccessSpec,
-            grip,
-        },
-        pend::{HOLDING_TURNS, HoldingAccess, HoldingIdentity},
+        cell::{CareExit, CareId, CareMode, Cell, CellLocator, grip},
+        pend::{HOLDING_TURNS, HoldingIdentity},
     },
-    utils::sync::treaty::TurnAccess,
+    utils::sync::treaty::{TurnAccess, TurnMode},
 };
 
 use super::{Error, Flat, FlatPermit, FlatRight, HeldAt, TurnScope, data::Boundary};
@@ -19,18 +16,10 @@ mod control;
 pub use control::CareControl;
 use control::Successor;
 pub(crate) use control::maintenance_successor;
-mod copy;
 mod ordinary;
-mod receiver;
 mod request;
 mod resident;
-mod zero;
-pub use copy::CareCopy;
-#[cfg(test)]
-pub(crate) use copy::while_copy_executing;
-pub use receiver::{CareOutcome, CareReceiver};
 pub use request::{CareReceipt, CareRequest, CareRequestId, CareRequestState, CareResult};
-pub use zero::CareZero;
 
 #[derive(Clone, Copy)]
 pub(super) struct CareBinding {
@@ -87,36 +76,6 @@ impl<'held> PreparedExit<'held> {
             assert_eq!(boundary.after, self.receipt.after);
         }
         (self.receipt.held, self.ticket)
-    }
-}
-
-/// An exact held boundary and independently authorized byte range.
-#[derive(Clone, Copy)]
-pub struct CareSlice<C = HoldingAccess<FlatPermit>> {
-    pub held: HeldAt,
-    pub round: CareId,
-    pub after: Option<grip::Id>,
-    pub control: C,
-    pub authority: HoldingAccess<CellPermit>,
-    pub range: ByteRange,
-}
-
-impl<C: Into<CareControl>> CareSlice<C> {
-    fn observe_control(self) -> (receiver::Side, CareControl) {
-        let control = self.control.into();
-        let physical = AccessSpec {
-            round: self.round,
-            control: control.identity(),
-            authority: self.authority,
-            range: self.range,
-        };
-        (
-            receiver::Side {
-                slot: self.held,
-                physical,
-            },
-            control,
-        )
     }
 }
 
@@ -320,5 +279,73 @@ impl Flat {
         };
         cell.finish_maintenance_exit(held, round, after, exit)
             .map_err(Error::from)
+    }
+}
+
+impl HeldAt {
+    pub(in crate::basis) fn check_receiver(
+        self,
+        held: &mut TurnAccess<'_>,
+        cell: CellLocator,
+        expected: Option<CareReceiver>,
+    ) -> Result<(), Error> {
+        self.candidate(cell).cell(held)?;
+        let binding = self.locked(held)?.care().ok_or(Error::Scope)?;
+        if binding.receiver != expected {
+            return Err(if expected.is_none() {
+                Error::Conflict
+            } else {
+                Error::Scope
+            });
+        }
+        Ok(())
+    }
+
+    pub(in crate::basis) fn attach_receiver(
+        self,
+        held: &mut TurnAccess<'_>,
+        receiver: CareReceiver,
+    ) {
+        self.locked(held)
+            .expect("preflighted Slot")
+            .care_mut()
+            .expect("preflighted maintenance")
+            .attach(receiver);
+    }
+
+    pub(in crate::basis) fn detach_receiver(
+        self,
+        held: &mut TurnAccess<'_>,
+        receiver: CareReceiver,
+    ) {
+        self.locked(held)
+            .expect("preflighted Slot")
+            .care_mut()
+            .expect("preflighted maintenance")
+            .detach(receiver);
+    }
+}
+
+impl Flat {
+    /// Recover the original in-flight receiver through the Slot and check
+    /// its registration with the Cell. An independent worker can settle it
+    /// after either controller or the initiating caller disappears.
+    pub fn maintenance_receiver(
+        &self,
+        expected: HeldAt,
+        id: CareId,
+        access: grip::Id,
+        mode: TurnMode,
+    ) -> Result<CareReceiver, Error> {
+        self.with_slot(expected, mode, |held, cell| {
+            let receiver = self
+                .locked(held)?
+                .original(expected)?
+                .care()
+                .and_then(|binding| binding.receiver)
+                .ok_or(Error::Scope)?;
+            cell.check_maintenance_receiver(held, id, access, receiver.id())?;
+            Ok(receiver)
+        })
     }
 }
