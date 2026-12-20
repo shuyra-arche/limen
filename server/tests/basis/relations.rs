@@ -302,10 +302,51 @@ pub fn maintain_without_acting_grant(
 
 #[cfg(contract = "basis-map-commit")]
 pub fn bypass_native_preparation_or_source_registration() {
-    let _ = mapping::DeckId::map::<()>;
-    let _ = mapping::DeckId::project::<()>;
+    type Fixed = &'static limen_server::custody::fixed::Custody<'static, 'static>;
+    let _ = mapping::CustodyPosition::map::<Fixed>;
+    let _ = mapping::CustodyPosition::project::<Fixed>;
     let _ = hold::RecoveryWindow::attach;
     let _ = hold::RecoveryWindow::detach;
+}
+
+// Both Metal values are already returned by the idle tree. Naming those
+// borrows grants neither access to the descriptor nor a safe publication.
+type DevicePage<'a> =
+    metal::memory::mmu::external::usage::PreparedPage<'a, material::table::CellPage>;
+type DeviceEntry<'a, 'turn> =
+    metal::memory::mmu::external::usage::CheckedPage<'a, 'turn, material::table::CellPage>;
+use limen_server::utils::sync::treaty::TurnAccess;
+
+pub fn check_device_page<'a, 'turn>(
+    page: DevicePage<'a>,
+    held: &mut TurnAccess<'turn>,
+) -> Option<DeviceEntry<'a, 'turn>> {
+    page.check(held).ok()
+}
+
+#[cfg(contract = "basis-native-boundary")]
+pub fn impersonate_provider<T: mapping::Native<'static>>(
+    _: mapping::MapPosition<'_>,
+    _: mapping::view::ProjectPosition<'_>,
+    _: mapping::Destination<'_>,
+) {
+}
+
+#[cfg(contract = "basis-device-fields")]
+pub fn select_device_entry(page: DevicePage<'_>, entry: DeviceEntry<'_, '_>) {
+    let _ = page.receipt;
+    let _ = entry.entry;
+}
+
+#[cfg(contract = "basis-device-move")]
+pub fn replay_device_entry(page: DevicePage<'_>, entry: DeviceEntry<'_, '_>) {
+    let _pages = (page, page);
+    let _entries = (entry, entry);
+}
+
+#[cfg(contract = "basis-device-publish")]
+pub fn publish_without_custody<'turn>(entry: DeviceEntry<'_, 'turn>, held: &mut TurnAccess<'turn>) {
+    let _ = entry.publish(held);
 }
 
 #[cfg(contract = "basis-request")]

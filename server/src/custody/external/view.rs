@@ -1,28 +1,104 @@
 //! Native descriptor admission and retirement for independently retained device trees.
 use super::{Custody, RequesterSlot};
 
-use crate::basis::{
-    mapping::{
-        CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, NestId, PierId, ProjectRequest,
-        Qualification, State, ViewId, ViewPhase, ViewProgress, view::ProjectPosition,
+use crate::{
+    basis::{
+        mapping::{
+            CustodyPosition, DeckId, DeckPermit, Destination, Error, LinkId, MapPosition, MemoId,
+            Native, NestId, PierId, ProjectRequest, Qualification, State, ViewId, ViewPhase,
+            ViewProgress, view::ProjectPosition,
+        },
+        material::{Audience, Rights, grip, table::CellPage},
+        pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
-    material::{Audience, Rights, grip},
-    pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
+    custody::effect::Vacancy,
+    utils::{
+        identity::treaty::Slot,
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    },
 };
 use core::ops::ControlFlow;
-use {
-    crate::utils::sync::treaty::{TurnMode, TurnWorkspace},
-    metal::memory::mmu::external::table::LeafAccess,
+use metal::memory::mmu::external::{
+    table::LeafAccess,
+    usage::{CheckedPage, Leaf, PreparedPage},
 };
 use {limen_treaty::model::NestAddress, metal::model::ExternalAddress};
 
-fn effect_slot() -> Option<crate::utils::identity::treaty::Slot> {
-    crate::utils::identity::treaty::Slot::new(0)
+/// The quiescent tree and the actual receiving slot remain exclusively
+/// borrowed through descriptor publication. No persistent claim is needed.
+struct Page<'a> {
+    page: PreparedPage<'a, CellPage>,
+    vacancy: Vacancy<'a, Option<Leaf>>,
+    qualification: &'static Qualification,
+    audience: Audience,
 }
 
-fn project_position(state: &mut State, request: ProjectRequest) -> Result<ProjectPosition, Error> {
-    let position = state.project_position(request)?;
-    if state.has_recoverable_contents(position.0.placement)? {
+impl<'a, 'turn> Native<'turn> for Page<'a> {
+    type Work = (CheckedPage<'a, 'turn, CellPage>, Vacancy<'a, Option<Leaf>>);
+
+    fn qualification(&self, at: CustodyPosition) -> Result<&'static Qualification, Error> {
+        if !self
+            .audience
+            .matches_scope(at.deck(), self.qualification.id())
+        {
+            return Err(Error::Scope);
+        }
+        Ok(self.qualification)
+    }
+
+    fn selection(&self) -> Option<Audience> {
+        Some(self.audience)
+    }
+
+    fn check(
+        self,
+        held: &mut TurnAccess<'turn>,
+        target: &Destination<'_>,
+        _: &grip::Hint,
+    ) -> Result<Self::Work, Error> {
+        let range = self.page.range();
+        if matches!(target, Destination::First(_) if !target.is_direct())
+            || matches!(target, Destination::Existing(_, Some(_)))
+            || range.start().get() != target.range().start().get()
+            || range.length().get() != target.range().length().get()
+        {
+            return Err(Error::Scope);
+        }
+        let page = self.page.check(held).map_err(Error::Table)?;
+        Ok((page, self.vacancy))
+    }
+
+    fn install(
+        (page, vacancy): Self::Work,
+        id: ViewId,
+        held: &mut TurnAccess<'turn>,
+    ) -> ControlFlow<Slot, Option<Slot>> {
+        // The original idle tree excludes every walker. The same Turn
+        // has just accepted the frame and all its continuous grants.
+        let leaf = unsafe { page.publish(held) };
+        ControlFlow::Continue(Some(vacancy.publish(id, Some(leaf))))
+    }
+}
+
+fn effect_slot() -> Option<Slot> {
+    Slot::new(0)
+}
+
+fn leaf_access(input: &grip::Hint) -> Result<LeafAccess, Error> {
+    match input.rights() {
+        Rights::READ => Ok(LeafAccess::Read),
+        Rights::READ_WRITE => Ok(LeafAccess::ReadWrite),
+        Rights::WRITE => Ok(LeafAccess::Write),
+        _ => Err(Error::Scope),
+    }
+}
+
+fn project_position<'a>(
+    state: &mut State,
+    request: &'a ProjectRequest,
+) -> Result<ProjectPosition<'a>, Error> {
+    let (position, _) = state.project_position(request)?;
+    if state.has_recoverable_contents(position.relation().placement)? {
         return Err(Error::Scope);
     }
     Ok(position)
@@ -125,16 +201,12 @@ impl Custody {
             return Err(Error::Scope);
         }
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
-        let native = match input.rights() {
-            Rights::READ => LeafAccess::Read,
-            Rights::READ_WRITE => LeafAccess::ReadWrite,
-            Rights::WRITE => LeafAccess::Write,
-            _ => return Err(Error::Scope),
-        };
+        let native = leaf_access(&input)?;
         let request = ProjectRequest::new(memo, deck, permit, input.rights())?;
-        let (relation, _, span) = binding
+        let position = binding
             .state()
-            .acquire(|state| project_position(state, request))??;
+            .acquire(|state| project_position(state, &request))??;
+        let relation = position.relation();
         let physical = input.physical();
         if input.slice() != relation.target
             || relation.range.length()
@@ -145,8 +217,7 @@ impl Custody {
         if deck != self.deck() {
             return Err(Error::Scope);
         }
-        let local = self.position();
-        let custody_position = CustodyPosition::new(deck, local);
+        let custody_position = self.custody_position();
         let material = &mut self.payload;
         let custody = &mut material.native;
         let work = &mut material.effects;
@@ -175,28 +246,15 @@ impl Custody {
         permit.plan(&mut plan).map_err(Error::Pend)?;
         input.plan_access(&mut plan).map_err(Error::Cell)?;
         prepared.plan(&mut plan);
-        if let Some(span) = span {
-            span.plan_admission(&mut plan).map_err(Error::Pend)?;
-        }
+        position.plan_span(&mut plan)?;
         plan.acquire(mode, |held| {
-            deck.project(
-                request,
-                relation,
-                &input,
+            let page = Page {
+                page: prepared,
+                vacancy: effect,
                 qualification,
-                Some(audience),
-                span,
-                custody_position,
-                None,
-                held,
-                |held| prepared.check(held).map_err(Error::Table),
-                |checked, id, held| {
-                    // The original idle tree excludes every native walker.
-                    let leaf = unsafe { checked.publish(held) };
-                    let published = effect.publish(id, Some(leaf));
-                    ControlFlow::Continue(Some(published))
-                },
-            )
+                audience,
+            };
+            custody_position.project(&position, &input, None, page, held)
         })?
     }
 
@@ -311,18 +369,11 @@ impl Custody {
         }
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
         let physical = input.physical();
-        let rights = input.rights();
-        let native = match rights {
-            Rights::READ => LeafAccess::Read,
-            Rights::READ_WRITE => LeafAccess::ReadWrite,
-            Rights::WRITE => LeafAccess::Write,
-            _ => return Err(Error::Scope),
-        };
+        let native = leaf_access(&input)?;
         if deck != self.deck() {
             return Err(Error::Scope);
         }
-        let local = self.position();
-        let custody_position = CustodyPosition::new(deck, local);
+        let custody_position = self.custody_position();
         let material = &mut self.payload;
         let custody = &mut material.native;
         let work = &mut material.effects;
@@ -353,22 +404,13 @@ impl Custody {
             plan.acquire(mode, |held| {
                 source.qualification().check_open(held)?;
                 management.check_management(held, deck.nest())?;
-                deck.map(
-                    crate::basis::mapping::Placement::Direct(permit),
-                    range,
-                    &input,
-                    source.qualification(),
-                    Some(Audience::reserved_source(reservation)),
-                    None,
-                    custody_position,
-                    held,
-                    |held| prepared.check(held).map_err(Error::Table),
-                    |checked, id, held| {
-                        let leaf = unsafe { checked.publish(held) };
-                        let published = effect.publish(id, Some(leaf));
-                        ControlFlow::Continue(Some(published))
-                    },
-                )
+                let page = Page {
+                    page: prepared,
+                    vacancy: effect,
+                    qualification: source.qualification(),
+                    audience: Audience::reserved_source(reservation),
+                };
+                custody_position.map(&MapPosition::direct(range, &permit), &input, page, held)
             })?
         })
     }

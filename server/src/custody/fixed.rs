@@ -3,8 +3,9 @@ use {
     crate::{
         basis::{
             mapping::{
-                CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion, NestId,
-                NestStorage, Phase, Progress, ViewId, ViewPhase, ViewProgress,
+                CustodyPosition, DeckId, DeckPermit, DeckPublication, Destination, Error,
+                Exclusion, MapPosition, Native, NestId, NestStorage, Phase, Progress,
+                Qualification, ViewId, ViewPhase, ViewProgress,
             },
             material::{Rights, grip},
             pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
@@ -33,6 +34,38 @@ pub struct Path<'control, 'scope> {
 }
 
 pub type Custody<'control, 'scope> = super::Custody<Path<'control, 'scope>>;
+
+impl<'turn> Native<'turn> for &Custody<'_, '_> {
+    type Work = ();
+
+    fn qualification(&self, at: CustodyPosition) -> Result<&'static Qualification, Error> {
+        if at != self.custody_position() {
+            return Err(Error::Scope);
+        }
+        Ok(self.retained_binding().qualification())
+    }
+
+    fn check(
+        self,
+        held: &mut TurnAccess<'turn>,
+        target: &Destination<'_>,
+        input: &grip::Hint,
+    ) -> Result<Self::Work, Error> {
+        if !target.is_direct() || target.range().start().get() != input.physical().start().get() {
+            return Err(Error::Scope);
+        }
+        self.native_held(held).map(|_| ())
+    }
+
+    fn install(
+        (): Self::Work,
+        _: ViewId,
+        _: &mut TurnAccess<'turn>,
+    ) -> core::ops::ControlFlow<Slot, Option<Slot>> {
+        // The retained, unchanged path requires no edit or effect slot.
+        core::ops::ControlFlow::Continue(None)
+    }
+}
 
 /// Publish one actual fixed path, its source association and its first grant.
 ///
@@ -317,18 +350,8 @@ impl Custody<'_, '_> {
             if current.view_count() >= crate::basis::mapping::view::UNIT_VIEW_LIMIT {
                 return Err(Error::Capacity);
             }
-            self.deck().map(
-                crate::basis::mapping::Placement::Direct(permit),
-                range,
-                &input,
-                qualification,
-                None,
-                None,
-                CustodyPosition::new(deck, self.position()),
-                held,
-                |held| self.native_held(held),
-                |_, _, _| core::ops::ControlFlow::Continue(None),
-            )
+            self.custody_position()
+                .map(&MapPosition::direct(range, &permit), &input, self, held)
         })?
     }
 

@@ -11,7 +11,7 @@ mod error;
 mod exclusion;
 pub(crate) mod identity;
 mod map;
-pub(crate) use map::Placement;
+pub(crate) use map::{Destination, MapPosition, Native, Placement};
 mod memo;
 pub mod nest;
 pub mod pager;

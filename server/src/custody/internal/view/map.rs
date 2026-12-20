@@ -3,12 +3,68 @@ use super::{Custody, Editor, MAP_PINS, MAP_TURNS, view_leaf};
 use crate::{
     basis::{
         hold::{RecoveryWindow, ResidentPage},
-        mapping::{Error, Placement, SpanId, ViewId},
-        material::{self, grip, table::TableError},
+        mapping::{
+            CustodyPosition, Destination, Error, Native, Placement, Qualification, SpanId, ViewId,
+        },
+        material::{
+            self, grip,
+            table::{CellPage, TableError},
+        },
     },
-    utils::sync::treaty::{TurnMode, TurnWorkspace},
+    custody::effect::Staged,
+    utils::{
+        identity::treaty::Slot,
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    },
 };
-use metal::{memory::mmu::internal::TranslationPhase, model::InternalAddress};
+use core::ops::ControlFlow;
+use metal::{
+    memory::mmu::internal::{Translation, TranslationPhase},
+    model::InternalAddress,
+};
+
+impl<'native, 'turn> Native<'turn> for &'native mut Editor<'_, '_, '_> {
+    type Work = Staged<'native, Translation<CellPage>>;
+
+    fn qualification(&self, at: CustodyPosition) -> Result<&'static Qualification, Error> {
+        if self.binding != at.deck() {
+            return Err(Error::Scope);
+        }
+        Ok(self.qualification)
+    }
+
+    fn check(
+        self,
+        _: &mut TurnAccess<'turn>,
+        target: &Destination<'_>,
+        input: &grip::Hint,
+    ) -> Result<Self::Work, Error> {
+        self.root.installed().ok_or(Error::Scope)?;
+        let staged = self.work.staged(input.id())?;
+        let translation = staged.native();
+        if target.is_direct()
+            || translation.phase() != TranslationPhase::Prepared
+            || translation.physical() != input.physical()
+            || crate::basis::nest::logical_range(translation.range()) != target.range()
+            || translation.access() != super::leaf(input.rights()).map_err(Error::Cell)?
+            || translation.privilege() != target.privilege()
+        {
+            return Err(match target {
+                Destination::First(_) => Error::Cell(material::Error::Scope),
+                Destination::Existing(..) => Error::Scope,
+            });
+        }
+        Ok(staged)
+    }
+
+    fn install(
+        work: Self::Work,
+        id: ViewId,
+        _: &mut TurnAccess<'turn>,
+    ) -> ControlFlow<Slot, Option<Slot>> {
+        ControlFlow::Break(work.accept(id))
+    }
+}
 
 impl Custody<'_, '_> {
     /// Consume a Prepared access only if the selected placement, Cell authority,
@@ -83,14 +139,11 @@ impl Editor<'_, '_, '_> {
         );
         let binding = self.binding;
         let qualification = self.qualification;
-        let (authorization, custody) = binding.state().acquire(|state| {
-            state.prepare_map(
-                binding,
-                &source,
-                range,
-                self.work.has_preparation() || self.work.is_editing(),
-            )
-        })??;
+        let (position, custody) = binding.prepare_map(
+            source,
+            range,
+            self.work.has_preparation() || self.work.is_editing(),
+        )?;
         if self.root.has_pending_edit() {
             return Err(Error::Table(TableError::State));
         }
@@ -108,43 +161,12 @@ impl Editor<'_, '_, '_> {
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         input.plan_access(&mut plan).map_err(Error::Cell)?;
-        source.plan(&mut plan)?;
-        if let Some(grant) = authorization {
-            grant.plan_admission(&mut plan).map_err(Error::Pend)?;
-        }
+        position.plan(&mut plan)?;
         let translation = Self::prepare_native(self.root, address, physical, leaf, privilege, mode)
             .map_err(Error::Table)?;
         slot.stage(input.id(), translation);
         let result = plan
-            .acquire(mode, |held| {
-                let root = &*self.root;
-                let work = &mut *self.work;
-                binding.map(
-                    source,
-                    range,
-                    input,
-                    qualification,
-                    None,
-                    authorization,
-                    custody,
-                    held,
-                    |_| {
-                        root.installed().ok_or(Error::Scope)?;
-                        let staged = work.staged(input.id())?;
-                        let translation = staged.native();
-                        if translation.phase() != TranslationPhase::Prepared
-                            || translation.physical() != physical
-                            || crate::basis::nest::logical_range(translation.range()) != range
-                            || translation.access() != leaf
-                            || translation.privilege() != privilege
-                        {
-                            return Err(Error::Cell(material::Error::Scope));
-                        }
-                        Ok(staged)
-                    },
-                    |staged, id, _| core::ops::ControlFlow::Break(staged.accept(id)),
-                )
-            })
+            .acquire(mode, |held| custody.map(&position, input, &mut *self, held))
             .map_err(Error::from)
             .and_then(core::convert::identity);
         if result.is_err() {

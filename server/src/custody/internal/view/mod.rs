@@ -321,13 +321,14 @@ impl Editor<'_, '_, '_> {
         let binding = self.binding;
         let qualification = self.qualification;
         let leaf = view_leaf(input).map_err(Error::Cell)?;
-        let ((relation, _, span), custody) = binding.state().acquire(|state| {
-            let position = state.project_position(request)?;
+        let (position, custody) = binding.state().acquire(|state| {
+            let (position, _) = state.project_position(&request)?;
             let custody = state
                 .custody_position(request.deck())?
                 .ok_or(Error::Scope)?;
             Ok::<_, Error>((position, custody))
         })??;
+        let relation = position.relation();
         if input.rights() != request.rights
             || input.slice() != relation.target
             || !self
@@ -358,9 +359,7 @@ impl Editor<'_, '_, '_> {
         if let Some(publish) = publish {
             publish.plan_grant(&mut plan)?;
         }
-        if let Some(span) = span {
-            span.plan_admission(&mut plan).map_err(Error::Pend)?;
-        }
+        position.plan_span(&mut plan)?;
         let translation = Self::prepare_native(
             self.root,
             super::range(relation.range).start(),
@@ -373,34 +372,7 @@ impl Editor<'_, '_, '_> {
         effect.stage(input.id(), translation);
         let result = plan
             .acquire(mode, |held| {
-                let root = &*self.root;
-                let work = &mut *self.work;
-                binding.project(
-                    request,
-                    relation,
-                    input,
-                    qualification,
-                    None,
-                    span,
-                    custody,
-                    publish,
-                    held,
-                    |_| {
-                        root.installed().ok_or(Error::Scope)?;
-                        let staged = work.staged(input.id())?;
-                        let translation = staged.native();
-                        if crate::basis::nest::logical_range(translation.range()) != relation.range
-                            || translation.physical() != physical
-                            || translation.access() != leaf
-                            || translation.privilege() != privilege
-                            || translation.phase() != TranslationPhase::Prepared
-                        {
-                            return Err(Error::Scope);
-                        }
-                        Ok(staged)
-                    },
-                    |staged, id, _| core::ops::ControlFlow::Break(staged.accept(id)),
-                )
+                custody.project(&position, input, publish, &mut *self, held)
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);

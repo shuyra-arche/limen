@@ -17,7 +17,7 @@ use crate::basis::{
 };
 use crate::utils::identity::treaty::Slot;
 use crate::utils::index::list::Neighbours;
-use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
+use crate::utils::sync::treaty::{TurnMode, TurnPlan, TurnWorkspace};
 pub(crate) use admission::{
     ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, UNIT_VIEW_LIMIT, VIEW_PINS, VIEW_TURNS,
     ViewAdmission,
@@ -414,13 +414,32 @@ impl ProjectRequest {
     }
 }
 
-pub(crate) type ProjectPosition = (MemoObservation, ViewId, Option<Registration>);
+/// The immutable Memo and its original Span grant cross native preparation
+/// together. The prospective View key is valid only in the final Turn.
+pub(crate) struct ProjectPosition<'a> {
+    pub(super) request: &'a ProjectRequest,
+    pub(super) memo: MemoObservation,
+    pub(super) grant: Option<Registration>,
+}
+
+impl ProjectPosition<'_> {
+    pub(crate) fn relation(&self) -> &MemoObservation {
+        &self.memo
+    }
+
+    pub(crate) fn plan_span(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        if let Some(grant) = self.grant {
+            grant.plan_admission(plan).map_err(Error::Pend)?;
+        }
+        Ok(())
+    }
+}
 
 impl State {
-    pub(crate) fn project_position(
+    pub(crate) fn project_position<'a>(
         &mut self,
-        request: ProjectRequest,
-    ) -> Result<ProjectPosition, Error> {
+        request: &'a ProjectRequest,
+    ) -> Result<(ProjectPosition<'a>, ViewId), Error> {
         let deck = request.deck();
         if self.nest(deck.nest())?.phase != Phase::Living
             || self.deck(deck)?.phase() != Phase::Living
@@ -442,7 +461,14 @@ impl State {
             None => None,
         };
         let id = ViewId::prepare(&self.views, request.memo, deck)?;
-        Ok((relation, id, span))
+        Ok((
+            ProjectPosition {
+                request,
+                memo: relation,
+                grant: span,
+            },
+            id,
+        ))
     }
 }
 
@@ -456,25 +482,24 @@ impl NestStorage {
     ) -> Result<ProjectRequest, Error> {
         let request = ProjectRequest::new(memo, deck, permit, rights)?;
         self.state.acquire(|state| {
-            state.project_position(request)?;
+            state.project_position(&request)?;
             Ok(request)
         })?
     }
 }
 
 impl View {
-    pub(in crate::basis::mapping) fn adopt<'turn>(
+    pub(in crate::basis::mapping) fn adopt<'turn, N: super::Native<'turn>>(
         input: &grip::Hint,
         id: ViewId,
         audience: material::Audience,
         qualification: &'static Qualification,
-        permit: Option<HoldingAccess<DeckPermit>>,
-        span: Option<Registration>,
+        target: super::Destination<'_>,
+        native: N,
         held: &mut crate::utils::sync::treaty::TurnAccess<'turn>,
-        install: impl FnOnce(
-            &mut crate::utils::sync::treaty::TurnAccess<'turn>,
-        ) -> ControlFlow<Slot, Option<Slot>>,
     ) -> Result<Self, Error> {
+        let work = native.check(held, &target, input)?;
+        let (permit, span) = target.grants(id.deck(), held, input)?;
         qualification.check_open(held)?;
         if !audience.matches_scope(id.deck(), qualification.id()) {
             return Err(Error::Scope);
@@ -508,7 +533,7 @@ impl View {
         // The provider returns the position it actually published. A
         // deferred activation must name a retained native effect. Immediate
         // activation may have one (idle device) or none (fixed root).
-        let (local, stage) = match install(held) {
+        let (local, stage) = match N::install(work, id, held) {
             ControlFlow::Break(slot) => (Some(slot), ViewStage::Installing),
             ControlFlow::Continue(slot) => (slot, ViewStage::Active),
         };

@@ -7,7 +7,7 @@ pub mod internal;
 
 use {
     crate::{
-        basis::mapping::{DeckId, Error, NestLocator, NestStorage, Phase, State},
+        basis::mapping::{CustodyPosition, DeckId, Error, NestLocator, NestStorage, Phase, State},
         utils::identity::treaty::Slot,
     },
     metal::memory::mmu::table::TableId,
@@ -52,6 +52,10 @@ impl<P> Custody<P> {
     pub(crate) fn position(&self) -> Slot {
         self.local
     }
+    fn custody_position(&self) -> CustodyPosition {
+        CustodyPosition::new(self.deck, self.local)
+    }
+
     pub(crate) fn checked_deck<'s>(
         &self,
         state: &'s State,

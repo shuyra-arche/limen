@@ -4,8 +4,8 @@ use crate::{
         cell,
         hold::ResidentPage,
         mapping::{
-            CustodyPosition, DeckId, DeckPermit, Error, MemoObservation, ProjectRequest,
-            Qualification, SpanId, State, ViewId, view::View,
+            CustodyPosition, DeckId, DeckPermit, Error, Qualification, SpanId, State, ViewId,
+            view::{ProjectPosition, View},
         },
         material::{Audience, grip},
         pager::Resolution,
@@ -20,11 +20,95 @@ use core::ops::ControlFlow;
 use limen_treaty::model::NestRange;
 use metal::memory::mmu::treaty::Privilege;
 
+/// A provider can inspect the original address and privilege. Neither
+/// a new placement nor an existing Memo supplies admission authority.
+pub(crate) enum Destination<'a> {
+    First(&'a MapPosition<'a>),
+    Existing(&'a ProjectPosition<'a>, Option<&'a Resolution>),
+}
+
+impl Destination<'_> {
+    pub(crate) fn is_direct(&self) -> bool {
+        matches!(self, Self::First(first) if matches!(first.source, Placement::Direct(_)))
+    }
+
+    pub(crate) fn range(&self) -> NestRange {
+        match self {
+            Self::First(first) => first.range,
+            Self::Existing(original, _) => original.memo.range,
+        }
+    }
+
+    pub(crate) fn privilege(&self) -> Privilege {
+        match self {
+            Self::First(first) => first.source.privilege(),
+            Self::Existing(_, work) => work.map_or(Privilege::Kernel, Resolution::privilege),
+        }
+    }
+
+    /// Recheck the selected source after the native check. Both grants
+    /// come from the same discovery that supplied the range and privilege.
+    pub(super) fn grants(
+        &self,
+        deck: DeckId,
+        held: &mut TurnAccess<'_>,
+        input: &grip::Hint,
+    ) -> Result<(Option<HoldingAccess<DeckPermit>>, Option<Registration>), Error> {
+        match self {
+            Self::First(first) => {
+                first.source.check(deck, held, first.range, input)?;
+                Ok((first.source.permit(), first.grant))
+            }
+            Self::Existing(original, resolution) => {
+                let request = original.request;
+                if let Some(work) = resolution {
+                    if work.existing() != Some(request.memo())
+                        || work.permit() != request.permit
+                        || original.memo.placement != Some(work.span())
+                    {
+                        return Err(Error::Scope);
+                    }
+                    work.validate(held, original.memo.range, input)?;
+                }
+                Ok((Some(request.permit), original.grant))
+            }
+        }
+    }
+}
+
+/// One actual provider participates in admission. The checked work keeps
+/// its original borrow through the last fallible check. Only the idle
+/// device tree needs the Turn to access its protected descriptor.
+pub(crate) trait Native<'turn>: Sized {
+    type Work;
+
+    fn qualification(&self, at: CustodyPosition) -> Result<&'static Qualification, Error>;
+
+    fn selection(&self) -> Option<Audience> {
+        None
+    }
+
+    fn check(
+        self,
+        held: &mut TurnAccess<'turn>,
+        target: &Destination<'_>,
+        input: &grip::Hint,
+    ) -> Result<Self::Work, Error>;
+
+    /// Transfer the same work after the physical and logical grants commit.
+    /// A deferred effect must occupy a position until actual completion.
+    fn install(
+        work: Self::Work,
+        id: ViewId,
+        held: &mut TurnAccess<'turn>,
+    ) -> ControlFlow<Slot, Option<Slot>>;
+}
+
 /// The caller brings exactly the evidence for its path. A one-shot
 /// resident selection uses ordinary placement and never charges the Pager.
 pub(crate) enum Placement<'a> {
     Ordinary(Option<SpanId>),
-    Direct(HoldingAccess<DeckPermit>),
+    Direct(&'a HoldingAccess<DeckPermit>),
     Resident(SpanId, &'a ResidentPage<'a>),
     Recovery(&'a Resolution),
 }
@@ -42,7 +126,7 @@ impl Placement<'_> {
     fn permit(&self) -> Option<HoldingAccess<DeckPermit>> {
         match self {
             Self::Ordinary(_) | Self::Resident(..) => None,
-            Self::Direct(permit) => Some(*permit),
+            Self::Direct(permit) => Some(**permit),
             Self::Recovery(work) => Some(work.permit()),
         }
     }
@@ -54,7 +138,7 @@ impl Placement<'_> {
         }
     }
 
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         match self {
             Self::Ordinary(_) => Ok(()),
             Self::Direct(permit) => permit.plan(plan).map_err(Error::Pend),
@@ -90,30 +174,65 @@ impl Placement<'_> {
     }
 }
 
-impl State {
-    /// Native staging needs a snapshot of the actual Span registration
-    /// and custody position. Only the final Turn can create the Memo.
-    pub(crate) fn prepare_map(
-        &self,
-        deck: DeckId,
-        source: &Placement<'_>,
+/// Discovery binds the original Span grant to the placement it came
+/// from. A caller may plan that grant but cannot substitute another one.
+pub(crate) struct MapPosition<'a> {
+    source: Placement<'a>,
+    range: NestRange,
+    grant: Option<Registration>,
+}
+
+impl<'a> MapPosition<'a> {
+    pub(crate) fn direct(range: NestRange, permit: &'a HoldingAccess<DeckPermit>) -> Self {
+        Self {
+            source: Placement::Direct(permit),
+            range,
+            grant: None,
+        }
+    }
+
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.source.plan(plan)?;
+        if let Some(grant) = self.grant {
+            grant.plan_admission(plan).map_err(Error::Pend)?;
+        }
+        Ok(())
+    }
+}
+
+impl DeckId {
+    /// Discover the exact Span registration and custody position before
+    /// private staging. Keep the selected source outside the Nest Turn.
+    pub(crate) fn prepare_map<'a>(
+        self,
+        source: Placement<'a>,
         range: NestRange,
         editing: bool,
-    ) -> Result<(Option<Registration>, CustodyPosition), Error> {
+    ) -> Result<(MapPosition<'a>, CustodyPosition), Error> {
         let span = source.span();
-        self.memo_position(deck, span, range, source.resolution())?;
-        // Address conflicts precede a busy native owner. Preserve this
-        // ordering even when the occupied record is being withdrawn.
-        if editing {
-            return Err(Error::Busy);
-        }
-        self.prepare_memo(deck)?;
-        let authorization = span
-            .map(|id| self.span_authorization(id))
-            .transpose()?
-            .flatten();
-        let custody = self.custody_position(deck)?.ok_or(Error::Scope)?;
-        Ok((authorization, custody))
+        let (grant, custody) = self.state().acquire(|state| {
+            state.memo_position(self, span, range, source.resolution())?;
+            // Address conflicts precede a busy native owner, including
+            // conflicts with an address that is still being withdrawn.
+            if editing {
+                return Err(Error::Busy);
+            }
+            state.prepare_memo(self)?;
+            let grant = span
+                .map(|id| state.span_authorization(id))
+                .transpose()?
+                .flatten();
+            let custody = state.custody_position(self)?.ok_or(Error::Scope)?;
+            Ok((grant, custody))
+        })??;
+        Ok((
+            MapPosition {
+                source,
+                range,
+                grant,
+            },
+            custody,
+        ))
     }
 }
 
@@ -131,69 +250,56 @@ fn audience(
     }
 }
 
-impl DeckId {
+impl CustodyPosition {
     /// Publish a first address relation. The original native preparation stays
     /// with its actual owner until all logical and source checks have succeeded.
-    /// `check` cannot publish a reachable effect. After access acceptance,
-    /// `transfer` must only perform its infallible original native handoff.
-    pub(crate) fn map<'turn, Native>(
+    pub(crate) fn map<'turn, N: Native<'turn>>(
         self,
-        source: Placement<'_>,
-        range: NestRange,
+        original: &MapPosition<'_>,
         input: &grip::Hint,
-        qualification: &'static Qualification,
-        pier: Option<Audience>,
-        original_span: Option<Registration>,
-        custody: CustodyPosition,
+        native: N,
         held: &mut TurnAccess<'turn>,
-        check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
-        transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> ControlFlow<Slot, Option<Slot>>,
     ) -> Result<ViewId, Error> {
+        let binding = self.deck();
+        let qualification = native.qualification(self)?;
+        let source = &original.source;
+        let range = original.range;
         let placement = source.span();
-        let permit = source.permit();
         qualification.check_open(held)?;
-        if let Some(permit) = permit
+        if let Some(permit) = source.permit()
             && !permit
                 .resolve(held)
                 .map_err(Error::Pend)?
-                .admits_project(self)
+                .admits_project(binding)
         {
             return Err(Error::Scope);
         }
-        let state = held.access(self.state()).expect("original Nest");
-        let position = state.memo_position(self, placement, range, source.resolution())?;
+        let state = held.access(binding.state()).expect("original Nest");
+        let position = state.memo_position(binding, placement, range, source.resolution())?;
         let bytes = input.slice().bytes;
         if bytes.length().get() != range.length().get() {
             return Err(Error::Scope);
         }
-        let id = state.prepare_memo(self)?;
-        if custody.deck() != self {
-            return Err(Error::Scope);
-        }
-        if state.custody_position(self)? != Some(custody) {
-            return Err(Error::Scope);
-        }
+        let id = state.prepare_memo(binding)?;
+        state.deck(binding)?.check_custody(self.slot)?;
         let span = match placement {
             Some(span) => state.span_authorization(span)?,
             None => None,
         };
-        if span != original_span {
+        if span != original.grant {
             return Err(Error::Busy);
         }
-        let audience = audience(state, self, qualification, input, pier)?;
-        let native = check(held)?;
-        source.check(self, held, range, input)?;
+        let audience = audience(state, binding, qualification, input, native.selection())?;
         let view = View::adopt(
             input,
             id,
             audience,
             qualification,
-            permit,
-            span,
+            Destination::First(original),
+            native,
             held,
-            |held| transfer(native, id, held),
         )?;
-        held.access(self.state())
+        held.access(binding.state())
             .expect("original Nest")
             .publish_memo(position, placement, bytes.start(), id, view);
         if let Some(work) = source.resolution() {
@@ -204,37 +310,33 @@ impl DeckId {
 
     /// Add one independent view to an unchanged address relation. Span authority
     /// and the receiving Deck's Project permission remain separate original
-    /// registrations. Native-specific geometry and reachability stay in `check`.
-    pub(crate) fn project<'turn, Native>(
+    /// registrations. The existing Memo stays live even after a refusal.
+    pub(crate) fn project<'turn, N: Native<'turn>>(
         self,
-        request: ProjectRequest,
-        original: MemoObservation,
+        original: &ProjectPosition<'_>,
         input: &grip::Hint,
-        qualification: &'static Qualification,
-        pier: Option<Audience>,
-        original_span: Option<Registration>,
-        custody: CustodyPosition,
         resolution: Option<&Resolution>,
+        native: N,
         held: &mut TurnAccess<'turn>,
-        check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
-        transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> ControlFlow<Slot, Option<Slot>>,
     ) -> Result<ViewId, Error> {
-        if request.deck() != self || custody.deck() != self {
+        let binding = self.deck();
+        let request = original.request;
+        if request.deck() != binding {
             return Err(Error::Scope);
         }
+        let qualification = native.qualification(self)?;
         qualification.check_open(held)?;
         let permit = request.permit.resolve(held).map_err(Error::Pend)?;
         if !permit.admits_project(request.deck()) {
             return Err(Error::Scope);
         }
-        let state = held.access(self.state()).expect("original Nest");
-        if state.custody_position(self)? != Some(custody) {
-            return Err(Error::Scope);
-        }
-        let (current, id, span) = state.project_position(request)?;
-        if span != original_span || current != original {
+        let state = held.access(binding.state()).expect("original Nest");
+        state.deck(binding)?.check_custody(self.slot)?;
+        let (current, id) = state.project_position(request)?;
+        if current.grant != original.grant || current.memo != original.memo {
             return Err(Error::Busy);
         }
+        let current = current.memo;
         if input.rights() != request.rights
             || input.slice() != current.target
             || input.physical().length()
@@ -243,9 +345,9 @@ impl DeckId {
             return Err(Error::Scope);
         }
         let recoverable = state.has_recoverable_contents(current.placement)?;
-        let audience = audience(state, self, qualification, input, pier)?;
+        let audience = audience(state, binding, qualification, input, native.selection())?;
         if recoverable {
-            let ceiling = self
+            let ceiling = binding
                 .locator()
                 .recovery_ceiling(request.memo(), held)?
                 .ok_or(Error::Shut)?;
@@ -253,27 +355,16 @@ impl DeckId {
                 return Err(Error::Scope);
             }
         }
-        let native = check(held)?;
-        if let Some(work) = resolution {
-            if work.existing() != Some(request.memo())
-                || work.permit() != request.permit
-                || current.placement != Some(work.span())
-            {
-                return Err(Error::Scope);
-            }
-            work.validate(held, current.range, input)?;
-        }
         let view = View::adopt(
             input,
             id,
             audience,
             qualification,
-            Some(request.permit),
-            span,
+            Destination::Existing(original, resolution),
+            native,
             held,
-            |held| transfer(native, id, held),
         )?;
-        held.access(self.state())
+        held.access(binding.state())
             .expect("original Nest")
             .link_view(id, view);
         if let Some(work) = resolution {
