@@ -152,7 +152,9 @@ impl super::super::State {
         id: super::super::ViewId,
     ) -> Result<crate::basis::hold::RecoveryWindow, Error> {
         let placement = self.original_view(id)?.placement();
-        self.placement_source(placement)?.ok_or(Error::State)
+        self.placement_source(placement)?
+            .copied()
+            .ok_or(Error::State)
     }
 }
 impl NestLocator<'static> {

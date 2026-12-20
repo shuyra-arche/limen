@@ -142,7 +142,7 @@ impl NestLocator<'static> {
             Ok::<_, Error>((
                 slot,
                 state.view_grants(id)?,
-                state.placement_source(placement)?,
+                state.placement_source(placement)?.copied(),
             ))
         })??;
         if input.is_some_and(|input| !ptr::eq(input.slot(), slot) || input.rights() != rights) {

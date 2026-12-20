@@ -205,13 +205,15 @@ impl super::super::State {
         Ok(self.placement_source(placement)?.is_some())
     }
 
+    /// A predicate only needs a borrow. Copy the source window only
+    /// when an operation must plan a second Turn after this one ends.
     pub(in crate::basis::mapping) fn placement_source(
         &self,
         placement: Option<super::SpanId>,
-    ) -> Result<Option<RecoveryWindow>, Error> {
+    ) -> Result<Option<&RecoveryWindow>, Error> {
         match placement {
             Some(span) if self.recoverable_span(span)? => {
-                self.recovery_for(span).map(|bond| Some(bond.source))
+                self.recovery_for(span).map(|bond| Some(&bond.source))
             }
             _ => Ok(None),
         }
