@@ -2,12 +2,12 @@
 use super::edu::{Endpoint, REQUESTER};
 use crate::external_context;
 use core::{mem::MaybeUninit, ptr};
-use limen_server::basis::nest::Qualification;
+use limen_server::basis::mapping::Qualification;
 use metal::memory::access::treaty::command::CommandControl;
 use metal::memory::mmu::external::usage::controller::source::Route;
 use {
     limen_server::{
-        basis::nest::Error,
+        basis::mapping::Error,
         cross::custody::external::{RequesterControl, RequesterSlot},
         entry::boot::Boot,
     },

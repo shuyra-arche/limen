@@ -7,7 +7,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-            nest::DeckPermit,
+            mapping::DeckPermit,
             pend::{
                 HoldingAccess, HoldingSlot, PendPool, RecordCursor, RecordDiscovery, RootSupply,
             },

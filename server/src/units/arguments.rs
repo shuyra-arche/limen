@@ -4,8 +4,8 @@ use crate::{
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         cell::CellId,
+        mapping::{SpanId, ViewId, ViewProgress},
         material::{CellObject, CellPermit, CellReturn, CellStorage, PreparedCell, Rights, grip},
-        nest::{SpanId, ViewId, ViewProgress},
         pend::{
             BranchRevoker, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor,
             RecordDiscovery, RootSupply,
@@ -339,7 +339,7 @@ use metal::memory::mmu::internal::{Translation, TranslationPhase};
 #[derive(Debug)]
 pub enum Failure {
     Allocation(crate::utils::allocator::treaty::Error),
-    Nest(crate::basis::nest::Error),
+    Nest(crate::basis::mapping::Error),
     Cell(crate::basis::material::Error),
     State,
 }
@@ -400,7 +400,7 @@ impl Construction {
     /// exclusive across retries. No other native access to the Plot exists.
     #[inline(never)]
     pub unsafe fn prepare(&mut self, home: &mut Custody<'_, '_>) -> Result<Candidate, Failure> {
-        use crate::basis::nest::Error;
+        use crate::basis::mapping::Error;
         if self.done {
             return Err(Failure::State);
         }

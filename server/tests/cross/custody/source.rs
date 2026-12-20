@@ -4,7 +4,7 @@ use super::{
     TurnWorkspace, Use,
 };
 use crate::{
-    basis::nest::{DeckStorage, LinkStorage, MemoStorage, SpanStorage, ViewStorage},
+    basis::mapping::{DeckStorage, LinkStorage, MemoStorage, SpanStorage, ViewStorage},
     utils::sync::local,
 };
 use std::boxed::Box;

@@ -5,8 +5,13 @@ use core::{fmt::Write, mem::MaybeUninit};
 use {
     limen_server::{
         basis::{
+            care::{CareCopy, CareReceiver, CareRequest, CareZero},
+            hold::{
+                self, ContentStorage, ConversionReceipt, ConversionSource, FlatConversion,
+                FlatPermit, FlatRetirement, FlatRight, FlatStorage, Phase, SlotOperation,
+                SlotRequest, SlotResult, SlotStorage,
+            },
             material::{CellStorage, grip},
-            care::{CareCopy, CareRequest, CareZero}, hold::{self, ContentStorage, ConversionReceipt, ConversionSource, FlatConversion, FlatPermit, FlatRetirement, FlatRight, FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage},
             pend::{HoldingSlot, initial::InitialSpend},
         },
         entry::boot::Boot,
@@ -340,7 +345,7 @@ pub(crate) fn check(boot: &Boot<'_>) {
         SlotStorage<32>,
         ContentStorage<1>,
         ContentStorage<32>,
-        crate::basis::care::CareReceiver,
+        CareReceiver,
         hold::ContentEvidenceReceiver,
         hold::RecoveryReceiver,
         hold::RecoveryDeleteReceiver,

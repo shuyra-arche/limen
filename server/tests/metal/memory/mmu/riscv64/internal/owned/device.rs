@@ -1,7 +1,7 @@
 //! A CPU and an unbound device use successive slots in one Nest directory.
 use super::*;
-use limen_server::basis::nest::Qualification;
-use limen_server::basis::nest::{DeckClose, DeckPublication};
+use limen_server::basis::mapping::Qualification;
+use limen_server::basis::mapping::{DeckClose, DeckPublication};
 use limen_server::cross::custody::external;
 use limen_server::cross::custody::internal::Custody;
 use metal::memory::access::treaty::command::{CommandControl, Direction};
@@ -43,8 +43,8 @@ static PRIOR_QUALIFICATION: Qualification = Qualification::new();
 static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
 static CELL: CellStorage = CellStorage::for_table();
-static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-static RECEIVER: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+static ADMIN: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
+static RECEIVER: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
 
 pub(super) fn registers<'a>(tree: &DeviceTree<'a>) -> Controls<'a> {
     let mut hosts = tree.nodes().filter(|node| {
@@ -203,7 +203,7 @@ fn observe<T>(mut check: impl FnMut() -> Result<T, iommu::Error>) -> T {
 pub(super) fn with_controller(
     tree: &DeviceTree<'_>,
     controls: Controls<'_>,
-    check: impl FnOnce(Sv39, &'static external::RequesterSlot, nest::PierId),
+    check: impl FnOnce(Sv39, &'static external::RequesterSlot, mapping::PierId),
 ) {
     let range = controls.controller;
     // The major now uses the installed Nest root. No native directory is
@@ -266,7 +266,7 @@ pub(super) fn with_controller(
     }
     .err()
     .unwrap();
-    assert_eq!(rejection, nest::Error::Scope);
+    assert_eq!(rejection, mapping::Error::Scope);
     // This EDU has no queued work and the installed directory is empty.
     unsafe { original.function.enable() }.unwrap();
     let (mut original, rejection) = unsafe {
@@ -278,7 +278,7 @@ pub(super) fn with_controller(
     }
     .err()
     .unwrap();
-    assert_eq!(rejection, nest::Error::Busy);
+    assert_eq!(rejection, mapping::Error::Busy);
     original.function.stop().unwrap();
     static mut PRIOR: MaybeUninit<external::RequesterSlot> = MaybeUninit::uninit();
     let prior = unsafe {
@@ -294,11 +294,11 @@ pub(super) fn with_controller(
     };
     assert_eq!(
         prior.recheck_pair(tree, controls.host, [RID, PEER_RID]),
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     assert_eq!(
         prior.recheck_topology(Route::DeviceTree(tree, controls.host, RID)),
-        Err(nest::Error::Shut)
+        Err(mapping::Error::Shut)
     );
     PRIOR_QUALIFICATION.close().unwrap();
     let original = prior
@@ -313,7 +313,7 @@ pub(super) fn with_controller(
     }
     .err()
     .unwrap();
-    assert_eq!(error, nest::Error::Shut);
+    assert_eq!(error, mapping::Error::Shut);
     let primary = unsafe {
         external::RequesterSlot::admit(
             &QUALIFICATION,
@@ -355,7 +355,7 @@ pub(super) fn with_controller(
         unsafe { primary.with_peer(tree, controls.host, [RID, RID], peer) }
             .err()
             .unwrap();
-    assert_eq!(error, nest::Error::Scope);
+    assert_eq!(error, mapping::Error::Scope);
     let group = unsafe { primary.with_peer(tree, controls.host, [RID, PEER_RID], peer) }
         .ok()
         .unwrap();
@@ -383,7 +383,7 @@ pub(super) fn with_controller(
     slot.detach_command().unwrap();
     assert!(matches!(
         slot.reclaim::<external::Provided<iommu::Controller>>(),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     ));
     let (
         external::RequesterControl {
@@ -463,7 +463,7 @@ impl Fixture {
     pub(super) fn reject_full(
         mut self,
         owner: &mut Custody<'_, '_>,
-        deck_supply: &'static PendPool<nest::DeckPermit>,
+        deck_supply: &'static PendPool<mapping::DeckPermit>,
     ) -> Self {
         let id = self.root.id();
         let ((root, _slot), error) = unsafe {
@@ -481,14 +481,17 @@ impl Fixture {
                     static CLOSE: DeckClose = DeckClose::new();
                     DeckPublication::new(RootSupply::new(deck_supply, &ADMIN), &CLOSE)
                 },
-                nest::DeckRights::new(&[nest::DeckOperation::Inspect, nest::DeckOperation::Shut])
-                    .unwrap(),
+                mapping::DeckRights::new(&[
+                    mapping::DeckOperation::Inspect,
+                    mapping::DeckOperation::Shut,
+                ])
+                .unwrap(),
                 Fast,
             )
         }
         .err()
         .unwrap();
-        assert_eq!(error, nest::Error::Capacity);
+        assert_eq!(error, mapping::Error::Capacity);
         assert_eq!(root.id(), id);
         self.root = root;
         self
@@ -499,8 +502,8 @@ impl Fixture {
         nest: &NestStorage,
         owner: &mut Custody<'_, '_>,
         tree: &Tree<'_>,
-        deck_supply: &'static PendPool<nest::DeckPermit>,
-    ) -> nest::DeckId {
+        deck_supply: &'static PendPool<mapping::DeckPermit>,
+    ) -> mapping::DeckId {
         let charged = tree.allowance.balance().unwrap().occupied().get();
         let original = self.root.id();
         // The sole original was frozen empty and has never been installed.
@@ -519,8 +522,11 @@ impl Fixture {
                     static CLOSE: DeckClose = DeckClose::new();
                     DeckPublication::new(RootSupply::new(deck_supply, &ADMIN), &CLOSE)
                 },
-                nest::DeckRights::new(&[nest::DeckOperation::Inspect, nest::DeckOperation::Shut])
-                    .unwrap(),
+                mapping::DeckRights::new(&[
+                    mapping::DeckOperation::Inspect,
+                    mapping::DeckOperation::Shut,
+                ])
+                .unwrap(),
                 Fast,
             )
         }
@@ -535,10 +541,10 @@ impl Fixture {
                 admin,
                 deck_supply,
                 &RECEIVER,
-                nest::DeckRights::only(nest::DeckOperation::AdmitUnit),
+                mapping::DeckRights::only(mapping::DeckOperation::AdmitUnit),
                 Fast
             ),
-            Err(nest::Error::Scope)
+            Err(mapping::Error::Scope)
         ));
         let (inspect, _) = owner
             .nest()
@@ -547,13 +553,13 @@ impl Fixture {
                 admin,
                 deck_supply,
                 &RECEIVER,
-                nest::DeckRights::only(nest::DeckOperation::Inspect),
+                mapping::DeckRights::only(mapping::DeckOperation::Inspect),
                 Fast,
             )
             .unwrap();
         assert_eq!(
             nest.close_deck_authorized(inspect, Fast),
-            Err(nest::Error::Scope)
+            Err(mapping::Error::Scope)
         );
         nest.close_deck_authorized(admin, Fast).unwrap();
         assert_eq!(
@@ -562,7 +568,7 @@ impl Fixture {
         );
         assert_eq!(
             nest.inspect_deck(inspect, Fast).unwrap().phase,
-            nest::Phase::Draining
+            mapping::Phase::Draining
         );
         for _ in 0..16 {
             if native.advance_deck_retirement(id, Fast).unwrap() == Progress::Retired {
@@ -574,7 +580,7 @@ impl Fixture {
             tree.allowance.balance().unwrap().occupied().get() + PAGE,
             charged
         );
-        assert_eq!(nest.inspect_deck(inspect, Fast), Err(nest::Error::Gone));
+        assert_eq!(nest.inspect_deck(inspect, Fast), Err(mapping::Error::Gone));
         inspect.release().unwrap();
         admin.release().unwrap();
         deck_authority::settle(nest, owner.id(), deck_supply);
@@ -591,14 +597,14 @@ pub(super) fn check_binding(
     tree: &Tree<'_>,
     format: Sv39,
     source: &'static external::RequesterSlot,
-    deck_supply: &'static PendPool<nest::DeckPermit>,
+    deck_supply: &'static PendPool<mapping::DeckPermit>,
 ) {
     static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
     static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
     static CELL: CellStorage = CellStorage::for_table();
-    static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-    static BIND: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-    static INSPECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static ADMIN: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
+    static BIND: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
+    static INSPECT: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
     let before = tree.allowance.balance().unwrap();
     let page = Fixture::allocate(
         tree,
@@ -623,10 +629,10 @@ pub(super) fn check_binding(
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(deck_supply, &ADMIN), &CLOSE)
             },
-            nest::DeckRights::new(&[
-                nest::DeckOperation::Inspect,
-                nest::DeckOperation::Shut,
-                nest::DeckOperation::Associate,
+            mapping::DeckRights::new(&[
+                mapping::DeckOperation::Inspect,
+                mapping::DeckOperation::Shut,
+                mapping::DeckOperation::Associate,
             ])
             .unwrap(),
             Fast,
@@ -642,7 +648,7 @@ pub(super) fn check_binding(
             admin,
             deck_supply,
             &BIND,
-            nest::DeckRights::only(nest::DeckOperation::Associate),
+            mapping::DeckRights::only(mapping::DeckOperation::Associate),
             Fast,
         )
         .unwrap();
@@ -653,17 +659,17 @@ pub(super) fn check_binding(
             admin,
             deck_supply,
             &INSPECT,
-            nest::DeckRights::only(nest::DeckOperation::Inspect),
+            mapping::DeckRights::only(mapping::DeckOperation::Inspect),
             Fast,
         )
         .unwrap();
     assert_eq!(
         native.bind_requester(id, inspect, source, 5, Fast),
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     assert_eq!(
         native.bind_requester(id, bind, source, 1 << 20, Fast),
-        Err(nest::Error::External(
+        Err(mapping::Error::External(
             metal::memory::mmu::external::usage::controller::Error::Provider(
                 iommu::Error::Address as u32
             )
@@ -686,7 +692,7 @@ pub(super) fn check_binding(
     assert_eq!(source.association(), Ok(Some(first)));
     assert_eq!(
         native.bind_requester(id, bind, source, 5, Fast),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     assert_eq!(
         source
@@ -696,7 +702,7 @@ pub(super) fn check_binding(
     );
     assert!(matches!(
         source.reclaim::<external::Provided<iommu::Controller>>(),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     ));
     for _ in 0..100_000 {
         if native.advance_requester(first, source, Fast).unwrap()
@@ -721,8 +727,8 @@ pub(super) fn check_binding(
     assert_eq!(native.observe_deck(id).unwrap().root, Some(original));
     // An accepted continuous use outlives its caller. Its exact original
     // branch remains registered while the hardware withdrawal is pending.
-    static CHILD: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-    static LATE: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static CHILD: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
+    static LATE: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
     let (child, child_revoker) = owner
         .nest()
         .locate(owner.id())
@@ -730,7 +736,7 @@ pub(super) fn check_binding(
             bind,
             deck_supply,
             &CHILD,
-            nest::DeckRights::only(nest::DeckOperation::Associate),
+            mapping::DeckRights::only(mapping::DeckOperation::Associate),
             Fast,
         )
         .unwrap();
@@ -756,8 +762,8 @@ pub(super) fn check_binding(
             .locate(owner.id())
             .advance_revoke(&sweep, Fast)
             .unwrap();
-        assert_ne!(progress, nest::RevocationProgress::Settled);
-        if progress == nest::RevocationProgress::Discovered {
+        assert_ne!(progress, mapping::RevocationProgress::Settled);
+        if progress == mapping::RevocationProgress::Discovered {
             break;
         }
     }
@@ -769,11 +775,11 @@ pub(super) fn check_binding(
             .nest()
             .locate(owner.id())
             .advance_revoke(&child_sweep, Fast),
-        Ok(nest::RevocationProgress::Discovered)
+        Ok(mapping::RevocationProgress::Discovered)
     );
     assert_eq!(
         nest.inspect_deck(inspect, Fast).unwrap().phase,
-        nest::Phase::Living
+        mapping::Phase::Living
     );
     assert_eq!(
         source
@@ -797,19 +803,19 @@ pub(super) fn check_binding(
             .locate(owner.id())
             .advance_revoke(&sweep, Fast)
             .unwrap()
-            == nest::RevocationProgress::Settled
+            == mapping::RevocationProgress::Settled
         {
             break;
         }
     }
     assert_eq!(
         owner.nest().locate(owner.id()).advance_revoke(&sweep, Fast),
-        Ok(nest::RevocationProgress::Settled)
+        Ok(mapping::RevocationProgress::Settled)
     );
 
     assert_eq!(
         native.bind_requester(id, bind, source, 5, Fast),
-        Err(nest::Error::Pend(pend::Error::Revoked))
+        Err(mapping::Error::Pend(pend::Error::Revoked))
     );
     let (late, close) = owner
         .nest()
@@ -818,7 +824,7 @@ pub(super) fn check_binding(
             admin,
             deck_supply,
             &LATE,
-            nest::DeckRights::only(nest::DeckOperation::Associate),
+            mapping::DeckRights::only(mapping::DeckOperation::Associate),
             Fast,
         )
         .unwrap();
@@ -847,21 +853,21 @@ pub(super) fn check_binding(
             .nest()
             .locate(owner.id())
             .advance_revoke(&late_sweep, Fast),
-        Ok(nest::RevocationProgress::Settled)
+        Ok(mapping::RevocationProgress::Settled)
     );
     assert_eq!(
         native.advance_requester(installing, source, Fast),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     metal::boot::treaty::write(
         "PASS nest-requester-revoke ancestor=1 branch-handoff=1 active-withdrawn=1 late-withdrawn=1 caller-released=1 context-open=1\n",
     );
     let second = native.bind_requester(id, admin, source, 5, Fast).unwrap();
     assert_ne!(first.id(), second.id());
-    assert_eq!(source.begin_unbind(first), Err(nest::Error::Gone));
+    assert_eq!(source.begin_unbind(first), Err(mapping::Error::Gone));
     assert_eq!(
         native.advance_requester(first, source, Fast),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     bind.release().unwrap();
     nest.close_deck_authorized(admin, Fast).unwrap();
@@ -884,7 +890,7 @@ pub(super) fn check_binding(
             break;
         }
     }
-    assert_eq!(nest.inspect_deck(inspect, Fast), Err(nest::Error::Gone));
+    assert_eq!(nest.inspect_deck(inspect, Fast), Err(mapping::Error::Gone));
     inspect.release().unwrap();
     deck_authority::settle(nest, owner.id(), deck_supply);
     assert_eq!(page.store.locate(page.allocation), Ok(None));

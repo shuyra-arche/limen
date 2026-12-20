@@ -18,7 +18,7 @@ use {
     crate::{
         basis::{
             hold::RecoveryWindow,
-            nest::{DeckPermit, RecoveryAttempt, recovery::fault::FaultTarget},
+            mapping::{DeckPermit, RecoveryAttempt, recovery::fault::FaultTarget},
             pend::{self, HoldingAccess},
             room::{LeaveDestination, Occupancy, Room},
             sign::Sign,
@@ -38,7 +38,7 @@ impl Current {
     pub fn bind_fault_source<const N: usize>(
         &self,
         slot: &'static FaultSlot,
-        span: crate::basis::nest::SpanId,
+        span: crate::basis::mapping::SpanId,
         permit: HoldingAccess<DeckPermit>,
         sign: &'static Sign<'static, N, Occupancy>,
         deadline: Deadline<'_>,
@@ -200,7 +200,7 @@ impl<'a> Stopped<'a> {
         result: Result<RecoveryAttempt, Error>,
         sign: &Sign<'_, N, Occupancy>,
     ) -> Result<Option<RecoveryAttempt>, Error> {
-        use crate::basis::nest::{Error as NestError, delivery::Error as DeliveryError};
+        use crate::basis::mapping::{Error as NestError, delivery::Error as DeliveryError};
 
         match result {
             Ok(attempt) => Ok(Some(attempt)),
@@ -282,7 +282,7 @@ impl<'a> Stopped<'a> {
         &self,
         sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
-        qualify: impl FnOnce() -> Result<FaultTarget, crate::basis::nest::Error>,
+        qualify: impl FnOnce() -> Result<FaultTarget, crate::basis::mapping::Error>,
     ) -> Result<RecoveryAttempt, Error> {
         if self.dispatchers.pending_page_fault(self.occupancy)? != Some(self.report) {
             return Err(Error::Gone);
@@ -352,7 +352,7 @@ pub enum RetirementError {
     Busy,
     Acquire(crate::utils::sync::treaty::TurnAcquireError),
     Unit(crate::basis::unit::Error),
-    Nest(crate::basis::nest::Error),
+    Nest(crate::basis::mapping::Error),
 }
 
 impl From<crate::utils::sync::treaty::TurnAcquireError> for RetirementError {
@@ -367,8 +367,8 @@ impl From<crate::basis::unit::Error> for RetirementError {
     }
 }
 
-impl From<crate::basis::nest::Error> for RetirementError {
-    fn from(error: crate::basis::nest::Error) -> Self {
+impl From<crate::basis::mapping::Error> for RetirementError {
+    fn from(error: crate::basis::mapping::Error) -> Self {
         Self::Nest(error)
     }
 }

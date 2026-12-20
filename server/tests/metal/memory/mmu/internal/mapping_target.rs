@@ -6,7 +6,7 @@ use limen_server::cross::custody::internal::Custody;
 #[inline(never)]
 pub(super) unsafe fn check(
     owner: &mut Custody<'_, '_>,
-    span: nest::SpanId,
+    span: mapping::SpanId,
     address: InternalAddress,
     cell: CellId,
     authority: HoldingAccess<CellPermit>,
@@ -43,12 +43,16 @@ pub(super) unsafe fn check(
         .prepare(
             authority,
             bytes,
-            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(
+                owner.deck(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             Fast,
         )
         .unwrap();
     let id = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
-    let relation = nest::MemoObservation {
+    let relation = mapping::MemoObservation {
         id: id.memo(),
         placement: Some(span),
         range: limen_server::basis::nest::logical_range(address.range(bytes.length()).unwrap()),
@@ -111,13 +115,20 @@ pub(super) unsafe fn check(
         .prepare(
             authority,
             bytes,
-            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(
+                owner.deck(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             Fast,
         )
         .unwrap();
     let replacement = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
     assert_ne!(replacement, id);
-    assert_eq!(owner.nest().observe_memo(id.memo()), Err(nest::Error::Gone));
+    assert_eq!(
+        owner.nest().observe_memo(id.memo()),
+        Err(mapping::Error::Gone)
+    );
     let observed = owner
         .nest()
         .locate(owner.id())

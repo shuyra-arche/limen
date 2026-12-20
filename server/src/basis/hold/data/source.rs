@@ -123,7 +123,7 @@ impl ResidentPage<'_> {
 impl Flat {
     /// The original Flat owns the discoverable position even after its gate
     /// closes. One slot is prepaid in this profile for each Recoverable Flat.
-    pub fn recovery_span(&self) -> Result<Option<crate::basis::nest::SpanId>, Error> {
+    pub fn recovery_span(&self) -> Result<Option<crate::basis::mapping::SpanId>, Error> {
         self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
             Ok(state.source()?.span)
@@ -171,7 +171,7 @@ impl RecoveryWindow {
     fn original<'a>(
         &self,
         held: &'a mut TurnAccess<'_>,
-    ) -> Result<&'a mut Option<crate::basis::nest::SpanId>, Error> {
+    ) -> Result<&'a mut Option<crate::basis::mapping::SpanId>, Error> {
         Ok(&mut self.locked(held)?.source_mut()?.span)
     }
 
@@ -186,7 +186,7 @@ impl RecoveryWindow {
     pub(in crate::basis) fn register(
         &self,
         held: &mut TurnAccess<'_>,
-        span: crate::basis::nest::SpanId,
+        span: crate::basis::mapping::SpanId,
         span_use: &crate::basis::pend::PreparedUse,
     ) -> Result<[crate::basis::pend::RegisteredUse; 2], Error> {
         // These are distinct, independently consented roles from the same issue.
@@ -204,8 +204,8 @@ impl RecoveryWindow {
     pub(in crate::basis) fn check_bound(
         &self,
         held: &mut TurnAccess<'_>,
-        nest: &crate::basis::nest::NestStorage,
-        span: crate::basis::nest::SpanId,
+        nest: &crate::basis::mapping::NestStorage,
+        span: crate::basis::mapping::SpanId,
     ) -> Result<(), Error> {
         if !span.names_storage(nest) || *self.original(held)? != Some(span) {
             return Err(Error::Gone);
@@ -216,8 +216,8 @@ impl RecoveryWindow {
     pub(in crate::basis) fn unregister(
         &self,
         held: &mut TurnAccess<'_>,
-        nest: &crate::basis::nest::NestStorage,
-        span: crate::basis::nest::SpanId,
+        nest: &crate::basis::mapping::NestStorage,
+        span: crate::basis::mapping::SpanId,
         registrations: [crate::basis::pend::Registration; 2],
     ) -> Result<(), Error> {
         self.check_bound(held, nest, span)?;

@@ -1,6 +1,6 @@
 //! One stopped EDU function, one IVHD and a resident single-level table.
 
-use limen_server::basis::nest::Qualification;
+use limen_server::basis::mapping::Qualification;
 use metal::boot::treaty as boot_diagnostic;
 use metal::memory::mmu::external::usage::controller::source::Route;
 #[path = "../../../../external/binding.rs"]
@@ -193,7 +193,7 @@ fn nest(
         unsafe { RequesterSlot::admit(&QUALIFICATION, Route::Acpi(acpi, 1, REQUESTER), control) }
             .err()
             .expect("foreign segment rejected");
-    assert_eq!(error, limen_server::basis::nest::Error::Scope);
+    assert_eq!(error, limen_server::basis::mapping::Error::Scope);
     // All raw commands above have completed. This physical endpoint and IVHD
     // stay exclusively with their resident slot while the Nest is using them.
     let slot =

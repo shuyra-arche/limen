@@ -7,8 +7,8 @@ mod retirement;
 pub(crate) mod view;
 
 use super::effect::EffectStorage;
+use crate::basis::mapping::Error;
 use crate::basis::material::table::CellPage;
-use crate::basis::nest::Error;
 pub use command::RequesterMembers;
 pub use custody::{attach_owned_provided, attach_provided};
 pub use group::{RequesterPairObservation, RequesterPeer};

@@ -2,7 +2,7 @@
 //! Compiled by the existing boot and resource compiler fixture.
 #[cfg(contract = "basis-room-roles")]
 use limen_server::basis::room;
-use limen_server::basis::{cage, care, cell, copy, hold, material, nest, sign, unit};
+use limen_server::basis::{cage, care, cell, copy, hold, mapping, material, sign, unit};
 pub fn declaration(
     offer: hold::ContentEvidenceOffer,
 ) -> Result<(hold::FlatId, hold::data::Spec), limen_server::basis::pend::Error> {
@@ -67,12 +67,12 @@ pub fn read(slot: hold::SlotRequestId, care: care::CareRequestId) {
 pub fn manage_issuers(
     unit: &unit::PublishedUnit,
     queue: &copy::PublishedQueue<2>,
-    fault: &nest::delivery::PublishedQueue,
+    fault: &mapping::delivery::PublishedQueue,
     control: &material::direct::PublishedControl,
 ) {
     let _: &cage::Published<unit::UnitCustody> = unit.publication();
     let _: &cage::Published<copy::QueueOwner<2>> = queue.publication();
-    let _: &cage::Published<nest::delivery::Owner> = fault.publication();
+    let _: &cage::Published<mapping::delivery::Owner> = fault.publication();
     let _: &cage::Published<material::direct::ControlOwner> = control.publication();
 }
 
@@ -80,13 +80,13 @@ pub fn manage_issuers(
 pub fn manage_as_issuer(
     unit: cage::Published<unit::UnitCustody>,
     queue: cage::Published<copy::QueueOwner<2>>,
-    fault: cage::Published<nest::delivery::Owner>,
+    fault: cage::Published<mapping::delivery::Owner>,
     control: cage::Published<material::direct::ControlOwner>,
     flat: cage::Published<hold::FlatObject>,
 ) {
     let _: unit::PublishedUnit = unit;
     let _: copy::PublishedQueue<2> = queue;
-    let _: nest::delivery::PublishedQueue = fault;
+    let _: mapping::delivery::PublishedQueue = fault;
     let _: material::direct::PublishedControl = control;
     let _: hold::FlatIssuer = flat;
 }
@@ -116,24 +116,24 @@ pub fn swap_positions(
     flat: hold::FlatId,
     decision: hold::data::DecisionId,
     slot: hold::SlotRequestId,
-    nest: nest::NestId,
-    deck: nest::DeckId,
+    nest: mapping::NestId,
+    deck: mapping::DeckId,
 ) {
     let _: hold::data::DecisionId = flat;
     let _: hold::data::DecisionId = slot;
     let _: hold::FlatId = decision;
-    let _: nest::DeckId = nest;
-    let _: nest::NestId = deck;
+    let _: mapping::DeckId = nest;
+    let _: mapping::NestId = deck;
 }
 
 #[cfg(contract = "basis-position-keys")]
-pub fn detach_positions(decision: hold::data::DecisionId, nest: nest::NestId) {
+pub fn detach_positions(decision: hold::data::DecisionId, nest: mapping::NestId) {
     let _ = decision.0;
     let _ = nest.0;
 }
 
 #[cfg(contract = "basis-position-issuers")]
-pub fn split_positions(decision: hold::data::DecisionId, nest: nest::NestId) {
+pub fn split_positions(decision: hold::data::DecisionId, nest: mapping::NestId) {
     let _ = decision.key();
     let _ = decision.local();
     let _ = hold::data::DecisionId::issued;
@@ -143,22 +143,22 @@ pub fn split_positions(decision: hold::data::DecisionId, nest: nest::NestId) {
 
 #[cfg(contract = "basis-nest-authority")]
 pub fn observe_as_management(
-    id: nest::NestId,
-    deck: limen_server::basis::pend::HoldingAccess<nest::DeckPermit>,
-    management: limen_server::basis::pend::HoldingAccess<nest::NestId>,
+    id: mapping::NestId,
+    deck: limen_server::basis::pend::HoldingAccess<mapping::DeckPermit>,
+    management: limen_server::basis::pend::HoldingAccess<mapping::NestId>,
 ) {
-    let _: limen_server::basis::pend::HoldingAccess<nest::NestId> = id;
-    let _: limen_server::basis::pend::HoldingAccess<nest::NestId> = deck;
-    let _: limen_server::basis::pend::HoldingAccess<nest::DeckPermit> = management;
+    let _: limen_server::basis::pend::HoldingAccess<mapping::NestId> = id;
+    let _: limen_server::basis::pend::HoldingAccess<mapping::NestId> = deck;
+    let _: limen_server::basis::pend::HoldingAccess<mapping::DeckPermit> = management;
 }
 
 pub fn directory_entries(
-    deck: nest::DeckId,
-    memo: nest::MemoId,
-    span: nest::SpanId,
-    request: nest::RecoveryRequestId,
-    observation: nest::ViewObservation,
-) -> [nest::NestId; 4] {
+    deck: mapping::DeckId,
+    memo: mapping::MemoId,
+    span: mapping::SpanId,
+    request: mapping::RecoveryRequestId,
+    observation: mapping::ViewObservation,
+) -> [mapping::NestId; 4] {
     let _ = (
         observation.phase(),
         observation.revision(),
@@ -170,31 +170,31 @@ pub fn directory_entries(
 
 #[cfg(contract = "basis-entries")]
 pub fn exchange_entries(
-    deck: nest::DeckId,
-    memo: nest::MemoId,
-    span: nest::SpanId,
-    request: nest::RecoveryRequestId,
+    deck: mapping::DeckId,
+    memo: mapping::MemoId,
+    span: mapping::SpanId,
+    request: mapping::RecoveryRequestId,
 ) {
-    let _: nest::DeckId = memo;
-    let _: nest::DeckId = span;
-    let _: nest::DeckId = request;
-    let _: nest::MemoId = deck;
-    let _: nest::MemoId = span;
-    let _: nest::MemoId = request;
-    let _: nest::SpanId = deck;
-    let _: nest::SpanId = memo;
-    let _: nest::SpanId = request;
-    let _: nest::RecoveryRequestId = deck;
-    let _: nest::RecoveryRequestId = memo;
-    let _: nest::RecoveryRequestId = span;
+    let _: mapping::DeckId = memo;
+    let _: mapping::DeckId = span;
+    let _: mapping::DeckId = request;
+    let _: mapping::MemoId = deck;
+    let _: mapping::MemoId = span;
+    let _: mapping::MemoId = request;
+    let _: mapping::SpanId = deck;
+    let _: mapping::SpanId = memo;
+    let _: mapping::SpanId = request;
+    let _: mapping::RecoveryRequestId = deck;
+    let _: mapping::RecoveryRequestId = memo;
+    let _: mapping::RecoveryRequestId = span;
 }
 
 #[cfg(contract = "basis-entry-keys")]
 pub fn detach_keys(
-    deck: nest::DeckId,
-    memo: nest::MemoId,
-    span: nest::SpanId,
-    request: nest::RecoveryRequestId,
+    deck: mapping::DeckId,
+    memo: mapping::MemoId,
+    span: mapping::SpanId,
+    request: mapping::RecoveryRequestId,
 ) {
     let _ = deck.local();
     let _ = memo.local();
@@ -203,7 +203,7 @@ pub fn detach_keys(
 }
 
 #[cfg(contract = "basis-view-observation")]
-pub fn forge_observation(observation: nest::ViewObservation) {
+pub fn forge_observation(observation: mapping::ViewObservation) {
     let _ = observation.revision;
     let _ = observation.access;
     let _ = observation.stage;
@@ -225,7 +225,9 @@ pub fn discovery(
     }
 }
 
-pub fn observe_grip(palm: &material::grip::Palm) -> Result<Option<material::grip::Id>, material::Error> {
+pub fn observe_grip(
+    palm: &material::grip::Palm,
+) -> Result<Option<material::grip::Id>, material::Error> {
     palm.observe()
 }
 
@@ -295,17 +297,17 @@ pub fn original_issuer(slot: hold::SlotRequestId, care: care::CareRequestId) {
 pub const CELL: material::grip::Pool<1> = material::grip::Pool::new();
 pub const DECISIONS: hold::ContentStorage<1> = hold::ContentStorage::new();
 pub const SLOTS: hold::SlotStorage<1> = hold::SlotStorage::new();
-pub const SPANS: nest::SpanStorage<1> = nest::SpanStorage::new();
-pub const MEMOS: nest::MemoStorage<1> = nest::MemoStorage::new();
-pub const VIEWS: nest::ViewStorage<1> = nest::ViewStorage::new();
-pub const DECKS: nest::DeckStorage<1> = nest::DeckStorage::new();
-pub const MEMBERS: nest::MemberStorage<1> = nest::MemberStorage::new();
-pub const LINKS: nest::LinkStorage<1> = nest::LinkStorage::new();
-pub const SOURCES: nest::RecoveryStorage<1> = nest::RecoveryStorage::new();
-pub const REQUESTS: nest::RecoveryRequests<1> = nest::RecoveryRequests::new();
-pub const WAITING: nest::RecoveryDecision = nest::RecoveryDecision::Waiting;
+pub const SPANS: mapping::SpanStorage<1> = mapping::SpanStorage::new();
+pub const MEMOS: mapping::MemoStorage<1> = mapping::MemoStorage::new();
+pub const VIEWS: mapping::ViewStorage<1> = mapping::ViewStorage::new();
+pub const DECKS: mapping::DeckStorage<1> = mapping::DeckStorage::new();
+pub const MEMBERS: mapping::MemberStorage<1> = mapping::MemberStorage::new();
+pub const LINKS: mapping::LinkStorage<1> = mapping::LinkStorage::new();
+pub const SOURCES: mapping::RecoveryStorage<1> = mapping::RecoveryStorage::new();
+pub const REQUESTS: mapping::RecoveryRequests<1> = mapping::RecoveryRequests::new();
+pub const WAITING: mapping::RecoveryDecision = mapping::RecoveryDecision::Waiting;
 pub fn default_result() {
-    let _decision = nest::RecoveryDecision::Cancelled;
+    let _decision = mapping::RecoveryDecision::Cancelled;
 }
 pub const QUEUE: copy::QueueGrants<1> = copy::QueueGrants::new();
 pub const TICK: sign::TickGrants<1> = sign::TickGrants::new();
@@ -321,14 +323,14 @@ pub fn claim(target: &'static hold::RecoveryReceiver) -> Result<hold::FlatRetire
 }
 #[cfg(contract = "basis-wrong-storage")]
 pub fn mixed_storage() {
-    let _: nest::SpanStorage<1> = MEMOS;
+    let _: mapping::SpanStorage<1> = MEMOS;
     let _: hold::SlotStorage<1> = SPANS;
-    let _: nest::MemberStorage<1> = DECKS;
+    let _: mapping::MemberStorage<1> = DECKS;
     let _: material::grip::Pool<1> = DECISIONS;
-    let _: nest::ViewStorage<1> = MEMBERS;
-    let _: nest::RecoveryStorage<1> = LINKS;
-    let _: nest::RecoveryRequests<1> = SOURCES;
-    let _: nest::ViewStorage<1> = REQUESTS;
+    let _: mapping::ViewStorage<1> = MEMBERS;
+    let _: mapping::RecoveryStorage<1> = LINKS;
+    let _: mapping::RecoveryRequests<1> = SOURCES;
+    let _: mapping::ViewStorage<1> = REQUESTS;
     let _: unit::InspectionStorage<1> = OBSERVERS;
     let _: sign::TickGrants<1> = SUPERVISOR;
     let _: copy::QueueGrants<1> = INSPECTIONS;
@@ -346,7 +348,7 @@ pub fn read_private_positions() {
     let _ = &COPY.position;
 }
 #[cfg(contract = "basis-table")]
-pub fn create_table(mut s: hold::ContentStorage<1>, mut v: nest::ViewStorage<1>) {
+pub fn create_table(mut s: hold::ContentStorage<1>, mut v: mapping::ViewStorage<1>) {
     let _ = s.table(());
     let _ = v.table(());
 }
@@ -376,13 +378,13 @@ pub fn bypass_group() {
 }
 
 pub fn original_fault(
-    notice: &nest::FaultNotice,
-) -> (nest::RecoveryAttempt, nest::RecoveryAddress) {
+    notice: &mapping::FaultNotice,
+) -> (mapping::RecoveryAttempt, mapping::RecoveryAddress) {
     (notice.attempt(), notice.target())
 }
 
 #[cfg(contract = "basis-notice")]
-pub fn change_nest(mut notice: nest::FaultNotice, replacement: nest::RecoveryAttempt) {
+pub fn change_nest(mut notice: mapping::FaultNotice, replacement: mapping::RecoveryAttempt) {
     notice.attempt = replacement;
     let _ = notice.span;
     let _ = notice.deck;
@@ -417,7 +419,7 @@ pub fn duplicate_custody(
 pub fn identity_as_bind(
     id: cage::CageId,
     locator: cage::CageLocator,
-    nest: limen_server::basis::pend::HoldingAccess<nest::NestId>,
+    nest: limen_server::basis::pend::HoldingAccess<mapping::NestId>,
 ) {
     let _: limen_server::basis::pend::HoldingAccess<cage::CageId> = id;
     let _: limen_server::basis::pend::HoldingAccess<cage::CageId> = locator;
@@ -493,19 +495,19 @@ pub fn exchange_group_roles(
 
 #[cfg(contract = "basis-fault-roles")]
 pub fn exchange_fault_roles(
-    push: nest::delivery::Push,
-    pull: nest::delivery::Pull,
-    owner: nest::delivery::Owner,
-    close: nest::delivery::Close,
+    push: mapping::delivery::Push,
+    pull: mapping::delivery::Pull,
+    owner: mapping::delivery::Owner,
+    close: mapping::delivery::Close,
 ) {
-    let _: nest::delivery::Pull = push;
-    let _: nest::delivery::Push = pull;
-    let _: nest::delivery::Owner = close;
-    let _: nest::delivery::Close = owner;
+    let _: mapping::delivery::Pull = push;
+    let _: mapping::delivery::Push = pull;
+    let _: mapping::delivery::Owner = close;
+    let _: mapping::delivery::Close = owner;
 }
 
 #[cfg(contract = "basis-fault-move")]
-pub fn duplicate_fault_custody(owner: nest::delivery::Owner, close: nest::delivery::Close) {
+pub fn duplicate_fault_custody(owner: mapping::delivery::Owner, close: mapping::delivery::Close) {
     let _pair = (owner, close);
     let _again = (owner, close);
 }

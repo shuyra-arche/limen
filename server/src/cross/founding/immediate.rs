@@ -10,7 +10,7 @@ use {
     crate::{
         basis::{
             cage::{CageLocator, CageOwner, CageTarget},
-            nest::{DeckId, DeckPermit, SpanId, SpanPhase},
+            mapping::{DeckId, DeckPermit, SpanId, SpanPhase},
             pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
             room::{Occupancy, Room},
             sign::{Sign, SignId},
@@ -636,7 +636,7 @@ pub unsafe fn create_migratable_in_deck(
     let original = treaty::try_current_processor().ok_or(Error::Protection)?;
     let target = ProcessorId::new(peer.processor());
     if target == original {
-        return Err(crate::basis::nest::Error::Scope.into());
+        return Err(crate::basis::mapping::Error::Scope.into());
     }
     let mut binding = ordinary_binding(entry, Some(original));
     binding.affinity = crate::basis::unit::Affinity::Paired {
@@ -763,20 +763,20 @@ fn publish_deck<'a, const N: usize>(
     if let DeckAdmission::Permit(grant) | DeckAdmission::RecoverableUser(grant, _) = admission {
         grant
             .plan(&mut plan)
-            .map_err(crate::basis::nest::Error::Pend)?;
+            .map_err(crate::basis::mapping::Error::Pend)?;
     }
     if let DeckAdmission::FundedPeer(permit, fund) = admission {
         plan.insert(&fund.room.state).expect("original Fund");
         fund.home.plan(&mut plan)?;
         permit
             .plan(&mut plan)
-            .map_err(crate::basis::nest::Error::Pend)?;
+            .map_err(crate::basis::mapping::Error::Pend)?;
     }
     if let DeckAdmission::FundedUser(permit, room, _) = admission {
         plan.insert(&room.state).expect("original Fund");
         permit
             .plan(&mut plan)
-            .map_err(crate::basis::nest::Error::Pend)?;
+            .map_err(crate::basis::mapping::Error::Pend)?;
     }
     if let DeckAdmission::RecoverableUser(_, recovery) = admission {
         recovery.slot.plan(&mut plan).expect("original user fault");
@@ -822,7 +822,7 @@ fn publish_deck<'a, const N: usize>(
             room.check_funded_admission(fund.fund)?;
         }
         if native.processor() != affinity.get() {
-            return Err(crate::basis::nest::Error::Scope.into());
+            return Err(crate::basis::mapping::Error::Scope.into());
         }
         views.refresh_for_unit(memory.deck(), held, unit)?;
         let created = commit_binding(held, units, unit, binding, space, Some(memory), origin)?;
@@ -848,13 +848,13 @@ fn qualify_deck_grant(
     };
     let authority = grant
         .resolve(held)
-        .map_err(crate::basis::nest::Error::Pend)?;
+        .map_err(crate::basis::mapping::Error::Pend)?;
     if !authority.admits_unit(memory.deck()) {
-        return Err(crate::basis::nest::Error::Scope.into());
+        return Err(crate::basis::mapping::Error::Scope.into());
     }
     if let Some(recovery) = recovery {
         if !authority.admits_recovery(memory.deck()) {
-            return Err(crate::basis::nest::Error::Scope.into());
+            return Err(crate::basis::mapping::Error::Scope.into());
         }
         recovery.slot.check_vacant(held)?;
         if recovery.clock.sample().ok_or(Error::State)?.count() >= recovery.deadline {
@@ -863,11 +863,11 @@ fn qualify_deck_grant(
         let state = held.access(memory.deck().state()).expect("original Nest");
         let (_, privilege) = state
             .projection_source(Some(recovery.span), memory.deck())?
-            .ok_or(crate::basis::nest::Error::Scope)?;
+            .ok_or(crate::basis::mapping::Error::Scope)?;
         if state.span_observation(recovery.span)?.phase != SpanPhase::Open
             || privilege != Privilege::User
         {
-            return Err(crate::basis::nest::Error::Scope.into());
+            return Err(crate::basis::mapping::Error::Scope.into());
         }
     }
     Ok(())

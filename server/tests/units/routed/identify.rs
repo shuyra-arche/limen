@@ -6,7 +6,7 @@ use super::{
 pub(in super::super) fn check_route(
     execution: &'static guest::execution::Resident,
     binding: limen_server::cross::custody::internal::Binding,
-    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::mapping::DeckPermit>,
     records: &'static PendPool<RouteGrant>,
 ) {
     use {

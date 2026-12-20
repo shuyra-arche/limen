@@ -5,7 +5,7 @@ use core::ops::ControlFlow::{self, Break, Continue};
 use {
     crate::{
         basis::{
-            nest::{DeckPermit, FaultNotice, RecoveryAttempt, SpanId},
+            mapping::{DeckPermit, FaultNotice, RecoveryAttempt, SpanId},
             pend::HoldingAccess,
             room::Occupancy,
             sign::{DeadlineId, SignId},
@@ -364,7 +364,7 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
         held: &mut TurnAccess<'_>,
         unit: UnitId,
         slot: &'static FaultSlot,
-        span: crate::basis::nest::SpanId,
+        span: crate::basis::mapping::SpanId,
         permit: HoldingAccess<DeckPermit>,
         deadline: u64,
         sign: SignId,

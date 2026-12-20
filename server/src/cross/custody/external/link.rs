@@ -1,11 +1,11 @@
 //! Exact admission, source control, binding and original withdrawal.
 use super::{Custody, Material};
 
-use crate::basis::nest::view::ViewPositions;
-use crate::basis::nest::{
+use crate::basis::mapping::view::ViewPositions;
+use crate::basis::mapping::{
     DeckId, DeckOperation, DeckPermit, Error, NestId, NestStorage, Phase, PierId,
 };
-use crate::basis::nest::{Exclusion, LinkId, Qualification, ViewId};
+use crate::basis::mapping::{Exclusion, LinkId, Qualification, ViewId};
 use crate::utils::identity::treaty::{LocalPosition, Outcome};
 use crate::utils::sync::treaty::TurnMode;
 use crate::{

@@ -135,7 +135,7 @@ unsafe fn prepare_over<'local, 'scope>(
         prepared::original(unit_records, candidate.unit(), target)?;
         let installation = match kernel {
             Predecessor::Usage(usage) => {
-                unsafe { peer.bind_over(usage) }.map_err(crate::basis::nest::Error::Switch)?
+                unsafe { peer.bind_over(usage) }.map_err(crate::basis::mapping::Error::Switch)?
             }
             Predecessor::Owned(custody, home) => {
                 unsafe { custody.claim_successor(held, home, target, peer) }?

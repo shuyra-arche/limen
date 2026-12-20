@@ -288,16 +288,16 @@ impl Access {
 
     pub(crate) fn matches_scope(
         &self,
-        deck: crate::basis::nest::DeckId,
-        qualification: crate::basis::nest::QualificationId,
+        deck: crate::basis::mapping::DeckId,
+        qualification: crate::basis::mapping::QualificationId,
     ) -> bool {
         self.audience.matches_scope(deck, qualification)
     }
 
     pub(crate) fn admits_unit(
         &self,
-        deck: crate::basis::nest::DeckId,
-        qualification: crate::basis::nest::QualificationId,
+        deck: crate::basis::mapping::DeckId,
+        qualification: crate::basis::mapping::QualificationId,
         unit: crate::basis::unit::UnitId,
     ) -> bool {
         self.audiences()
@@ -307,16 +307,16 @@ impl Access {
 
     pub(crate) fn pier(
         &self,
-        deck: crate::basis::nest::identity::DeckId,
-    ) -> Option<crate::basis::nest::identity::PierId> {
+        deck: crate::basis::mapping::identity::DeckId,
+    ) -> Option<crate::basis::mapping::identity::PierId> {
         self.audiences()[1].pier(deck)
     }
 
     pub(crate) fn admits_pier(
         &self,
-        deck: crate::basis::nest::identity::DeckId,
-        source: crate::basis::nest::identity::PierId,
-        reservation: Option<crate::basis::nest::identity::LinkId>,
+        deck: crate::basis::mapping::identity::DeckId,
+        source: crate::basis::mapping::identity::PierId,
+        reservation: Option<crate::basis::mapping::identity::LinkId>,
     ) -> bool {
         let member = match reservation {
             Some(id) if id.deck == deck && id.source == source => Audience::reserved_source(id),

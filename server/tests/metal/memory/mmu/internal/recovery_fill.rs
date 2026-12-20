@@ -20,10 +20,10 @@ pub(super) struct Fill<'a> {
     pub select: RecoveryHolding,
     pub bytes: ByteRange,
     pub page: PageOffset,
-    pub deck: limen_server::basis::nest::DeckId,
+    pub deck: limen_server::basis::mapping::DeckId,
     #[cfg(target_arch = "riscv64")]
-    pub peer: limen_server::basis::nest::DeckId,
-    pub qualification: limen_server::basis::nest::QualificationId,
+    pub peer: limen_server::basis::mapping::DeckId,
+    pub qualification: limen_server::basis::mapping::QualificationId,
 }
 pub(super) struct Restored {
     pub allocation: AllocationId,

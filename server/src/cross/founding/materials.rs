@@ -5,7 +5,7 @@ use super::{Error, UnitPool};
 use crate::{
     basis::{
         cage::{self, CageOwner, PreparedCage},
-        nest::PreparedSeat,
+        mapping::PreparedSeat,
         unit::{Origin, UnitId, UnitReservation},
     },
     cross::{continuation::KernelBinding, custody::internal::Binding},

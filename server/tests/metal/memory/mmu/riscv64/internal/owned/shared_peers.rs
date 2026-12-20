@@ -155,7 +155,7 @@ pub(super) fn claim_replacement(owner: &mut Custody<'_, '_>, boot: &Boot<'_>) ->
 
 struct Transfer {
     nest: &'static NestStorage,
-    id: nest::DeckId,
+    id: mapping::DeckId,
     physical: PhysicalAddress,
     previous: Binding,
 }
@@ -164,7 +164,7 @@ static TRANSFER: AtomicPtr<Transfer> = AtomicPtr::new(core::ptr::null_mut());
 
 pub(super) fn accept_deck(
     nest: &'static NestStorage,
-    id: nest::DeckId,
+    id: mapping::DeckId,
     physical: PhysicalAddress,
     previous: Binding,
 ) {

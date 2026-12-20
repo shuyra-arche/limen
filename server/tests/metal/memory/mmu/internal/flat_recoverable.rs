@@ -11,9 +11,23 @@ use {
                 CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
                 consent::{ReceiveId, Receiver},
             },
-            cell::{CellId}, material::{self, CareId, CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
-            care::{CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice}, hold::{self, ContentConfirmation, ContentEvidenceIssue, ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase, Publication, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotOperation, SlotRequest, SlotResult, SlotStorage, data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec}},
-            nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
+            care::{
+                CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId,
+                CareRequestState, CareResult, CareSlice,
+            },
+            cell::CellId,
+            hold::{
+                self, ContentConfirmation, ContentEvidenceIssue, ContentEvidenceReceiver,
+                ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement, FlatRight, FlatStorage,
+                HeldAt, Phase, Publication, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue,
+                RecoveryReceiver, SlotOperation, SlotRequest, SlotResult, SlotStorage,
+                data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec},
+            },
+            mapping::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
+            material::{
+                self, CareId, CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
+                Rights, grip,
+            },
             pend::{
                 self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
                 initial::{Handle, Initial, InitialSpend, Revoker},
@@ -278,8 +292,7 @@ fn cancel_failed_copy(
     target: &Flat,
     mut write: Maintained,
 ) -> (Maintained, Maintained) {
-    let ids = COPY.prepare(source, read, target, write, Fast)
-        .unwrap();
+    let ids = COPY.prepare(source, read, target, write, Fast).unwrap();
     assert!(
         COPY.accept(source, target, ids, [write.control, read.control], Fast)
             .is_err()
@@ -307,8 +320,7 @@ fn cancel_failed_copy(
 unsafe fn copy(source: &Flat, read: Maintained, target: &Flat, write: Maintained) -> [grip::Id; 2] {
     #[cfg(target_arch = "riscv64")]
     let (read, write) = cancel_failed_copy(source, read, target, write);
-    let ids = COPY.prepare(source, read, target, write, Fast)
-        .unwrap();
+    let ids = COPY.prepare(source, read, target, write, Fast).unwrap();
     COPY.accept(source, target, ids, [read.control, write.control], Fast)
         .unwrap();
     unsafe { COPY.copy(ids) }.unwrap();
@@ -710,14 +722,14 @@ fn publish_recovery(
 #[inline(never)]
 pub(crate) unsafe fn check(
     owner: &mut Custody<'_, '_>,
-    nest: &'static limen_server::basis::nest::NestStorage,
-    pager: pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+    nest: &'static limen_server::basis::mapping::NestStorage,
+    pager: pend::HoldingAccess<limen_server::basis::mapping::DeckPermit>,
     #[cfg(target_arch = "riscv64")] observer: pend::HoldingAccess<
-        limen_server::basis::nest::DeckPermit,
+        limen_server::basis::mapping::DeckPermit,
     >,
     #[cfg(target_arch = "riscv64")] peer: (
-        limen_server::basis::nest::DeckId,
-        pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+        limen_server::basis::mapping::DeckId,
+        pend::HoldingAccess<limen_server::basis::mapping::DeckPermit>,
     ),
     allowance: &Allowance,
     physical: PhysicalRange,
@@ -729,7 +741,7 @@ pub(crate) unsafe fn check(
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-    deck_supply: &'static PendPool<limen_server::basis::nest::DeckPermit>,
+    deck_supply: &'static PendPool<limen_server::basis::mapping::DeckPermit>,
     delivery_supplies: (
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
@@ -740,7 +752,7 @@ pub(crate) unsafe fn check(
     let before = allowance.balance().unwrap();
     let funding = unsafe { issue_supply::fund(allowance, issue_material, mapped) };
     recovery_source::closures(owner, address, funding.recovery, reserve_supply);
-    use limen_server::basis::nest::Error as NestError;
+    use limen_server::basis::mapping::Error as NestError;
     static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     let domain = range(address, address + 2 * PAGE);
     let (reserve, _) = owner
@@ -1046,7 +1058,9 @@ pub(crate) unsafe fn check(
                         Fast,
                     )
                 },
-                Err(limen_server::basis::nest::Error::Flat(hold::Error::Scope))
+                Err(limen_server::basis::mapping::Error::Flat(
+                    hold::Error::Scope
+                ))
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
             assert_eq!(
@@ -1181,7 +1195,7 @@ pub(crate) unsafe fn check(
                     Fast,
                 )
                 .unwrap();
-            use limen_server::basis::nest::{RecoveryAddress, RecoveryDecision, RecoveryInput};
+            use limen_server::basis::mapping::{RecoveryAddress, RecoveryDecision, RecoveryInput};
             static ACTIVE: grip::Palm = grip::Palm::new();
             let terms = RecoveryAddress {
                 deck: owner.deck(),
@@ -1286,7 +1300,7 @@ pub(crate) unsafe fn check(
             assert_eq!(flat.recovery_span(), Ok(None));
             assert_eq!(
                 owner.nest().observe_span(bound).unwrap().phase,
-                limen_server::basis::nest::SpanPhase::Open
+                limen_server::basis::mapping::SpanPhase::Open
             );
             assert_eq!(
                 unsafe {
@@ -1317,7 +1331,9 @@ pub(crate) unsafe fn check(
                         Fast,
                     )
                 },
-                Err(limen_server::basis::nest::Error::Flat(hold::Error::Pend(_)))
+                Err(limen_server::basis::mapping::Error::Flat(
+                    hold::Error::Pend(_)
+                ))
             ));
             assert_eq!(
                 owner.nest().locate(owner.id()).memo_at(

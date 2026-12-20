@@ -5,6 +5,7 @@ pub mod copy;
 pub(crate) mod correspondence;
 pub mod flat;
 pub mod hold;
+pub mod mapping;
 pub mod material;
 pub mod nest;
 pub mod pend;

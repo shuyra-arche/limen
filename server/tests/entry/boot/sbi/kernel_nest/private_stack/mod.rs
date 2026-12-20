@@ -7,8 +7,8 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectSlot, Published},
+            mapping::{ViewId, ViewPhase, ViewProgress},
             material::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
-            nest::{ViewId, ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
         cross::custody::internal::Custody,
@@ -107,7 +107,7 @@ pub(super) fn check(
     assert_eq!(payload, span(STACK, STACK + BYTES));
     assert_eq!(
         custody.missing_table(reserved, InternalAddress::new(GUARD), Fast),
-        Err(limen_server::basis::nest::Error::Scope)
+        Err(limen_server::basis::mapping::Error::Scope)
     );
     let stack = span(STACK, STACK + BYTES);
     let address = InternalAddress::new(STACK);
@@ -233,7 +233,7 @@ pub(super) fn check(
 }
 
 impl Mapping {
-    fn check_retained(&self, nest: &limen_server::basis::nest::NestStorage) {
+    fn check_retained(&self, nest: &limen_server::basis::mapping::NestStorage) {
         assert_eq!(
             nest.observe_view(self.view).unwrap().phase(),
             ViewPhase::Active

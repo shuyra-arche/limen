@@ -4,12 +4,12 @@ use core::{cell::RefCell, num::NonZeroUsize, ptr};
 use {
     crate::{
         basis::{
-            material::{grip, table::CellPage},
-            nest::{
+            mapping::{
                 DeckId, DeckPermit, Error, LinkId, Nest, NestStorage, Phase, PierId, PreparedSeat,
                 ProjectRequest, ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput,
                 ViewId, ViewProgress,
             },
+            material::{grip, table::CellPage},
             unit::KernelBinding,
         },
         utils::{
@@ -326,7 +326,7 @@ impl Binding {
         self,
         held: &'a mut TurnAccess<'_>,
         accepts: impl FnOnce(&Nest) -> bool,
-    ) -> Result<(&'a mut crate::basis::nest::State, &'a SourceState), Error> {
+    ) -> Result<(&'a mut crate::basis::mapping::State, &'a SourceState), Error> {
         let qualified = self.qualification().is_open(held);
         let (state, slot) = held
             .access_pair(self.logical.state(), &self.source.storage.state)
@@ -440,12 +440,12 @@ impl Binding {
 enum Gate {
     Open,
     Retained,
-    DrainView(crate::basis::nest::ViewId),
+    DrainView(crate::basis::mapping::ViewId),
     Closed,
 }
 impl Binding {
     fn claim(
-        nest: &'static crate::basis::nest::NestStorage,
+        nest: &'static crate::basis::mapping::NestStorage,
         id: DeckId,
         source: &'static Source,
         processor: usize,
@@ -541,7 +541,7 @@ impl Binding {
     fn gate(
         self,
         control: &mut NativeControl<CellPage>,
-        editing: Option<crate::basis::nest::ViewId>,
+        editing: Option<crate::basis::mapping::ViewId>,
     ) -> Result<Gate, Error> {
         let processor = control.processor().ok_or(Error::Scope)?;
         let installed = control
@@ -604,7 +604,7 @@ type ObservedLink = LocalPosition<bool, NonZeroUsize, Generation>;
 pub type SharedAssociations = [Option<ObservedLink>];
 
 fn shared_associations<'state>(
-    state: &'state mut crate::basis::nest::State,
+    state: &'state mut crate::basis::mapping::State,
     deck: DeckId,
     qualification: &'static Qualification,
 ) -> Result<impl Iterator<Item = Result<ObservedLink, Error>> + 'state, Error> {
@@ -626,16 +626,16 @@ fn shared_associations<'state>(
 #[must_use]
 pub struct PreparedSharedOffer<'obs, const P: usize, const U: usize> {
     deck: DeckId,
-    views: crate::basis::nest::view::DeckViews<P>,
+    views: crate::basis::mapping::view::DeckViews<P>,
     associations: &'obs SharedAssociations,
-    members: crate::basis::nest::deck::seat::Seats<[Option<crate::basis::unit::UnitId>; U]>,
+    members: crate::basis::mapping::deck::seat::Seats<[Option<crate::basis::unit::UnitId>; U]>,
 }
 
 impl<const P: usize, const U: usize> PreparedSharedOffer<'_, P, U> {
     /// Prepaid workspace bound for independent view and access paths.
     /// Physical overlap can reduce the executor nodes used by the final plan.
     pub const fn turn_bound() -> Option<usize> {
-        let Some(paths) = P.checked_mul(crate::basis::nest::view::ACTIVE_VIEW_TURNS) else {
+        let Some(paths) = P.checked_mul(crate::basis::mapping::view::ACTIVE_VIEW_TURNS) else {
             return None;
         };
         paths.checked_add(3)
@@ -742,7 +742,8 @@ impl super::Custody<'_, '_> {
             ..
         } = offer;
         let mut space = TurnWorkspace::<TURNS>::new();
-        let mut pins = [const { [const { None }; crate::basis::nest::view::ACTIVE_VIEW_PINS] }; P];
+        let mut pins =
+            [const { [const { None }; crate::basis::mapping::view::ACTIVE_VIEW_PINS] }; P];
         let mut plan = space.plan_with_pins(pins.as_flattened_mut());
         let original = self.execution_binding();
         original.plan(&mut plan)?;
@@ -949,11 +950,11 @@ impl DeckSlot {
         &self,
         deck: DeckId,
         range: limen_treaty::model::NestRange,
-        grant: crate::basis::pend::HoldingAccess<crate::basis::nest::NestReserve>,
+        grant: crate::basis::pend::HoldingAccess<crate::basis::mapping::NestReserve>,
         window: &crate::basis::hold::RecoveryWindow,
         ceiling: crate::basis::material::Rights,
         mode: TurnMode,
-    ) -> Result<crate::basis::nest::SpanId, Error> {
+    ) -> Result<crate::basis::mapping::SpanId, Error> {
         self.with_editor(deck, |editor| {
             super::ReserveIssuer::new(editor.binding, editor.root, editor.qualification)
                 .reserve_user_recovery(range, grant, window, ceiling, mode)
@@ -1117,7 +1118,7 @@ impl DeckSlot {
 mod tests;
 
 native_fixture! {
-    #[path = "../../../../tests/basis/nest/installation.rs"]
+    #[path = "../../../../tests/basis/mapping/installation.rs"]
     pub(crate) mod verification;
 }
 
@@ -1128,8 +1129,9 @@ impl DeckSlot {
         qualify: impl FnOnce(
             DeckId,
             &metal::memory::mmu::internal::Usage<'_, '_, CellPage>,
-        ) -> Result<crate::basis::nest::recovery::fault::FaultTarget, Error>,
-    ) -> Result<crate::basis::nest::recovery::fault::FaultTarget, Error> {
+        )
+            -> Result<crate::basis::mapping::recovery::fault::FaultTarget, Error>,
+    ) -> Result<crate::basis::mapping::recovery::fault::FaultTarget, Error> {
         self.with_editor(deck, |editor| editor.with_fault_usage(qualify))
     }
 }

@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalHandle, LocalReceive},
-        nest::{self, NestReserve, SpanId},
+        mapping::{self, NestReserve, SpanId},
         pend::{
             self, BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PendPool,
         },
@@ -23,7 +23,7 @@ use super::{
 pub enum Error {
     Source(SourceError),
     Cage(cage::Error),
-    Nest(nest::Error),
+    Nest(mapping::Error),
     Pend(pend::Error),
     Acquire(TurnAcquireError),
 }
@@ -40,8 +40,8 @@ impl From<cage::Error> for Error {
     }
 }
 
-impl From<nest::Error> for Error {
-    fn from(error: nest::Error) -> Self {
+impl From<mapping::Error> for Error {
+    fn from(error: mapping::Error) -> Self {
         Self::Nest(error)
     }
 }
@@ -162,7 +162,7 @@ pub fn derive_reserve_to_cage(
         issuer
             .derive_reserve_delivery(held, source, pool, delivery, window)
             .map_err(|error| match error {
-                nest::Error::Cage(error) => Error::Cage(error),
+                mapping::Error::Cage(error) => Error::Cage(error),
                 other => Error::Nest(other),
             })
     })?

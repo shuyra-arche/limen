@@ -2,11 +2,11 @@
 use super::*;
 use limen_server::basis::{
     cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-    material::{CellObject, CellPermit, CellReturn, grip},
-    nest::{
+    mapping::{
         self, DeckPermit, NestReserve, NestStorage, RecoveryAddress, RecoveryDecision,
         RecoveryInput,
     },
+    material::{CellObject, CellPermit, CellReturn, grip},
 };
 
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
@@ -32,7 +32,7 @@ pub(super) unsafe fn check(
     nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
-    #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
+    #[cfg(target_arch = "riscv64")] peer: (mapping::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
     window: &hold::RecoveryWindow,
     fill: &recovery_fill::Fill<'_>,
@@ -127,10 +127,17 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
         authority: physical,
         range: fill.bytes,
     };
-    let accesses = COPY.prepare(fill.stage, fill.backing, flat, input, Fast)
+    let accesses = COPY
+        .prepare(fill.stage, fill.backing, flat, input, Fast)
         .unwrap();
-    COPY.accept(fill.stage, flat, accesses, [fill.backing.control, fill.control], Fast)
-        .unwrap();
+    COPY.accept(
+        fill.stage,
+        flat,
+        accesses,
+        [fill.backing.control, fill.control],
+        Fast,
+    )
+    .unwrap();
     physical.release().unwrap();
     let sweep = revoke.revoke().unwrap();
     assert!(
@@ -219,7 +226,7 @@ unsafe fn exercise(
     nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
-    #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
+    #[cfg(target_arch = "riscv64")] peer: (mapping::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
     window: &hold::RecoveryWindow,
     fill: &recovery_fill::Fill<'_>,
@@ -308,7 +315,7 @@ unsafe fn exercise(
     assert_eq!(bound.flat, flat.id());
     assert_eq!(bound.ceiling, Rights::READ_WRITE);
     assert_eq!(flat.recovery_span(), Ok(Some(span)));
-    assert_eq!(locator.recovery_source_at(1), Err(nest::Error::Capacity));
+    assert_eq!(locator.recovery_source_at(1), Err(mapping::Error::Capacity));
     let terms = RecoveryAddress {
         deck,
         span,
@@ -339,12 +346,12 @@ unsafe fn exercise(
     assert_eq!(nest.deck_view(deck), Ok(Some(projected_view)));
     assert_eq!(
         nest.next_deck_view(deck, Some(inline)),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
-    assert_eq!(nest.observe_view(inline), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_view(inline), Err(mapping::Error::Gone));
     assert_eq!(
         nest.next_memo_view(projected_view.memo(), Some(inline)),
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
@@ -396,7 +403,7 @@ unsafe fn exercise(
                 &PEER_ACCESS,
                 permit,
             ),
-            Err(nest::Error::Conflict)
+            Err(mapping::Error::Conflict)
         );
         assert_eq!(
             nest.recovery_decision(attempt),
@@ -409,7 +416,7 @@ unsafe fn exercise(
         assert_eq!(nest.deck_view(deck), Ok(Some(view)));
         assert_eq!(
             nest.next_deck_view(deck, Some(projected_view)),
-            Err(nest::Error::Scope)
+            Err(mapping::Error::Scope)
         );
         let memo = view.memo();
         assert_eq!(nest.next_memo_view(memo, None), Ok(Some(projected_view)));
@@ -431,11 +438,11 @@ unsafe fn exercise(
         remote::advance(view, ViewProgress::Removed);
         assert_eq!(
             nest.next_deck_view(deck, Some(view)),
-            Err(nest::Error::Gone)
+            Err(mapping::Error::Gone)
         );
         assert_eq!(
             nest.next_memo_view(memo, Some(view)),
-            Err(nest::Error::Gone)
+            Err(mapping::Error::Gone)
         );
         assert_eq!(nest.next_memo_view(memo, Some(projected_view)), Ok(None));
         assert_eq!(
@@ -462,7 +469,7 @@ unsafe fn exercise(
                     revision: 1,
                 }
             ),
-            Err(nest::Error::State)
+            Err(mapping::Error::State)
         );
         assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
         nest.acknowledge_recovery(attempt, receipt).unwrap();
@@ -515,7 +522,7 @@ unsafe fn exercise(
         },
     )
     .unwrap();
-    assert_eq!(nest.recovery_decision(first), Err(nest::Error::Gone));
+    assert_eq!(nest.recovery_decision(first), Err(mapping::Error::Gone));
     let last = nest.request_recovery(terms, pager, Fast).unwrap();
     let current = RecoveryInput {
         access: prepare(&OBSERVE, wide, writable),
@@ -538,13 +545,13 @@ unsafe fn exercise(
     ] {
         assert_eq!(
             unsafe { owner.publish_recovery(last, wrong, &OBSERVE, pager, Fast) },
-            Err(nest::Error::Conflict)
+            Err(mapping::Error::Conflict)
         );
         assert_eq!(nest.recovery_decision(last), Ok(RecoveryDecision::Waiting));
         assert_eq!(OBSERVE.observe(), Ok(Some(current.access)));
         assert_eq!(
             nest.observe_view(projected_view).unwrap().phase(),
-            nest::ViewPhase::Active
+            mapping::ViewPhase::Active
         );
     }
     assert_eq!(
@@ -564,7 +571,7 @@ unsafe fn exercise(
     assert!(!nest.recovery_ready(last, Fast).unwrap());
     assert_eq!(
         nest.observe_view(projected_view).unwrap().phase(),
-        nest::ViewPhase::Removing
+        mapping::ViewPhase::Removing
     );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
@@ -591,7 +598,7 @@ unsafe fn exercise(
                     revision: 3 - revision,
                 }
             ),
-            Err(nest::Error::State)
+            Err(mapping::Error::State)
         );
         for wrong in [
             RecoveryInput {
@@ -621,7 +628,7 @@ unsafe fn exercise(
                         revision
                     },
                 ),
-                Err(nest::Error::State)
+                Err(mapping::Error::State)
             );
             assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
         }

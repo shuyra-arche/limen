@@ -7,11 +7,11 @@ use {
     crate::{
         basis::{
             cage::Published,
-            material::table::CellPage,
-            nest::{
+            mapping::{
                 DeckId, DeckPermit, DeckPublication, Error, NestDestination, NestId, NestOwner,
                 NestStorage, Phase, Qualification,
             },
+            material::table::CellPage,
             pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
         utils::{
@@ -214,7 +214,7 @@ impl<'c, 's> Custody<'c, 's> {
     }
     pub(crate) fn with_fault_usage<R>(
         &self,
-        query: impl FnOnce(crate::basis::nest::DeckId, &Usage<'_, '_, CellPage>) -> R,
+        query: impl FnOnce(crate::basis::mapping::DeckId, &Usage<'_, '_, CellPage>) -> R,
     ) -> R {
         query(self.deck(), &self.payload.root)
     }
@@ -397,8 +397,8 @@ impl NestStorage {
     }
 }
 
+use crate::basis::mapping::SpanId;
 use crate::basis::material::table::TableError;
-use crate::basis::nest::SpanId;
 use metal::memory::mmu::internal::{OwnedTable, PAGE_BYTES};
 use metal::memory::mmu::table::TableId;
 use {
@@ -656,7 +656,7 @@ fn check_span_alignment(range: NestRange) -> Result<(), Error> {
 }
 
 use super::root::{OriginalRoot, RootCustody};
-use crate::basis::nest::{DeckOperation, DeckRights};
+use crate::basis::mapping::{DeckOperation, DeckRights};
 use metal::memory::mmu::internal::QualifiedRoot;
 impl Custody<'_, '_> {
     /// Publish a logical environment with no ordinary Views or processor

@@ -1,5 +1,5 @@
 use super::confirm;
-use crate::basis::nest::Error::Switch;
+use crate::basis::mapping::Error::Switch;
 use metal::memory::mmu::treaty::SwitchError::{Context, Current, Scope, Unconfirmed};
 
 #[test]

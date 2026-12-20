@@ -3,11 +3,11 @@
 use crate::{
     basis::{
         cage::{CageOwner, Published},
-        material::table::CellPage,
-        nest::{
+        mapping::{
             DeckClose, DeckPermit, DeckPublication, DeckStorage, Error, LinkStorage, MemoStorage,
             NestClose, NestDestination, NestOwner, NestStorage, SpanStorage, ViewStorage,
         },
+        material::table::CellPage,
         pend::{BranchRevoker, HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
     cross::custody::internal::{Custody, Effects, Source},
@@ -172,7 +172,7 @@ impl KernelRoot {
     pub unsafe fn retire_user(&mut self) -> Result<bool, Error> {
         use crate::basis::{
             cage::{CloseProgress, ObjectProgress},
-            nest::Progress,
+            mapping::Progress,
             pend::{RecordCursor, RecordDiscovery},
         };
         use TurnMode::Fast;

@@ -12,7 +12,7 @@ use guest::execution::Resident;
 use {
     limen_server::{
         basis::{
-            nest::DeckPermit,
+            mapping::DeckPermit,
             pend::HoldingAccess,
             room::{Admissions, Occupancy, Participants},
             unit::{End, Stacks, UnitRecord},
@@ -91,7 +91,7 @@ struct Run {
     kernel: Context,
     target: Context,
     binding: Binding,
-    deck: nest::DeckId,
+    deck: mapping::DeckId,
     permit: HoldingAccess<DeckPermit>,
     founding: &'static Peer,
     other: &'static Peer,
@@ -566,13 +566,13 @@ fn run(index: &'static usize) -> ! {
     if index == 0 {
         assert_eq!(
             unsafe { create_migratable_in_deck(units, body, binding, founding) },
-            Err(founding::Error::Nest(nest::Error::Scope))
+            Err(founding::Error::Nest(mapping::Error::Scope))
         );
         let foreign = foreign.unwrap();
         assert!(!foreign.returned() && !foreign.closing());
         assert_eq!(
             unsafe { create_migratable_in_deck(units, body, binding, foreign) },
-            Err(founding::Error::Nest(nest::Error::Scope))
+            Err(founding::Error::Nest(mapping::Error::Scope))
         );
         foreign.close();
         assert!(foreign.returned());
@@ -690,7 +690,7 @@ fn run(index: &'static usize) -> ! {
         assert!(matches!(
             unsafe { peer::prepare(units, room, set, &mut predecessor, founding) },
             Err(occupancy::Error::Nest(
-                nest::Error::Scope | nest::Error::Shut
+                mapping::Error::Scope | mapping::Error::Shut
             ))
         ));
         observe(kernel, REPLACEMENT.0[0]);

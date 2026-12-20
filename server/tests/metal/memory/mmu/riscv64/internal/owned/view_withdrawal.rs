@@ -2,8 +2,9 @@
 use super::*;
 use limen_server::basis::{
     cage::{CageOwner, ObjectProgress, Published},
-    cell::{CellId}, material::{self, CellObject, Rights, grip},
-    nest::{DeckPermit, ViewProgress},
+    cell::CellId,
+    mapping::{DeckPermit, ViewProgress},
+    material::{self, CellObject, Rights, grip},
     pend::HoldingAccess,
 };
 use metal::model::{ByteOffset, ByteRange};
@@ -96,10 +97,10 @@ pub(super) fn check(
     assert_eq!(custody.observe_use(), Ok(Some(Use::Installed(smp::peer()))));
     assert_eq!(
         nest.inspect_deck(admin, Fast).unwrap().phase,
-        nest::Phase::Living
+        mapping::Phase::Living
     );
     assert_eq!(nest.observe_view(view), Ok(original));
-    assert_eq!(original.phase(), nest::ViewPhase::Active);
+    assert_eq!(original.phase(), mapping::ViewPhase::Active);
     assert_eq!(nest.deck_view(id), Ok(Some(view)));
     assert_eq!(nest.deck_member_at(id, 0), Ok(None));
     assert_eq!(tree.allowance.balance(), Ok(charged));
@@ -125,7 +126,7 @@ pub(super) fn check(
     assert!(
         (0..(CAPACITY * 8 + 4)).any(|_| custody.advance_retirement().unwrap() == Progress::Retired)
     );
-    assert_eq!(nest.observe_deck(id), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(id), Err(mapping::Error::Gone));
     admin.release().unwrap();
     deck_authority::settle(nest, owner.id(), deck_supply);
     assert_eq!(tree.allowance.balance(), Ok(before));

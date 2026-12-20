@@ -138,8 +138,9 @@ pub(crate) unsafe fn check(
     let (home, object, cell, allocation) =
         unsafe { fixture.publish(allowance, physical, mapped, slot, image) };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-    let request =
-        |rights| material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), rights);
+    let request = |rights| {
+        material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), rights)
+    };
     assert_eq!(
         object
             .issue_access(

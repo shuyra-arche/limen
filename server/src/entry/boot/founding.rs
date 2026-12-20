@@ -7,7 +7,7 @@ use {
     crate::{
         basis::{
             cage::{CageOwner, CageStorage, ObjectSlot},
-            nest::DeckPermit,
+            mapping::DeckPermit,
             pend::{BranchRevoker, HoldingAccess, HoldingSlot, PendPool, RootSupply},
             room::{Admissions, Occupancy, Participants, Room},
             unit::{

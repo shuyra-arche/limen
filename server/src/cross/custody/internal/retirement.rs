@@ -1,8 +1,8 @@
 //! Finish retained spans, the installed Deck and its parent Nest.
 use super::Custody;
-use crate::basis::nest::{SpanId, SpanPhase};
+use crate::basis::mapping::{SpanId, SpanPhase};
 use crate::{
-    basis::nest::{DeckId, Error, Phase, Progress},
+    basis::mapping::{DeckId, Error, Phase, Progress},
     utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 use metal::memory::mmu::table::TableProgress;

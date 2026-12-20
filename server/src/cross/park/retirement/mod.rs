@@ -6,7 +6,7 @@ use core::num::NonZeroUsize;
 use {
     crate::{
         basis::{
-            nest::view::{VIEW_PINS, VIEW_TURNS},
+            mapping::view::{VIEW_PINS, VIEW_TURNS},
             pend::{self, CHAIN_TURNS, HOLDING_PINS},
             room::{self, AdmissionId, Occupancy, Room},
             sign::{Member, Sign, TockId, WaitOutcome, WaitResult},

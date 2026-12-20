@@ -6,9 +6,9 @@ use super::Fast;
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        material::{CellPermit, CellStorage, grip},
         copy::{CloseProgress, MessageId, PayloadSlot, Permit, Queue, QueueId, QueueObservation},
         hold::{FlatPermit, FlatRetirement, FlatStorage, SlotStorage},
+        material::{CellPermit, CellStorage, grip},
         pend::{
             HoldingAccess, Pend, PendPool, RecordCursor, RetirementProgress,
             initial::{Handle, Initial, InitialSpend, Revoker},

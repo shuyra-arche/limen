@@ -6,7 +6,10 @@ pub mod relations;
 use limen_server::{
     basis::pend::{self, EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply, initial::Revoker},
     utils::{
-        allocator::treaty::{self as allocator, AllocationConstruction, pool::{Pool, Stable}},
+        allocator::treaty::{
+            self as allocator, AllocationConstruction,
+            pool::{Pool, Stable},
+        },
         sync::treaty::TurnMode,
     },
 };
@@ -90,10 +93,7 @@ pub fn pooled_supply(
 }
 
 #[cfg(contract = "pend-scope-lifetime")]
-pub fn short_scope(
-    pool: &PendPool<u8>,
-    receiver: &'static HoldingSlot<u8>,
-) -> RootSupply<u8> {
+pub fn short_scope(pool: &PendPool<u8>, receiver: &'static HoldingSlot<u8>) -> RootSupply<u8> {
     RootSupply::new(pool, receiver)
 }
 
@@ -158,9 +158,7 @@ pub fn reconstruct_room(
 
 #[cfg(contract = "dispatcher-construction")]
 pub fn reconstruct_dispatchers(
-    original: metal::processor::treaty::DispatchSet<
-        limen_server::basis::room::Occupancy,
-    >,
+    original: metal::processor::treaty::DispatchSet<limen_server::basis::room::Occupancy>,
 ) -> metal::processor::treaty::DispatchSet<limen_server::basis::room::Occupancy> {
     metal::processor::treaty::DispatchSet { ..original }
 }
@@ -175,7 +173,9 @@ pub fn forge_local_qualification(
 
 #[cfg(contract = "table-material-publication")]
 pub fn publish_unaccepted(
-    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::material::table::CellPage>,
+    table: &metal::memory::mmu::internal::OwnedTable<
+        limen_server::basis::material::table::CellPage,
+    >,
     held: &mut limen_server::utils::sync::treaty::TurnAccess<'_>,
     id: metal::memory::mmu::table::TableId,
     material: limen_server::basis::material::table::PreparedPage,
@@ -187,7 +187,9 @@ pub fn publish_unaccepted(
 
 #[cfg(contract = "table-preparation-move")]
 pub fn reuse_preparation(
-    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::material::table::CellPage>,
+    table: &metal::memory::mmu::internal::OwnedTable<
+        limen_server::basis::material::table::CellPage,
+    >,
     held: &mut limen_server::utils::sync::treaty::TurnAccess<'_>,
     id: metal::memory::mmu::table::TableId,
     material: limen_server::basis::material::table::PreparedPage,
@@ -198,7 +200,9 @@ pub fn reuse_preparation(
 
 #[cfg(contract = "table-private-material")]
 pub fn access_unchecked(
-    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::material::table::CellPage>,
+    table: &metal::memory::mmu::internal::OwnedTable<
+        limen_server::basis::material::table::CellPage,
+    >,
     held: &mut limen_server::utils::sync::treaty::TurnAccess<'_>,
     id: metal::memory::mmu::table::TableId,
     slot: &'static limen_server::basis::material::CellStorage,
@@ -207,10 +211,7 @@ pub fn access_unchecked(
 }
 
 #[cfg(contract = "table-native-descriptor")]
-pub fn raw_descriptor(
-    _: metal::memory::mmu::internal::descriptor::LiveEntry,
-) {
-}
+pub fn raw_descriptor(_: metal::memory::mmu::internal::descriptor::LiveEntry) {}
 
 #[cfg(contract = "table-format-alias")]
 pub use metal::memory::mmu::treaty::InternalFormat;
@@ -232,5 +233,8 @@ pub fn expose_slot_plan(_: limen_server::basis::hold::slot::reference::SlotPlan)
 pub fn forge_history_cursor(
     original: limen_server::basis::hold::ContentHistoryCursor,
 ) -> limen_server::basis::hold::ContentHistoryCursor {
-    limen_server::basis::hold::ContentHistoryCursor { next: 0, ..original }
+    limen_server::basis::hold::ContentHistoryCursor {
+        next: 0,
+        ..original
+    }
 }

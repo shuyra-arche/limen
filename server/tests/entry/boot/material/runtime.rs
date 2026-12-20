@@ -461,11 +461,11 @@ impl<T: Copy + Send + Sync> Refusal<T> {
 
 pub(crate) unsafe fn publish(
     attempt: &mut limen_server::entry::boot::UserPublication,
-    pool: &'static PendPool<limen_server::basis::nest::DeckPermit>,
+    pool: &'static PendPool<limen_server::basis::mapping::DeckPermit>,
     second: bool,
 ) -> &'static mut limen_server::entry::boot::KernelRoot {
     if second {
-        static mut EMPTY: Refusal<limen_server::basis::nest::DeckPermit> = Refusal::new();
+        static mut EMPTY: Refusal<limen_server::basis::mapping::DeckPermit> = Refusal::new();
         let empty = unsafe { (&mut *(&raw mut EMPTY)).empty() };
         assert!(unsafe { attempt.publish(empty) }.is_err());
     }
@@ -513,7 +513,7 @@ fn loaded(unit: UnitId) -> Option<&'static mut Loaded> {
 }
 
 use limen_server::{
-    basis::{material::CellPermit, nest::SpanId, pend::PendPool},
+    basis::{mapping::SpanId, material::CellPermit, pend::PendPool},
     cross::custody::internal::Custody,
     units::arguments,
 };

@@ -10,7 +10,7 @@ use core::{
 use guest::LocalStorage;
 use {
     limen_server::{
-        basis::{cage, care, material, copy, hold, nest, pend, sign, unit},
+        basis::{cage, care, copy, hold, mapping, material, pend, sign, unit},
         cross::custody::{external, fixed, internal},
         utils::{
             allocator::treaty as allocator,
@@ -74,41 +74,41 @@ pub fn report() {
         ($($name:literal => $ty:ty),* $(,)?) => { $(row::<$ty>(&mut output, $name);)* };
     }
     rows! {
-        "NestStorage" => nest::NestStorage,
-        "DeckStorage<0>" => nest::DeckStorage<0>,
-        "DeckStorage<1>" => nest::DeckStorage<1>,
-        "DeckStorage<3>" => nest::DeckStorage<3>,
-        "MemoStorage<0>" => nest::MemoStorage<0>,
-        "MemoStorage<1>" => nest::MemoStorage<1>,
-        "MemoStorage<2>" => nest::MemoStorage<2>,
-        "ViewStorage<0>" => nest::ViewStorage<0>,
-        "ViewStorage<1>" => nest::ViewStorage<1>,
-        "ViewStorage<3>" => nest::ViewStorage<3>,
-        "SpanStorage<0>" => nest::SpanStorage<0>,
-        "SpanStorage<1>" => nest::SpanStorage<1>,
-        "LinkStorage<0>" => nest::LinkStorage<0>,
-        "LinkStorage<1>" => nest::LinkStorage<1>,
-        "LinkStorage<3>" => nest::LinkStorage<3>,
-        "MemberStorage<0>" => nest::MemberStorage<0>,
-        "MemberStorage<1>" => nest::MemberStorage<1>,
-        "MemberStorage<2>" => nest::MemberStorage<2>,
-        "[Option<Exclusion>; 1]" => [Option<nest::Exclusion>; 1],
-        "[Option<Exclusion>; 2]" => [Option<nest::Exclusion>; 2],
-        "RecoveryStorage<1>" => nest::RecoveryStorage<1>,
-        "RecoveryRequests<1>" => nest::RecoveryRequests<1>,
-        "RecoveryRequests<3>" => nest::RecoveryRequests<3>,
-        "Qualification" => nest::Qualification,
-        "QualificationId" => nest::QualificationId,
-        "LinkId" => nest::LinkId,
-        "CustodyPosition" => nest::CustodyPosition,
-        "NestClose" => nest::NestClose,
-        "DeckClose" => nest::DeckClose,
-        "HoldingSlot<NestId>" => pend::HoldingSlot<nest::NestId>,
-        "HoldingSlot<NestReserve>" => pend::HoldingSlot<nest::NestReserve>,
-        "HoldingSlot<DeckPermit>" => pend::HoldingSlot<nest::DeckPermit>,
-        "MemoRetirement" => nest::MemoRetirement,
-        "ViewRetirement" => nest::ViewRetirement,
-        "ProtectCompletion" => nest::ProtectCompletion,
+        "NestStorage" => mapping::NestStorage,
+        "DeckStorage<0>" => mapping::DeckStorage<0>,
+        "DeckStorage<1>" => mapping::DeckStorage<1>,
+        "DeckStorage<3>" => mapping::DeckStorage<3>,
+        "MemoStorage<0>" => mapping::MemoStorage<0>,
+        "MemoStorage<1>" => mapping::MemoStorage<1>,
+        "MemoStorage<2>" => mapping::MemoStorage<2>,
+        "ViewStorage<0>" => mapping::ViewStorage<0>,
+        "ViewStorage<1>" => mapping::ViewStorage<1>,
+        "ViewStorage<3>" => mapping::ViewStorage<3>,
+        "SpanStorage<0>" => mapping::SpanStorage<0>,
+        "SpanStorage<1>" => mapping::SpanStorage<1>,
+        "LinkStorage<0>" => mapping::LinkStorage<0>,
+        "LinkStorage<1>" => mapping::LinkStorage<1>,
+        "LinkStorage<3>" => mapping::LinkStorage<3>,
+        "MemberStorage<0>" => mapping::MemberStorage<0>,
+        "MemberStorage<1>" => mapping::MemberStorage<1>,
+        "MemberStorage<2>" => mapping::MemberStorage<2>,
+        "[Option<Exclusion>; 1]" => [Option<mapping::Exclusion>; 1],
+        "[Option<Exclusion>; 2]" => [Option<mapping::Exclusion>; 2],
+        "RecoveryStorage<1>" => mapping::RecoveryStorage<1>,
+        "RecoveryRequests<1>" => mapping::RecoveryRequests<1>,
+        "RecoveryRequests<3>" => mapping::RecoveryRequests<3>,
+        "Qualification" => mapping::Qualification,
+        "QualificationId" => mapping::QualificationId,
+        "LinkId" => mapping::LinkId,
+        "CustodyPosition" => mapping::CustodyPosition,
+        "NestClose" => mapping::NestClose,
+        "DeckClose" => mapping::DeckClose,
+        "HoldingSlot<NestId>" => pend::HoldingSlot<mapping::NestId>,
+        "HoldingSlot<NestReserve>" => pend::HoldingSlot<mapping::NestReserve>,
+        "HoldingSlot<DeckPermit>" => pend::HoldingSlot<mapping::DeckPermit>,
+        "MemoRetirement" => mapping::MemoRetirement,
+        "ViewRetirement" => mapping::ViewRetirement,
+        "ProtectCompletion" => mapping::ProtectCompletion,
         "InternalCustody" => internal::Custody<'static, 'static>,
         "RootCustody" => internal::RootCustody,
         "InternalSource" => internal::Source,
@@ -239,9 +239,9 @@ pub fn report() {
     authority::<cage::CageId>(&mut output, "CageId");
     authority::<material::CellPermit>(&mut output, "CellPermit");
     authority::<hold::FlatPermit>(&mut output, "FlatPermit");
-    authority::<nest::NestId>(&mut output, "NestId");
-    authority::<nest::NestReserve>(&mut output, "NestReserve");
-    authority::<nest::DeckPermit>(&mut output, "DeckPermit");
+    authority::<mapping::NestId>(&mut output, "NestId");
+    authority::<mapping::NestReserve>(&mut output, "NestReserve");
+    authority::<mapping::DeckPermit>(&mut output, "DeckPermit");
     authority::<unit::UnitPermit>(&mut output, "UnitPermit");
     authority::<copy::Permit>(&mut output, "CopyPermit");
     authority::<sign::SignPermit>(&mut output, "SignPermit");

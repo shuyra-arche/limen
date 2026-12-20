@@ -5,12 +5,12 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, CageStorage, CopyReceive, Error as CageError},
-            material::{CellPermit, CellStorage, grip},
             copy::{
                 self, CloseProgress, Limits, MessageId, PayloadSlot, Permit, PullKey, PullOutcome,
                 PullSlot, QueueId, Rights,
             },
             hold::{FlatRetirement, FlatStorage, SlotStorage},
+            material::{CellPermit, CellStorage, grip},
             pend::{self, HoldingAccess, HoldingSlot, Pend, RootSupply, initial::Handle},
         },
         cross::{

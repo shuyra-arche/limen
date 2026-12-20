@@ -4,7 +4,7 @@ use super::{
     Editor, EffectPosition, Error, TableError, TranslationPhase, TurnMode, ViewId, ViewPhase,
     ViewProgress, Work, material, rights,
 };
-use crate::basis::nest::view::ViewEdit;
+use crate::basis::mapping::view::ViewEdit;
 
 enum Revision {
     Install,

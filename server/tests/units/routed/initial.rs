@@ -11,7 +11,7 @@ use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage},
-        nest::DeckPermit,
+        mapping::DeckPermit,
         pend::{
             HoldingAccess,
             role::{Class, Issuer, Limit},

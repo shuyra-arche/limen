@@ -9,7 +9,7 @@ use core::{
 use core::ops::Range;
 use {
     crate::basis::{
-        nest::{DeckId, ViewId},
+        mapping::{DeckId, ViewId},
         unit::Error,
     },
     metal::processor::treaty::Continuation,

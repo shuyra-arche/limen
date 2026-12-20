@@ -56,7 +56,7 @@ pub unsafe fn create_funded_in_deck(
     entry: Entry,
     span: Range<usize>,
     native: crate::cross::custody::internal::Binding,
-    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::mapping::DeckPermit>,
 ) -> Result<UnitId, Error> {
     use metal::processor::treaty;
     if span.is_empty() {
@@ -105,7 +105,7 @@ pub unsafe fn create_funded_peer(
     tail: core::time::Duration,
     home: crate::cross::custody::internal::Binding,
     target: crate::cross::custody::internal::Binding,
-    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::mapping::DeckPermit>,
     installed: &metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
 ) -> Result<UnitId, Error> {
     unsafe {
@@ -135,7 +135,7 @@ pub unsafe fn create_preemptible_funded_peer(
     span: Range<usize>,
     home: crate::cross::custody::internal::Binding,
     target: crate::cross::custody::internal::Binding,
-    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::mapping::DeckPermit>,
     installed: &metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
 ) -> Result<UnitId, Error> {
     if span.is_empty() {
@@ -166,7 +166,7 @@ unsafe fn create_peer(
     span: Option<(usize, usize)>,
     home: crate::cross::custody::internal::Binding,
     target: crate::cross::custody::internal::Binding,
-    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::mapping::DeckPermit>,
     installed: &metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
 ) -> Result<UnitId, Error> {
     use crate::cross::continuation::FundedPeerBody;
@@ -203,7 +203,7 @@ pub unsafe fn create_funded_user_peer(
     tail: core::time::Duration,
     home: crate::cross::custody::internal::Binding,
     target: crate::cross::custody::internal::Binding,
-    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::mapping::DeckPermit>,
     installed: &metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
 ) -> Result<UnitId, Error> {
     use crate::cross::continuation::FundedPeerBody;
@@ -238,7 +238,7 @@ unsafe fn publish_peer(
     space: Option<crate::basis::cage::CageLocator>,
     home: crate::cross::custody::internal::Binding,
     target: crate::cross::custody::internal::Binding,
-    permit: crate::basis::pend::HoldingAccess<crate::basis::nest::DeckPermit>,
+    permit: crate::basis::pend::HoldingAccess<crate::basis::mapping::DeckPermit>,
     installed: &metal::memory::mmu::internal::SharedInstallation<'_, '_, '_>,
 ) -> Result<UnitId, Error> {
     use {

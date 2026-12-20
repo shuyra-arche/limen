@@ -13,7 +13,7 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use {
     limen_server::{
         basis::{
-            nest::delivery,
+            mapping::delivery,
             room::Occupancy,
             unit::{
                 End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle, UnitId,
@@ -26,18 +26,18 @@ use {
     metal::processor::treaty::{PageFaultCause, PageFaultOrigin},
 };
 
-type Permit = pend::HoldingAccess<nest::DeckPermit>;
+type Permit = pend::HoldingAccess<mapping::DeckPermit>;
 static ORIGINAL: FaultSlot = FaultSlot::new();
 static LAST_DELIVERED: TurnLock<Option<UnitId>> = TurnLock::new(None);
 static EXPECTED_TAIL: TurnLock<Option<u64>> = TurnLock::new(None);
 static WRITE_BEFORE_FAULT: TurnLock<Option<(u64, u64)>> = TurnLock::new(None);
-static INPUT: TurnLock<Option<(Permit, nest::SpanId, u64)>> = TurnLock::new(None);
+static INPUT: TurnLock<Option<(Permit, mapping::SpanId, u64)>> = TurnLock::new(None);
 static LEAVE: TurnLock<Option<Occupancy>> = TurnLock::new(None);
-static RESULT: TurnLock<Option<Result<nest::RecoveryAttempt, fault_protocol::Error>>> =
+static RESULT: TurnLock<Option<Result<mapping::RecoveryAttempt, fault_protocol::Error>>> =
     TurnLock::new(None);
 static SHORT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static LIMIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-static USER_SPAN: TurnLock<Option<nest::SpanId>> = TurnLock::new(None);
+static USER_SPAN: TurnLock<Option<mapping::SpanId>> = TurnLock::new(None);
 static USER_CAGE: CageStorage = CageStorage::new();
 static USER_OWNER: TurnLock<Option<cage::CageOwner>> = TurnLock::new(None);
 static PAGEABLE_CALL: TurnLock<Option<PageableCall>> = TurnLock::new(None);
@@ -65,7 +65,7 @@ impl PageableCall {
     fn start(
         exec: &'static Resident,
         slot: &DeckSlot,
-        deck: nest::DeckId,
+        deck: mapping::DeckId,
         permit: Permit,
         records: &'static PendPool<RouteGrant>,
     ) -> Self {
@@ -223,7 +223,7 @@ pub(crate) enum Delivery {
 /// Keep the recovered View live throughout. Each group returns its resources
 /// and confirms the idle hart still runs Bare before handing off to the next.
 pub(super) fn check_deliveries(
-    deck: nest::DeckId,
+    deck: mapping::DeckId,
     permit: Permit,
     supplies: super::ServiceSupplies,
 ) {
@@ -236,26 +236,26 @@ pub(super) fn check_deliveries(
 pub(crate) enum Step {
     Start(
         &'static NestStorage,
-        nest::DeckId,
+        mapping::DeckId,
         Permit,
-        nest::SpanId,
+        mapping::SpanId,
         u64,
     ),
     ReserveUser(
-        nest::DeckId,
+        mapping::DeckId,
         limen_treaty::model::NestRange,
         pend::HoldingAccess<NestReserve>,
         usize,
     ),
-    StartUser(nest::DeckId, Permit, nest::SpanId, UserAccess),
-    StartPageableCall(nest::DeckId, Permit, &'static PendPool<RouteGrant>),
+    StartUser(mapping::DeckId, Permit, mapping::SpanId, UserAccess),
+    StartPageableCall(mapping::DeckId, Permit, &'static PendPool<RouteGrant>),
     FinishPageableCall,
-    Delivery(nest::DeckId, Permit, super::ServiceSupplies, Delivery),
+    Delivery(mapping::DeckId, Permit, super::ServiceSupplies, Delivery),
     StartWriter(
         &'static NestStorage,
-        nest::DeckId,
+        mapping::DeckId,
         Permit,
-        nest::SpanId,
+        mapping::SpanId,
         u64,
         u64,
         u64,
@@ -339,9 +339,9 @@ fn start(
     exec: &'static Resident,
     slot: &DeckSlot,
     nest: &'static NestStorage,
-    deck: nest::DeckId,
+    deck: mapping::DeckId,
     permit: Permit,
-    span: nest::SpanId,
+    span: mapping::SpanId,
     address: u64,
 ) {
     assert!(nest.observe_deck(deck).unwrap().custody.is_some());
@@ -738,14 +738,14 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
         }
     }
 }
-pub(crate) fn deliver() -> Result<nest::RecoveryAttempt, fault_protocol::Error> {
+pub(crate) fn deliver() -> Result<mapping::RecoveryAttempt, fault_protocol::Error> {
     smp::fault_work(Step::Deliver);
     RESULT.acquire(|s| s.take().unwrap()).unwrap()
 }
 
 pub(super) fn check_user(
     nest: &'static NestStorage,
-    peer: (nest::DeckId, Permit),
+    peer: (mapping::DeckId, Permit),
     range: limen_treaty::model::NestRange,
     reserve: pend::HoldingAccess<NestReserve>,
     source: &limen_server::basis::hold::RecoveryWindow,
@@ -756,11 +756,11 @@ pub(super) fn check_user(
     expected: u64,
     mut publish_and_resume: impl FnMut(
         UserAccess,
-        nest::SpanId,
-        nest::RecoveryAttempt,
+        mapping::SpanId,
+        mapping::RecoveryAttempt,
         &mut dyn FnMut(),
     ),
-) -> nest::SpanId {
+) -> mapping::SpanId {
     static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
     static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
     static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
@@ -838,11 +838,14 @@ pub(super) fn check_user(
             .unwrap();
         match nest.settle_fault_route(span, Fast) {
             Ok(()) => break,
-            Err(nest::Error::Busy) => continue,
+            Err(mapping::Error::Busy) => continue,
             result => panic!("original User PUSH discovery: {result:?}"),
         }
     }
-    assert_eq!(nest.settle_fault_route(span, Fast), Err(nest::Error::Gone));
+    assert_eq!(
+        nest.settle_fault_route(span, Fast),
+        Err(mapping::Error::Gone)
+    );
     close.shut().unwrap();
     close.close_route_at(0, Fast).unwrap();
     assert_eq!(close.drain_at(0), Ok(None));
@@ -858,12 +861,12 @@ pub(super) fn check_user(
 
 pub(super) fn check(
     nest: &'static NestStorage,
-    span: nest::SpanId,
-    previous: nest::SpanId,
+    span: mapping::SpanId,
+    previous: mapping::SpanId,
     source: pend::HoldingAccess<NestReserve>,
-    peer: (nest::DeckId, Permit),
+    peer: (mapping::DeckId, Permit),
     page: u64,
-    mut publication: impl FnMut(Option<nest::RecoveryAttempt>, &mut dyn FnMut(bool)),
+    mut publication: impl FnMut(Option<mapping::RecoveryAttempt>, &mut dyn FnMut(bool)),
     expected: u64,
     supplies: (
         &'static PendPool<delivery::Push>,
@@ -895,7 +898,7 @@ pub(super) fn check(
     smp::fault_work(start);
     assert_eq!(
         deliver(),
-        Err(fault_protocol::Error::Nest(nest::Error::Shut))
+        Err(fault_protocol::Error::Nest(mapping::Error::Shut))
     );
     assert!(queue.claim(pull, Fast).unwrap().is_none());
     nest.configure_fault_route(span, source, push, Fast)
@@ -903,7 +906,7 @@ pub(super) fn check(
     publication(None, &mut |_| {
         assert_eq!(
             deliver(),
-            Err(fault_protocol::Error::Nest(nest::Error::Scope))
+            Err(fault_protocol::Error::Nest(mapping::Error::Scope))
         );
         assert!(queue.claim(pull, Fast).unwrap().is_none());
     });
@@ -913,12 +916,12 @@ pub(super) fn check(
     smp::fault_work(Step::ParkAndCancel);
     assert_eq!(
         nest.recovery_decision(first),
-        Ok(nest::RecoveryDecision::Cancelled)
+        Ok(mapping::RecoveryDecision::Cancelled)
     );
     smp::fault_work(start);
     assert_eq!(
         deliver(),
-        Err(fault_protocol::Error::Nest(nest::Error::Delivery(
+        Err(fault_protocol::Error::Nest(mapping::Error::Delivery(
             delivery::Error::Capacity
         )))
     );
@@ -955,7 +958,7 @@ pub(super) fn check(
     assert_eq!(notice.attempt(), other);
     queue.receive(claim).unwrap();
     for r in [first, other] {
-        nest.acknowledge_recovery(r, nest::RecoveryDecision::Cancelled)
+        nest.acknowledge_recovery(r, mapping::RecoveryDecision::Cancelled)
             .unwrap();
     }
     SHORT.store(true, core::sync::atomic::Ordering::Relaxed);
@@ -968,7 +971,7 @@ pub(super) fn check(
     smp::fault_work(Step::Redeliver);
     assert_eq!(
         RESULT.acquire(|s| s.take().unwrap()).unwrap(),
-        Err(fault_protocol::Error::Nest(nest::Error::Delivery(
+        Err(fault_protocol::Error::Nest(mapping::Error::Delivery(
             delivery::Error::Capacity
         )))
     );
@@ -976,7 +979,7 @@ pub(super) fn check(
     let (claim, expired_notice) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_eq!(queue.receive(claim), Ok(expired_notice));
     smp::fault_work(Step::Expire);
-    nest.acknowledge_recovery(expired, nest::RecoveryDecision::Cancelled)
+    nest.acknowledge_recovery(expired, mapping::RecoveryDecision::Cancelled)
         .unwrap();
     SHORT.store(false, core::sync::atomic::Ordering::Relaxed);
     // A Pager may publish before the fault dispatcher has armed its Tock.
@@ -999,12 +1002,15 @@ pub(super) fn check(
         assert_eq!(notice.attempt(), request);
         smp::fault_work(Step::Park);
         smp::fault_work(Step::Wake(false));
-        assert_eq!(nest.retry_recovery(request, Fast), Err(nest::Error::Scope));
+        assert_eq!(
+            nest.retry_recovery(request, Fast),
+            Err(mapping::Error::Scope)
+        );
         smp::fault_work(Step::Redeliver);
         let successor = RESULT.acquire(|s| s.take().unwrap().unwrap()).unwrap();
         assert_eq!(successor.request, request.request);
         assert_ne!(successor, request);
-        assert_eq!(nest.recovery_decision(request), Err(nest::Error::Gone));
+        assert_eq!(nest.recovery_decision(request), Err(mapping::Error::Gone));
         let (claim, updated) = queue.claim(pull, Fast).unwrap().unwrap();
         assert_eq!(updated.attempt(), successor);
         assert_eq!(updated.target(), notice.target());
@@ -1043,11 +1049,14 @@ pub(super) fn check(
             .unwrap();
         match nest.settle_fault_route(span, Fast) {
             Ok(()) => break,
-            Err(nest::Error::Busy) => continue,
+            Err(mapping::Error::Busy) => continue,
             result => panic!("original PUSH discovery: {result:?}"),
         }
     }
-    assert_eq!(nest.settle_fault_route(span, Fast), Err(nest::Error::Gone));
+    assert_eq!(
+        nest.settle_fault_route(span, Fast),
+        Err(mapping::Error::Gone)
+    );
     close.shut().unwrap();
     close.close_route_at(0, Fast).unwrap();
     assert_eq!(close.drain_at(0), Ok(None));

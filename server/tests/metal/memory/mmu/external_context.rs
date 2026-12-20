@@ -1,22 +1,22 @@
 //! Native UEFI device Context, with a Cell-funded table and two generations
 //! of fixture-owned ordinary RAM behind the same four-byte EDU transfer.
-#[path = "../../../basis/nest/retirement_owner.rs"]
+#[path = "../../../basis/mapping/retirement_owner.rs"]
 mod retirement_owner;
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use limen_server::basis::cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot};
-use limen_server::basis::nest::{DeckClose, DeckPublication};
-use limen_server::basis::nest::{DeckOperation, DeckRights, ViewStorage};
+use limen_server::basis::mapping::{DeckClose, DeckPublication};
+use limen_server::basis::mapping::{DeckOperation, DeckRights, ViewStorage};
 use limen_server::cross::custody::external::{
     self, Custody, RequesterAssociation, RequesterProgress, RequesterSlot,
 };
 use limen_server::{
     basis::{
-        material::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
-        nest::{
+        mapping::{
             self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, NestClose, NestId,
             NestStorage, Progress, SpanStorage, ViewProgress, ViewRetirement,
         },
+        material::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     entry::boot::{Boot, Condition, Retirement},
@@ -158,8 +158,8 @@ struct Grants {
     nest: &'static NestStorage,
     management: HoldingAccess<NestId>,
     admin: HoldingAccess<DeckPermit>,
-    deck: nest::DeckId,
-    withdrawal_error: Option<nest::Error>,
+    deck: mapping::DeckId,
+    withdrawal_error: Option<mapping::Error>,
 }
 
 #[inline(never)]
@@ -204,12 +204,15 @@ fn transfer(
     };
     let deck = grants.deck;
     let cancelled = source.reserve(deck).unwrap();
-    assert_eq!(source.reserve(deck), Err(nest::Error::Busy));
+    assert_eq!(source.reserve(deck), Err(mapping::Error::Busy));
     assert_eq!(source.association(), Ok(None));
     source.cancel_reservation(cancelled).unwrap();
     let reserve = source.reserve(deck).unwrap();
     assert_ne!(cancelled, reserve);
-    assert_eq!(source.cancel_reservation(cancelled), Err(nest::Error::Gone));
+    assert_eq!(
+        source.cancel_reservation(cancelled),
+        Err(mapping::Error::Gone)
+    );
     let rights = if read { Rights::READ } else { Rights::WRITE };
     let bytes = ByteOffset::new(0).range(target.length()).unwrap();
     let request = grip::Spec::for_pier(deck, source.id(), rights);
@@ -232,7 +235,7 @@ fn transfer(
     let exclusion = owner.prepay_requester_exclusion(view, source).unwrap();
     assert_eq!(
         grants.nest.settle_requester_exclusion(exclusion, source),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     grants
         .nest
@@ -252,7 +255,10 @@ fn transfer(
         .unwrap();
     assert_eq!(original.id(), reserve);
     assert_eq!(source.association(), Ok(Some(original)));
-    assert_eq!(source.cancel_reservation(reserve), Err(nest::Error::Gone));
+    assert_eq!(
+        source.cancel_reservation(reserve),
+        Err(mapping::Error::Gone)
+    );
     wait(owner, original, source, RequesterProgress::Installed);
     {
         let denied = if read {
@@ -262,7 +268,7 @@ fn transfer(
         };
         assert_eq!(
             unsafe { owner.submit_command(original, source, ByteLength::new(4), denied, Fast) },
-            Err(nest::Error::Scope)
+            Err(mapping::Error::Scope)
         );
     }
     let root = owner.observe_deck(deck).unwrap().root.unwrap();
@@ -275,20 +281,23 @@ fn transfer(
         if read {
             Ok(())
         } else {
-            Err(nest::Error::State)
+            Err(mapping::Error::State)
         }
     );
     source.begin_unbind(original).unwrap();
     assert_eq!(
         unsafe { owner.submit_command(original, source, ByteLength::new(4), direction, Fast) },
-        Err(nest::Error::Shut)
+        Err(mapping::Error::Shut)
     );
     if close_parent {
         // Closing new admission must preserve the already accepted command,
         // its original native withdrawal and every original return receiver.
         source.qualification().close().unwrap();
-        assert_eq!(source.reserve(deck), Err(nest::Error::Shut));
-        assert_eq!(owner.observe_deck(deck).unwrap().phase, nest::Phase::Living);
+        assert_eq!(source.reserve(deck), Err(mapping::Error::Shut));
+        assert_eq!(
+            owner.observe_deck(deck).unwrap().phase,
+            mapping::Phase::Living
+        );
         grants.nest.shut_empty(grants.management, Fast).unwrap();
     }
     grants.nest.begin_unmap(view.memo()).unwrap();
@@ -308,12 +317,12 @@ fn transfer(
     assert!(DEVICE_DONE.load(SeqCst));
     let retained = |owner: &mut Custody| {
         assert_eq!(source.association(), Ok(Some(original)));
-        assert!(matches!(source.detach_command(), Err(nest::Error::Busy)));
+        assert!(matches!(source.detach_command(), Err(mapping::Error::Busy)));
         assert_eq!(owner.observe_deck(deck).unwrap().root, Some(root));
         assert_eq!(owner.advance_view(view, Fast), Ok(ViewProgress::Pending));
         assert_eq!(
             grants.nest.settle_requester_exclusion(exclusion, source),
-            Err(nest::Error::Busy)
+            Err(mapping::Error::Busy)
         );
         assert_eq!(MAP.observe(view.memo()), Ok(None));
         assert_eq!(VIEW.observe(view), Ok(None));
@@ -332,11 +341,11 @@ fn transfer(
     retained(owner);
     wait(owner, original, source, RequesterProgress::Returned);
     assert_eq!(source.association(), Ok(None));
-    assert_eq!(source.begin_unbind(original), Err(nest::Error::Gone));
+    assert_eq!(source.begin_unbind(original), Err(mapping::Error::Gone));
     assert_eq!(SUBMISSIONS.load(SeqCst), submissions + 1);
     assert_eq!(
         owner.advance_requester(original, source, Fast),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert_eq!(owner.advance_view(view, Fast), Ok(ViewProgress::Removed));
     VIEW.acknowledge(VIEW.observe(view).unwrap().unwrap())
@@ -349,7 +358,7 @@ fn transfer(
         .unwrap();
     assert_eq!(
         grants.nest.settle_requester_exclusion(exclusion, source),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     physical.release().unwrap();
     cell_authority::root(supply, &object, physical.pend_id())
@@ -427,14 +436,14 @@ pub(crate) fn check_via(
     boot: &Boot<'_>,
     source: &'static RequesterSlot,
     format: crate::ExternalFormat,
-    withdrawal_error: Option<nest::Error>,
+    withdrawal_error: Option<mapping::Error>,
     mut attach: impl FnMut(
         &'static NestStorage,
         HoldingAccess<NestId>,
         OriginalRoot,
         DeckPublication,
         DeckRights,
-    ) -> Result<Attached, (OriginalRoot, nest::Error)>,
+    ) -> Result<Attached, (OriginalRoot, mapping::Error)>,
 ) -> Custody {
     static mut DATA: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static mut ACCESSES: grip::Pool<1> = grip::Pool::new();
@@ -476,8 +485,8 @@ pub(crate) fn check_via(
     let domain = InternalAddress::new(IOVA)
         .range(ByteLength::new(PAGE))
         .unwrap();
-    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<1> =
-        limen_server::basis::nest::LinkStorage::new();
+    static mut ASSOCIATIONS: limen_server::basis::mapping::LinkStorage<1> =
+        limen_server::basis::mapping::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut STORAGE)).write(
             NestStorage::new(
@@ -490,11 +499,11 @@ pub(crate) fn check_via(
             .unwrap(),
         )
     };
-    static mut EXCLUSIONS: [Option<nest::Exclusion>; 1] = [None; 1];
+    static mut EXCLUSIONS: [Option<mapping::Exclusion>; 1] = [None; 1];
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
         .unwrap();
     let home = HOME.create().unwrap();
-    let nest::NestPublication {
+    let mapping::NestPublication {
         locator,
         management,
         object,
@@ -520,7 +529,7 @@ pub(crate) fn check_via(
     )
     .err()
     .expect("unsupported initial rights return the original tree");
-    assert_eq!(rejected, nest::Error::Scope);
+    assert_eq!(rejected, mapping::Error::Scope);
     assert_eq!(root.id(), original_root);
     assert_eq!(DECK_CLOSE.original(), Ok(None));
     assert_eq!(allowance.balance(), Ok(retained_balance));
@@ -578,7 +587,7 @@ pub(crate) fn check_via(
     assert_ne!(first, second);
     assert_eq!(
         owner.advance_requester(first, source, Fast),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert_eq!(owner.observe_deck(deck).unwrap().root, Some(original_root));
     nest.close_deck_authorized(admin, Fast).unwrap();
@@ -588,7 +597,7 @@ pub(crate) fn check_via(
             break;
         }
     }
-    assert_eq!(nest.observe_deck(deck), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(deck), Err(mapping::Error::Gone));
     DECK_CLOSE.acknowledge(nest, deck, Fast).unwrap();
     let (custody, returned) = retirement_owner::detach(&object, &CLOSE);
     custody.shut(Fast).unwrap();

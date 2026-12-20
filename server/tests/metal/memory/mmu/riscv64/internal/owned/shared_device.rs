@@ -17,7 +17,7 @@ pub(super) fn check(
     slot: &'static CellStorage,
     range: PhysicalRange,
     source: &'static external::RequesterSlot,
-    admin: pend::HoldingAccess<nest::DeckPermit>,
+    admin: pend::HoldingAccess<mapping::DeckPermit>,
     pte: *const u64,
     supply: &'static PendPool<CellPermit>,
 ) {
@@ -118,13 +118,15 @@ pub(super) fn check(
             .locate(owner.id())
             .advance_revoke(&sweep, Fast)
             .unwrap();
-        if owner.nest().observe_view(projected_view).unwrap().phase() == nest::ViewPhase::Removing {
+        if owner.nest().observe_view(projected_view).unwrap().phase()
+            == mapping::ViewPhase::Removing
+        {
             break;
         }
     }
     assert_eq!(
         owner.nest().observe_view(projected_view).unwrap().phase(),
-        nest::ViewPhase::Removing
+        mapping::ViewPhase::Removing
     );
     // A revoked physical use still owns the descriptor and the accepted
     // command until the original device proves drain and translation exit.
@@ -139,7 +141,7 @@ pub(super) fn check(
     assert_ne!(unsafe { pte.read_volatile() }, 0);
     assert_ne!(
         owner.nest().locate(owner.id()).advance_revoke(&sweep, Fast),
-        Ok(nest::RevocationProgress::Settled)
+        Ok(mapping::RevocationProgress::Settled)
     );
     assert!(
         cell_access::root(supply, &object, physical.pend_id())
@@ -159,14 +161,14 @@ pub(super) fn check(
             .locate(owner.id())
             .advance_revoke(&sweep, Fast)
             .unwrap()
-            == nest::RevocationProgress::Settled
+            == mapping::RevocationProgress::Settled
     }));
     cell_access::root(supply, &object, physical.pend_id())
         .reclaim(Fast)
         .unwrap();
     assert_eq!(
         owner.nest().observe_view(inline).unwrap().phase(),
-        nest::ViewPhase::Active
+        mapping::ViewPhase::Active
     );
     assert_eq!(
         unsafe { (ADDRESS as *const u32).read_volatile() },

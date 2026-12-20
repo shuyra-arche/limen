@@ -6,7 +6,7 @@ use super::{
 
 use crate::basis::{
     hold::RecoveryWindow,
-    nest::view::VIEW_TURNS,
+    mapping::view::VIEW_TURNS,
     unit::{End, FaultReason, fault::WaitPhase},
 };
 use crate::{

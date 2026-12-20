@@ -10,7 +10,7 @@ use core::{
 use {
     limen_server::{
         basis::{
-            nest::{DeckPermit, NestStorage},
+            mapping::{DeckPermit, NestStorage},
             pend::HoldingAccess,
             room::{Admissions, Occupancy, Participants, Room},
             unit::{End, Lifecycle, Stacks, UnitRecord},

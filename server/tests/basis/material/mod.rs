@@ -286,7 +286,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         // an interrupted step. Identical physical addresses cannot stand
         // in for the original Cell and access generations.
         {
-            use crate::{basis::nest, cross::custody::effect::EffectStorage};
+            use crate::{basis::mapping, cross::custody::effect::EffectStorage};
             let mut owner = Box::leak(Box::new(EffectStorage::<u64, 1>::new())).bind();
             let local = {
                 let effects = &mut owner;
@@ -294,15 +294,15 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
                 effects.stage(local, current, 5);
                 let interrupted = effects.cancel(|native| {
                     *native = 7;
-                    Err(nest::Error::Busy)
+                    Err(mapping::Error::Busy)
                 });
-                assert_eq!(interrupted, Err(nest::Error::Busy));
+                assert_eq!(interrupted, Err(mapping::Error::Busy));
                 local
             };
             let effects = &mut owner;
             assert!(effects.has_preparation());
-            assert_eq!(effects.vacant(), Err(nest::Error::Capacity));
-            assert_eq!(effects.staged(original), Err(nest::Error::Scope));
+            assert_eq!(effects.vacant(), Err(mapping::Error::Capacity));
+            assert_eq!(effects.staged(original), Err(mapping::Error::Scope));
             assert_eq!(effects.staged(current), Ok(&7));
             effects
                 .cancel(|native| {
@@ -312,10 +312,10 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
                 .unwrap();
             assert_eq!(
                 effects.cancel(|_| panic!("already cancelled")),
-                Err(nest::Error::State)
+                Err(mapping::Error::State)
             );
             assert_eq!(effects.vacant(), Ok(local));
-            assert_eq!(effects.staged(current), Err(nest::Error::Scope));
+            assert_eq!(effects.staged(current), Err(mapping::Error::Scope));
         }
         // Hold either the local key or the enclosing instance fixed. Neither
         // an obsolete generation nor another Cell may resolve or cancel it.
@@ -396,7 +396,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
 #[test]
 fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
     use crate::{
-        basis::nest::{self, DeckId, NestId, ViewId, view::EffectPosition},
+        basis::mapping::{self, DeckId, NestId, ViewId, view::EffectPosition},
         cross::custody::effect::EffectStorage,
         utils::identity::treaty::Key,
     };
@@ -437,16 +437,16 @@ fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
         assert_eq!(
             effects.cancel(|native| {
                 *native += 1;
-                Err(nest::Error::Busy)
+                Err(mapping::Error::Busy)
             }),
-            Err(nest::Error::Busy)
+            Err(mapping::Error::Busy)
         );
         effects.begin_edit(ticket).unwrap();
         effects.require_removal(ticket);
         *effects.editing_mut(ticket) += 2;
-        assert_eq!(effects.vacant(), Err(nest::Error::Capacity));
-        assert_eq!(effects.free_effect(), Err(nest::Error::Busy));
-        assert_eq!(effects.staged(earlier), Err(nest::Error::Scope));
+        assert_eq!(effects.vacant(), Err(mapping::Error::Capacity));
+        assert_eq!(effects.free_effect(), Err(mapping::Error::Busy));
+        assert_eq!(effects.staged(earlier), Err(mapping::Error::Scope));
         assert_eq!(effects.staged(current), Ok(&21));
         assert_eq!(effects.retained(ticket), Ok(&12));
         let finish = |native: &mut u64| {
@@ -456,22 +456,22 @@ fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
         if private_first {
             effects.cancel(finish).unwrap();
             assert_eq!(effects.vacant(), Ok(pending));
-            assert_eq!(effects.free_effect(), Err(nest::Error::Busy));
+            assert_eq!(effects.free_effect(), Err(mapping::Error::Busy));
             assert!(effects.removing(view));
             assert_eq!(effects.retained(ticket), Ok(&12));
             effects.settle(ticket);
         } else {
             effects.settle(ticket);
             assert_eq!(effects.vacant(), Ok(local));
-            assert_eq!(effects.free_effect(), Err(nest::Error::Busy));
+            assert_eq!(effects.free_effect(), Err(mapping::Error::Busy));
             assert_eq!(effects.staged(current), Ok(&21));
             effects.cancel(finish).unwrap();
         }
         assert_eq!(effects.free_effect(), Ok(local));
         assert!(!effects.has_preparation());
         assert_eq!(effects.editing(), None);
-        assert_eq!(effects.staged(current), Err(nest::Error::Scope));
-        assert_eq!(effects.retained(ticket), Err(nest::Error::State));
+        assert_eq!(effects.staged(current), Err(mapping::Error::Scope));
+        assert_eq!(effects.retained(ticket), Err(mapping::Error::State));
     }
     first.cancel(earlier, TurnMode::Fast).unwrap();
     second.cancel(current, TurnMode::Fast).unwrap();

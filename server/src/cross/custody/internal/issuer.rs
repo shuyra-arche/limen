@@ -6,8 +6,8 @@ use {
         basis::{
             cage::{Delivery, LocalHandle},
             hold::RecoveryWindow,
+            mapping::{DeckId, Error, NestReserve, Qualification},
             material::table::CellPage,
-            nest::{DeckId, Error, NestReserve, Qualification},
             pend::{
                 BranchRevoker, DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS,
                 HoldingAccess, HoldingSlot, PendPool, RootSupply,
@@ -209,7 +209,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     }
 }
 
-use crate::basis::nest::SpanId;
+use crate::basis::mapping::SpanId;
 use metal::memory::mmu::treaty::Privilege;
 impl super::Custody<'_, '_> {
     pub fn reserve_span_authorized(

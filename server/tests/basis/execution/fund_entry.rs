@@ -6,7 +6,9 @@ use core::hint::spin_loop;
 
 use super::*;
 
-use {crate::basis::room::ChargeSettlement, metal::memory::mmu::internal::riscv64::context::Context};
+use {
+    crate::basis::room::ChargeSettlement, metal::memory::mmu::internal::riscv64::context::Context,
+};
 
 /// Exercise the owner-local boundary without making staged entry public in
 /// the production image or substituting either native timing source.
@@ -25,7 +27,10 @@ pub fn expire_before_start<const N: usize>(
         .unwrap();
     let original = prepared.occupancy;
     assert!(prepared.native.is_some());
-    assert!(local.accounting().observed().is_err(), "original Meter armed");
+    assert!(
+        local.accounting().observed().is_err(),
+        "original Meter armed"
+    );
     room.state
         .acquire(|room| room.check_funded(fund, original))
         .unwrap()
@@ -75,7 +80,10 @@ pub fn expire_before_start<const N: usize>(
     result
 }
 
-use {crate::basis::material::table::CellPage, metal::memory::mmu::internal::{QualifiedRoot, SharedInstallation}};
+use {
+    crate::basis::material::table::CellPage,
+    metal::memory::mmu::internal::{QualifiedRoot, SharedInstallation},
+};
 
 // Witness one exact native target for the charged preparation. No Unit is
 // admitted to execute on that target, and SIE stays masked while it is held.
@@ -114,10 +122,19 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     exhaustion: Exhaustion,
 ) -> (ChargeSettlement, QualifiedRoot<CellPage>) {
     let kernel = Context::current().unwrap();
-    let Target { root, native, witness, kernel_word, address } = target;
+    let Target {
+        root,
+        native,
+        witness,
+        kernel_word,
+        address,
+    } = target;
     assert_ne!(kernel, Context::BARE);
     assert_ne!(kernel, native);
-    assert_eq!(unsafe { (address as *const u64).read_volatile() }, kernel_word);
+    assert_eq!(
+        unsafe { (address as *const u64).read_volatile() },
+        kernel_word
+    );
     let clock = sign.clock;
     let requested = clock.sample().unwrap().count();
     let (local, prepared) = prepare_funded(units, room, dispatchers, terminal, fund, sign)
@@ -139,11 +156,10 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     assert_eq!(local.accounting().observed(), Ok(Some(original)));
     assert_eq!(sstc_comparison(), armed_count);
 
-    let mut alternate = unsafe {
-        origin.bind_funded_successor_for_verification(root, TurnMode::Fast)
-    }
-    .map_err(|(_, error)| error)
-    .unwrap();
+    let mut alternate =
+        unsafe { origin.bind_funded_successor_for_verification(root, TurnMode::Fast) }
+            .map_err(|(_, error)| error)
+            .unwrap();
     unsafe { alternate.install() }.unwrap();
     assert_eq!(Context::current(), Some(native));
     assert_eq!(unsafe { (address as *const u64).read_volatile() }, witness);
@@ -199,8 +215,14 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     unsafe { alternate.restore() }.unwrap();
     assert_eq!(Context::current(), Some(kernel));
     assert_eq!(sstc_comparison(), armed_count);
-    assert_eq!(unsafe { (address as *const u64).read_volatile() }, kernel_word);
-    let root = alternate.detach(TurnMode::Fast).map_err(|(_, error)| error).unwrap();
+    assert_eq!(
+        unsafe { (address as *const u64).read_volatile() },
+        kernel_word
+    );
+    let root = alternate
+        .detach(TurnMode::Fast)
+        .map_err(|(_, error)| error)
+        .unwrap();
     assert!(origin.synchronize().unwrap());
     assert_eq!(local.accounting().observed(), Ok(Some(original)));
     assert_eq!(dispatchers.pending_leave(), Ok(None));

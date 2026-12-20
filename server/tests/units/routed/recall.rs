@@ -7,7 +7,7 @@ use super::{
 pub(in super::super) fn check_recall_wait(
     execution: &'static guest::execution::Resident,
     binding: limen_server::cross::custody::internal::Binding,
-    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::mapping::DeckPermit>,
     records: &'static PendPool<RouteGrant>,
 ) {
     use limen_treaty::control::{FORGET, RECALL, REQUEST};

@@ -9,7 +9,7 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
-        nest::{DeckId, DeckPermit},
+        mapping::{DeckId, DeckPermit},
         pend::HoldingAccess,
         room::Occupancy,
         sign::{WaitOutcome, WaitResult},

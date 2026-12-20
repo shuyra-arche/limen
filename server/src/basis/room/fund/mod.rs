@@ -7,7 +7,7 @@ use super::{
 };
 use {
     crate::{
-        basis::{nest::LinkId, sign::SignId},
+        basis::{mapping::LinkId, sign::SignId},
         utils::{identity::treaty::Slot, index::list::Fifo},
     },
     metal::{

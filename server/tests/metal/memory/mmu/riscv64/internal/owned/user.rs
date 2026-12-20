@@ -845,7 +845,7 @@ pub(super) fn map_sender(tree: &mut Tree<'_>) {
 
 pub(super) fn appoint_sender(
     slot: &limen_server::cross::custody::internal::DeckSlot,
-    id: limen_server::basis::nest::DeckId,
+    id: limen_server::basis::mapping::DeckId,
 ) {
     use core::mem::MaybeUninit;
     use metal::memory::mmu::internal::BootWords;
@@ -871,7 +871,7 @@ pub(super) fn appoint_sender(
             .unwrap();
         assert!(matches!(
             slot.appoint_boot_buffers::<32, 19>(id, input, output, &mut *(&raw mut REPEAT), Fast),
-            Err((_, limen_server::basis::nest::Error::Busy))
+            Err((_, limen_server::basis::mapping::Error::Busy))
         ));
     }
 }
@@ -935,7 +935,7 @@ pub(super) fn appoint_boot_words(owner: &mut super::Custody<'_, '_>) {
         .unwrap();
     assert!(matches!(
         unsafe { owner.appoint_boot_words(input, output, &mut *(&raw mut SECOND), Fast) },
-        Err((_, limen_server::basis::nest::Error::Busy))
+        Err((_, limen_server::basis::mapping::Error::Busy))
     ));
 }
 
@@ -1381,9 +1381,9 @@ pub(super) fn pager_load() -> u64 {
 
 pub(super) fn check_unit(
     execution: &'static guest::execution::Resident,
-    deck: limen_server::basis::nest::DeckId,
+    deck: limen_server::basis::mapping::DeckId,
     binding: limen_server::cross::custody::internal::Binding,
-    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+    permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::mapping::DeckPermit>,
 ) {
     use {
         limen_server::{

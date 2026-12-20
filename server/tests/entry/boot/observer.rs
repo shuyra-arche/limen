@@ -3,7 +3,7 @@
 use super::startup::Startup;
 use crate::{
     basis::{
-        nest::DeckPermit,
+        mapping::DeckPermit,
         pend::HoldingAccess,
         room::{AdmissionId, Admissions, Occupancy, Participants, Room},
         unit::{End, FirstAdmission, PublishedUnit, Stacks, UnitId, UnitPermit, UnitRecord},
@@ -584,10 +584,10 @@ fn close_services(d: Dispatch, first: &BootUnits) {
 static STARTED: AtomicBool = AtomicBool::new(false);
 static mut STACK_PROBE: Option<UnitId> = None;
 static FINISHED: AtomicBool = AtomicBool::new(false);
-static mut PREDECESSOR: Option<crate::basis::nest::NestId> = None;
+static mut PREDECESSOR: Option<crate::basis::mapping::NestId> = None;
 static mut LOADER: Option<(UnitId, crate::basis::cage::CageOwner, usize)> = None;
 static mut SECOND: Option<(UnitId, usize)> = None;
-pub(crate) fn original(id: crate::basis::nest::NestId) {
+pub(crate) fn original(id: crate::basis::mapping::NestId) {
     if first().platform.stop_at == StopAt::First {
         let first = first();
         assert_eq!(first.first_user.reap(first.units, Fast), Ok(End::Cancelled));

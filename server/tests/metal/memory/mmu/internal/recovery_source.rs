@@ -1,7 +1,7 @@
 //! Settling an exact Select holding and a closing Flat before address reuse.
 use super::*;
 use limen_server::basis::cage::{CageStorage, ObjectRoots, ObjectSlot};
-use limen_server::basis::nest::{Error as NestError, SpanPhase};
+use limen_server::basis::mapping::{Error as NestError, SpanPhase};
 use limen_server::cross::custody::internal::{Custody, settle_flat_recovery_source};
 
 struct Funding {
@@ -143,7 +143,7 @@ pub(super) fn closures(
                     .locate(owner.id())
                     .advance_revoke(&sweep, Fast)
                     .unwrap()
-                    == limen_server::basis::nest::RevocationProgress::Discovered
+                    == limen_server::basis::mapping::RevocationProgress::Discovered
             }));
             roles[1].release().unwrap();
             assert_eq!(

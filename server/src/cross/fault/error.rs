@@ -1,7 +1,7 @@
 //! Errors of the exact captured Fault and its original native resumption.
 use {
     crate::{
-        basis::{nest, room, sign::DeadlineFailure, unit},
+        basis::{mapping, room, sign::DeadlineFailure, unit},
         utils::sync::treaty::TurnAcquireError,
     },
     metal::processor::treaty,
@@ -18,7 +18,7 @@ pub enum Error {
     Timing,
     State,
     Unsupported,
-    Nest(nest::Error),
+    Nest(mapping::Error),
     Unit(unit::Error),
     Room(room::Error),
 }
@@ -37,8 +37,8 @@ impl From<crate::cross::continuation::Error> for Error {
     }
 }
 
-impl From<nest::Error> for Error {
-    fn from(error: nest::Error) -> Self {
+impl From<mapping::Error> for Error {
+    fn from(error: mapping::Error) -> Self {
         Self::Nest(error)
     }
 }

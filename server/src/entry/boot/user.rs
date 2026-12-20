@@ -4,8 +4,8 @@ use super::{KernelCandidate, KernelRoot, KernelStorage};
 use crate::{
     basis::{
         cage::{CageOwner, CageStorage},
+        mapping::{DeckPermit, Error, NestClose, Qualification},
         material::table::CellPage,
-        nest::{DeckPermit, Error, NestClose, Qualification},
         pend::PendPool,
     },
     cross::custody::internal::Source,

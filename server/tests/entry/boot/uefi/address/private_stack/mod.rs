@@ -8,8 +8,8 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectSlot, Published},
+            mapping::{NestStorage, ViewId, ViewPhase, ViewProgress},
             material::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
-            nest::{NestStorage, ViewId, ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
         cross::custody::internal::Custody,
@@ -100,7 +100,7 @@ pub(super) fn map(
     assert_eq!(payload, span(STACK, STACK + BYTES));
     assert_eq!(
         custody.missing_table(reserved, InternalAddress::new(GUARD), Fast),
-        Err(limen_server::basis::nest::Error::Scope)
+        Err(limen_server::basis::mapping::Error::Scope)
     );
     assert_eq!(custody.missing_table(reserved, address, Fast), Ok(Some(2)));
     let nodes = [0, 1, 2].map(|level| unsafe {

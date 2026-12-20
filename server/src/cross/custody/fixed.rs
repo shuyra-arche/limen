@@ -2,11 +2,11 @@
 use {
     crate::{
         basis::{
-            material::{Rights, grip},
-            nest::{
+            mapping::{
                 CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion, NestId,
                 NestStorage, Phase, Progress, ViewId, ViewPhase, ViewProgress,
             },
+            material::{Rights, grip},
             pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
         utils::{
@@ -314,7 +314,7 @@ impl Custody<'_, '_> {
             if current.has_units() {
                 return Err(Error::Busy);
             }
-            if current.view_count() >= crate::basis::nest::view::UNIT_VIEW_LIMIT {
+            if current.view_count() >= crate::basis::mapping::view::UNIT_VIEW_LIMIT {
                 return Err(Error::Capacity);
             }
             super::view::publish_map(

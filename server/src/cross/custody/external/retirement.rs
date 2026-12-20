@@ -1,6 +1,6 @@
 //! Complete this original tree's obligations before releasing its logical custody.
 use super::Custody;
-use crate::basis::nest::{DeckId, Error, Phase, Progress};
+use crate::basis::mapping::{DeckId, Error, Phase, Progress};
 use {crate::utils::sync::treaty::TurnMode, metal::memory::mmu::table::TableProgress};
 
 impl Custody {

@@ -22,5 +22,5 @@ pub mod units;
 pub mod utils;
 
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[path = "../../server/tests/basis/nest/mod.rs"]
+#[path = "../../server/tests/basis/mapping/mod.rs"]
 pub mod verification;

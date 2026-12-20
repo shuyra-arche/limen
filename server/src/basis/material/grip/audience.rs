@@ -4,7 +4,7 @@ use crate::utils::identity::treaty::Generation;
 use core::num::NonZeroUsize;
 
 use crate::basis::{
-    nest::{DeckId, LinkId, PierId, QualificationId},
+    mapping::{DeckId, LinkId, PierId, QualificationId},
     unit::UnitId,
 };
 

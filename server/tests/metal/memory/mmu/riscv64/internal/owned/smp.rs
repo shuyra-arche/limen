@@ -31,7 +31,7 @@ use {
                 self, CageLocator, CageOwner, CageStorage, CloseProgress, LocalHandle,
                 LocalReceive, Segment,
             },
-            nest::{NestReserve, ViewId, ViewRetirement},
+            mapping::{NestReserve, ViewId, ViewRetirement},
             pend::{HoldingSlot, PendPool, RootSupply},
             room::{Admissions, Occupancy, Participants},
             unit::{End, Lifecycle, Stacks, UnitRecord},
@@ -54,10 +54,10 @@ use {
     metal_riscv64::chrono::description::RiscvTimebase,
 };
 
-use super::mapping::flat_recoverable::ram_pager::waits;
+use super::mapping_tests::flat_recoverable::ram_pager::waits;
 use super::{
     Custody, RecordPool,
-    mapping::reserve_authority,
+    mapping_tests::reserve_authority,
     pool_material::{PAGE, group_extent_at, install_at},
 };
 
@@ -138,8 +138,8 @@ pub(super) fn distinct_nest(
     firmware: core::ops::Range<usize>,
     test: super::distinct::Peer,
     reserve_supply: &'static PendPool<NestReserve>,
-    management_supply: &'static PendPool<super::nest::NestId>,
-    deck_supply: &'static PendPool<super::nest::DeckPermit>,
+    management_supply: &'static PendPool<super::mapping::NestId>,
+    deck_supply: &'static PendPool<super::mapping::DeckPermit>,
     inspect: impl FnOnce(),
 ) {
     // Build and exercise the logical directory on the major before handing the
@@ -206,7 +206,7 @@ fn use_root(root: FrozenRoot, physical: PhysicalAddress, firmware: core::ops::Ra
         .unwrap();
 }
 
-use limen_server::basis::nest::{DeckId, NestStorage};
+use limen_server::basis::mapping::{DeckId, NestStorage};
 use metal::memory::mmu::treaty::LocalContext;
 use metal::model::PhysicalAddress;
 
@@ -318,7 +318,7 @@ fn check_view_withdrawal(id: DeckId, permit: DeckGrant, physical: PhysicalAddres
     assert_eq!(Context::current(), expected);
     assert_eq!(
         slot.begin_withdrawal(id, Fast),
-        Err(limen_server::basis::nest::Error::Busy)
+        Err(limen_server::basis::mapping::Error::Busy)
     );
     assert_eq!(Context::current(), expected);
     limen_server::verification::check_unchanged_binding(
@@ -403,7 +403,7 @@ fn start_claimed_withdrawal(id: DeckId, physical: PhysicalAddress) {
     slot.begin_withdrawal(id, Fast).unwrap();
     assert!(matches!(
         slot.execution_binding(id),
-        Err(limen_server::basis::nest::Error::State)
+        Err(limen_server::basis::mapping::Error::State)
     ));
     assert_eq!(Context::current(), Context::paged(super::FORMAT, physical));
 }
@@ -463,7 +463,7 @@ fn install_deck(
     slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
     assert!(matches!(
         slot.claim(nest, id, &super::PEER_SOURCE),
-        Err(limen_server::basis::nest::Error::Busy)
+        Err(limen_server::basis::mapping::Error::Busy)
     ));
     assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Installed));
     assert_eq!(Context::current(), Context::paged(super::FORMAT, address));
@@ -480,7 +480,7 @@ pub(super) fn resident_deck() -> &'static DeckSlot {
 use limen_server::basis::unit::UnitId;
 static ENDING_UNIT: TurnLock<Option<UnitId>> = TurnLock::new(None);
 
-type DeckGrant = limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>;
+type DeckGrant = limen_server::basis::pend::HoldingAccess<limen_server::basis::mapping::DeckPermit>;
 #[derive(Clone, Copy)]
 pub(super) struct UnitGrants {
     pub id: DeckId,
@@ -501,7 +501,7 @@ pub(super) fn finish_ending_unit() {
     await_flag(&DONE, "original additional Context Unit reached Ended");
 }
 
-pub(super) fn deny_new_unit(deck: DeckId, expected: limen_server::basis::nest::Error) {
+pub(super) fn deny_new_unit(deck: DeckId, expected: limen_server::basis::mapping::Error) {
     let result = unsafe {
         limen_server::cross::founding::create_in_cpu_deck(
             &execution().units,
@@ -540,7 +540,7 @@ fn end_deck_unit(grants: UnitGrants) {
             None,
         )
     };
-    use limen_server::basis::{nest::Error as NestError, pend::Error as PendError};
+    use limen_server::basis::{mapping::Error as NestError, pend::Error as PendError};
     assert_eq!(
         publish(native, grants.inspect),
         Err(FoundingError::Nest(NestError::Scope))
@@ -604,7 +604,9 @@ fn end_deck_unit(grants: UnitGrants) {
                 None,
             )
         },
-        Err(FoundingError::Nest(limen_server::basis::nest::Error::Shut))
+        Err(FoundingError::Nest(
+            limen_server::basis::mapping::Error::Shut
+        ))
     );
     occupancy_leave::vacate(
         &execution.units,
@@ -633,7 +635,7 @@ fn return_deck(id: DeckId) {
     assert_eq!(Context::current(), Some(Context::BARE));
     assert_eq!(
         unsafe { slot.advance(id, Fast) },
-        Err(limen_server::basis::nest::Error::Gone)
+        Err(limen_server::basis::mapping::Error::Gone)
     );
 }
 
@@ -882,7 +884,7 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
             }
             Work::Wait(step) => waits::on_peer(execution, resident_deck(), step),
             Work::RamPager(abandon) => {
-                super::mapping::flat_recoverable::ram_pager::schedule(execution, abandon)
+                super::mapping_tests::flat_recoverable::ram_pager::schedule(execution, abandon)
             }
             Work::View => super::internal_view::on_peer(resident_deck()),
             Work::PrivateFetch(id, root, address) => {
@@ -892,7 +894,7 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
                     Ok(CpuProgress::Installed)
                 );
                 assert_eq!(Context::current(), Context::paged(super::FORMAT, root));
-                unsafe { super::mapping::image::expect_fetch_fault(address) };
+                unsafe { super::mapping_tests::image::expect_fetch_fault(address) };
                 assert_eq!(
                     unsafe { (super::ALIAS as *const u64).read_volatile() },
                     super::WITNESS.0[0]

@@ -1,6 +1,6 @@
 //! Internal and external Views of one Memo with independent CPU and PCI EDU grants.
 use super::*;
-use limen_server::basis::nest::{DeckClose, DeckPublication};
+use limen_server::basis::mapping::{DeckClose, DeckPublication};
 use limen_server::cross::custody::external;
 use limen_server::cross::custody::internal::Custody;
 use {
@@ -15,8 +15,9 @@ use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
 use {
     limen_server::basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-        cell::{CellId}, material::{self, CellObject, CellPermit, CellReturn, Rights, derive_access, grip},
-        nest::{MemoRetirement, ViewProgress},
+        cell::CellId,
+        mapping::{MemoRetirement, ViewProgress},
+        material::{self, CellObject, CellPermit, CellReturn, Rights, derive_access, grip},
     },
     metal::memory::mmu::table::{TableBranch, TableStore},
     metal_riscv64::mmu::iommu::{table::Root, translation::Sv39},
@@ -107,20 +108,20 @@ fn third_view(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     format: Sv39,
-    mapped_view: nest::ViewId,
+    mapped_view: mapping::ViewId,
     object: &Published<CellObject>,
     bytes: ByteRange,
     source: &'static external::RequesterSlot,
     supply: &'static PendPool<CellPermit>,
-    deck_supply: &'static PendPool<nest::DeckPermit>,
+    deck_supply: &'static PendPool<mapping::DeckPermit>,
 ) -> (
     external::Custody,
-    pend::HoldingAccess<nest::DeckPermit>,
-    nest::ViewId,
+    pend::HoldingAccess<mapping::DeckPermit>,
+    mapping::ViewId,
     *const u64,
     pend::HoldingAccess<CellPermit>,
 ) {
-    static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static ADMIN: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
     static ACCESS: grip::Palm = grip::Palm::new();
     let (root, pte) = empty_path(tree, format, 3);
     let (mut native, admin, _) = unsafe {
@@ -138,12 +139,12 @@ fn third_view(
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(deck_supply, &ADMIN), &CLOSE)
             },
-            nest::DeckRights::new(&[
-                nest::DeckOperation::Inspect,
-                nest::DeckOperation::Shut,
-                nest::DeckOperation::Project,
-                nest::DeckOperation::Unproject,
-                nest::DeckOperation::Associate,
+            mapping::DeckRights::new(&[
+                mapping::DeckOperation::Inspect,
+                mapping::DeckOperation::Shut,
+                mapping::DeckOperation::Project,
+                mapping::DeckOperation::Unproject,
+                mapping::DeckOperation::Associate,
             ])
             .unwrap(),
             Fast,
@@ -183,14 +184,14 @@ pub(super) fn check(
     tree: &Tree<'_>,
     format: Sv39,
     source: &'static external::RequesterSlot,
-    prior: nest::PierId,
+    prior: mapping::PierId,
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
-    deck_supply: &'static PendPool<nest::DeckPermit>,
+    deck_supply: &'static PendPool<mapping::DeckPermit>,
     check_group_expansion: impl FnOnce(),
 ) {
-    static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-    static PROJECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static ADMIN: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
+    static PROJECT: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static PRIMARY: grip::Palm = grip::Palm::new();
@@ -198,7 +199,7 @@ pub(super) fn check(
     static mut ACCESSES: grip::Pool<4> = grip::Pool::new();
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static RECEIPT: MemoRetirement = MemoRetirement::new();
-    static FIRST_REMOVAL: nest::ViewRetirement = nest::ViewRetirement::new();
+    static FIRST_REMOVAL: mapping::ViewRetirement = mapping::ViewRetirement::new();
     let before = tree.allowance.balance().unwrap();
     let (root, pte) = empty_path(tree, format, 0);
     let (mut native, admin, _) = unsafe {
@@ -216,12 +217,12 @@ pub(super) fn check(
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(deck_supply, &ADMIN), &CLOSE)
             },
-            nest::DeckRights::new(&[
-                nest::DeckOperation::Inspect,
-                nest::DeckOperation::Shut,
-                nest::DeckOperation::Project,
-                nest::DeckOperation::Unproject,
-                nest::DeckOperation::Associate,
+            mapping::DeckRights::new(&[
+                mapping::DeckOperation::Inspect,
+                mapping::DeckOperation::Shut,
+                mapping::DeckOperation::Project,
+                mapping::DeckOperation::Unproject,
+                mapping::DeckOperation::Associate,
             ])
             .unwrap(),
             Fast,
@@ -237,7 +238,7 @@ pub(super) fn check(
             admin,
             deck_supply,
             &PROJECT,
-            nest::DeckRights::only(nest::DeckOperation::Project),
+            mapping::DeckRights::only(mapping::DeckOperation::Project),
             Fast,
         )
         .unwrap();
@@ -303,7 +304,7 @@ pub(super) fn check(
     let wrong_cpu = prepare(bytes, device_access(source.id()));
     assert_eq!(
         unsafe { owner.map(None, va, &DEVICE, wrong_cpu, Fast) },
-        Err(nest::Error::Cell(material::Error::Scope))
+        Err(mapping::Error::Cell(material::Error::Scope))
     );
     DEVICE.cancel(wrong_cpu, Fast).unwrap();
     {
@@ -327,7 +328,7 @@ pub(super) fn check(
         for _ in 0..2 {
             assert_eq!(
                 native.project(wide.memo(), deck, grant, source, &DEVICE, access, Fast,),
-                Err(nest::Error::Table(TableError::Layout)),
+                Err(mapping::Error::Table(TableError::Layout)),
                 "rejected native preparation must return its effect position"
             );
             assert_eq!(DEVICE.observe(), Ok(Some(access)));
@@ -354,7 +355,7 @@ pub(super) fn check(
         unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
     );
-    let wrong_audience = nest::Error::Cell(material::Error::Scope);
+    let wrong_audience = mapping::Error::Cell(material::Error::Scope);
     for (range, request, expected) in [
         (
             bytes,
@@ -362,7 +363,7 @@ pub(super) fn check(
             wrong_audience,
         ),
         (bytes, device_access(prior), wrong_audience),
-        (other, device_access(source.id()), nest::Error::Scope),
+        (other, device_access(source.id()), mapping::Error::Scope),
     ] {
         let (alternate, _) = object
             .issue_access(
@@ -481,7 +482,7 @@ pub(super) fn check(
     assert_eq!(entry & 15, 3);
     assert_eq!(
         native.bind_requester(deck, admin, source, 3, Fast),
-        Err(nest::Error::State)
+        Err(mapping::Error::State)
     );
     let first_duty = native.prepay_requester_exclusion(first, source).unwrap();
     let third_duty = other_custody
@@ -494,7 +495,7 @@ pub(super) fn check(
     );
     assert_eq!(
         native.prepay_requester_exclusion(first, source),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     const TAG: u32 = 0x1cfe_a941;
     let word = ADDRESS as *mut u32;
@@ -510,17 +511,17 @@ pub(super) fn check(
     use Direction::{ReadMemory, WriteMemory};
     assert_eq!(
         unsafe { native.submit_command(read, source, size, WriteMemory, Fast) },
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     assert_eq!(
         unsafe { native.submit_command(read, source, ByteLength::new(PAGE + 1), ReadMemory, Fast) },
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     use core::sync::atomic::Ordering;
     use external::RequesterMembers::{Both, Peer};
     assert_eq!(
         unsafe { native.submit_group_command(read, source, size, WriteMemory, Both, Fast) },
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     let old_peer = source.observe_pair(read).unwrap().peer.unwrap();
     let read_binding = read.binding.detail().expect("original RV64 read binding");
@@ -540,7 +541,7 @@ pub(super) fn check(
     );
     assert_eq!(
         unsafe { native.submit_command(read, source, size, ReadMemory, Fast) },
-        Err(nest::Error::Shut)
+        Err(mapping::Error::Shut)
     );
     assert!(
         device::REVOKE_AT_ISSUE
@@ -556,11 +557,11 @@ pub(super) fn check(
         for _ in 0..2 {
             assert_eq!(
                 native.advance_view(first, Fast),
-                Err(nest::Error::Acquire(TurnAcquireError::Busy))
+                Err(mapping::Error::Acquire(TurnAcquireError::Busy))
             );
             assert_eq!(unsafe { pte.read_volatile() }, 0);
             let pending = nest.observe_view(first).unwrap();
-            assert_eq!(pending.phase(), nest::ViewPhase::Removing);
+            assert_eq!(pending.phase(), mapping::ViewPhase::Removing);
             assert_eq!(pending.access(), original.access());
             assert_eq!(pending.range, original.range);
             assert_eq!(pending.rights, original.rights);
@@ -578,7 +579,7 @@ pub(super) fn check(
     assert_eq!(receipt.access(), original.access());
     assert_eq!(receipt.target_revision(), None);
     assert_eq!(receipt.target_access(), None);
-    assert_eq!(native.advance_view(first, Fast), Err(nest::Error::Gone));
+    assert_eq!(native.advance_view(first, Fast), Err(mapping::Error::Gone));
     assert_eq!(FIRST_REMOVAL.observe(first), Ok(Some(receipt)));
     FIRST_REMOVAL.acknowledge(receipt).unwrap();
     assert_eq!(unsafe { pte.read_volatile() }, 0);
@@ -591,7 +592,7 @@ pub(super) fn check(
     );
     assert_eq!(
         owner.nest().next_memo_view(mapped_view.memo(), Some(first)),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert_eq!(
         owner.nest().next_memo_view(mapped_view.memo(), Some(third)),
@@ -614,12 +615,12 @@ pub(super) fn check(
             denied,
             Fast
         ),
-        Err(nest::Error::Conflict)
+        Err(mapping::Error::Conflict)
     );
     DEVICE.cancel(denied, Fast).unwrap();
     assert_eq!(
         nest.settle_requester_exclusion(first_duty, source),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert_eq!(unsafe { other_pte.read_volatile() }, entry);
     assert_eq!(
@@ -643,7 +644,7 @@ pub(super) fn check(
             break;
         }
     }
-    assert_eq!(nest.observe_deck(other), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(other), Err(mapping::Error::Gone));
     other_admin.release().unwrap();
     third_physical.release().unwrap();
     cell_access::root(supply, &object, third_physical.pend_id())
@@ -653,7 +654,7 @@ pub(super) fn check(
     // will do the same under a fresh reservation after this View retires.
     let witness = project(&mut native, admin, Rights::READ_WRITE);
     assert_eq!(native.advance_view(witness, Fast), Ok(ViewProgress::Active));
-    static SUCCESSOR: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static SUCCESSOR: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
     let (successor, _) = owner
         .nest()
         .locate(owner.id())
@@ -661,11 +662,11 @@ pub(super) fn check(
             admin,
             deck_supply,
             &SUCCESSOR,
-            nest::DeckRights::only(nest::DeckOperation::Associate),
+            mapping::DeckRights::only(mapping::DeckOperation::Associate),
             Fast,
         )
         .unwrap();
-    static CLOSING: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static CLOSING: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
     let (closing, stop) = owner
         .nest()
         .locate(owner.id())
@@ -673,7 +674,7 @@ pub(super) fn check(
             admin,
             deck_supply,
             &CLOSING,
-            nest::DeckRights::only(nest::DeckOperation::Associate),
+            mapping::DeckRights::only(mapping::DeckOperation::Associate),
             Fast,
         )
         .unwrap();
@@ -683,7 +684,7 @@ pub(super) fn check(
         .unwrap();
     assert_eq!(
         unsafe { native.submit_group_command(denied, source, size, ReadMemory, Both, Fast) },
-        Err(nest::Error::Pend(pend::Error::Revoked))
+        Err(mapping::Error::Pend(pend::Error::Revoked))
     );
     assert_eq!(source.observe_pair(denied).unwrap().pending, [false, false]);
     returned(&mut native, denied, source);
@@ -695,7 +696,7 @@ pub(super) fn check(
     device::LOSE_SUBMIT_ACK.store(true, Ordering::Release);
     assert_eq!(
         unsafe { native.submit_group_command(partial, source, size, ReadMemory, Both, Fast) },
-        Err(nest::Error::State)
+        Err(mapping::Error::State)
     );
     assert_eq!(source.observe_pair(partial).unwrap().pending, [true, false]);
     returned(&mut native, partial, source);
@@ -720,7 +721,7 @@ pub(super) fn check(
     assert_ne!(next_binding.generation, read_binding.generation);
     assert_eq!(
         source.observe_pair(read).map(|v| v.pending),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     unsafe { word.write_volatile(0) };
     unsafe { native.submit_group_command(next, source, size, WriteMemory, Peer, Fast) }.unwrap();
@@ -739,7 +740,7 @@ pub(super) fn check(
     source.cancel_reservation(stale).unwrap();
     let reserved = source.reserve(deck).unwrap();
     assert_ne!(stale, reserved);
-    static mut MEMBERS: core::mem::MaybeUninit<[nest::LinkId; 2]> =
+    static mut MEMBERS: core::mem::MaybeUninit<[mapping::LinkId; 2]> =
         core::mem::MaybeUninit::uninit();
     // Exclusive, once-run guest owns and freezes this storage before issuance.
     let members = unsafe { (&mut *(&raw mut MEMBERS)).write([stale, reserved]) };
@@ -841,7 +842,7 @@ pub(super) fn check(
             access,
             Fast
         ),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert_eq!(
         native.project(
@@ -870,7 +871,7 @@ pub(super) fn check(
         )
         .unwrap();
     assert_ne!(first, second);
-    assert_eq!(native.advance_view(first, Fast), Err(nest::Error::Gone));
+    assert_eq!(native.advance_view(first, Fast), Err(mapping::Error::Gone));
     owner
         .nest()
         .observe_retirement(mapped_view.memo(), &RECEIPT, Fast)
@@ -878,13 +879,13 @@ pub(super) fn check(
     unsafe { word.write_volatile(0) };
     assert_eq!(
         native.bind_reserved_requester(second, admin, source, stale, 3, Fast),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     let duty = native.prepay_requester_exclusion(second, source).unwrap();
     assert_eq!(nest.locate(owner.id()).exclusion_at(0), Ok(Some(duty)));
     assert_eq!(
         nest.settle_requester_exclusion(duty, source),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     let binding = native
         .bind_reserved_requester(second, admin, source, reserved, 3, Fast)
@@ -893,13 +894,13 @@ pub(super) fn check(
     let write = installed(&mut native, binding, source);
     assert_eq!(
         unsafe { native.submit_command(read, source, size, WriteMemory, Fast) },
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     device::LOSE_SUBMIT_ACK.store(true, Ordering::Release);
     device::HOLD_DRAIN.store(true, Ordering::Release);
     assert_eq!(
         unsafe { native.submit_command(write, source, size, WriteMemory, Fast) },
-        Err(nest::Error::State)
+        Err(mapping::Error::State)
     );
     assert_eq!(source.association(), Ok(Some(write)));
     assert_eq!(
@@ -908,12 +909,12 @@ pub(super) fn check(
     );
     assert_eq!(
         unsafe { native.submit_command(write, source, size, WriteMemory, Fast) },
-        Err(nest::Error::Shut)
+        Err(mapping::Error::Shut)
     );
     source.qualification().close().unwrap();
-    assert_eq!(source.reserve(deck), Err(nest::Error::Shut));
+    assert_eq!(source.reserve(deck), Err(mapping::Error::Shut));
     check_group_expansion();
-    assert_eq!(source.reserve(deck), Err(nest::Error::Shut));
+    assert_eq!(source.reserve(deck), Err(mapping::Error::Shut));
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
@@ -956,7 +957,7 @@ pub(super) fn check(
             break;
         }
     }
-    assert_eq!(nest.observe_deck(deck), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(deck), Err(mapping::Error::Gone));
     deck_authority::settle(nest, owner.id(), deck_supply);
     RECEIPT
         .acknowledge(RECEIPT.observe(mapped_view.memo()).unwrap().unwrap())
@@ -1002,7 +1003,7 @@ pub(super) fn check(
     let reused = owner.reserve_span(duty.range).unwrap();
     assert_eq!(
         owner.missing_table(Some(reused), va, Fast),
-        Err(nest::Error::Conflict)
+        Err(mapping::Error::Conflict)
     );
     // Reallocate the returned bytes under a fresh Cell identity. The old
     // exclusion must still block the actual Map, not just the table query.
@@ -1047,7 +1048,7 @@ pub(super) fn check(
         .unwrap();
     assert_eq!(
         unsafe { owner.map(Some(reused), va, &REOPEN_ACCESS, access, Fast,) },
-        Err(nest::Error::Conflict)
+        Err(mapping::Error::Conflict)
     );
     assert_eq!(REOPEN_ACCESS.observe(), Ok(Some(access)));
     nest.settle_requester_exclusion(duty, source).unwrap();
@@ -1059,7 +1060,7 @@ pub(super) fn check(
     );
     assert_eq!(
         nest.settle_requester_exclusion(duty, source),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert_eq!(
         owner
@@ -1098,8 +1099,8 @@ pub(super) fn check(
 
 fn arm(
     owner: &mut external::Custody,
-    projected_view: nest::ViewId,
-    grant: pend::HoldingAccess<nest::DeckPermit>,
+    projected_view: mapping::ViewId,
+    grant: pend::HoldingAccess<mapping::DeckPermit>,
     source: &'static external::RequesterSlot,
 ) -> external::RequesterAssociation {
     let binding = owner
@@ -1128,7 +1129,7 @@ fn returned(
     binding: external::RequesterAssociation,
     source: &'static external::RequesterSlot,
 ) {
-    assert!(matches!(source.detach_command(), Err(nest::Error::Busy)));
+    assert!(matches!(source.detach_command(), Err(mapping::Error::Busy)));
     super::smp::await_condition(
         || match owner.advance_requester(binding, source, Fast).unwrap() {
             external::RequesterProgress::Pending => false,

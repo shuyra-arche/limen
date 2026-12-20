@@ -4,7 +4,8 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectSlot, Published},
-            cell::{CellId}, material::{self, CellObject, CellReturn, CellStorage},
+            cell::CellId,
+            material::{self, CellObject, CellReturn, CellStorage},
             pend::initial::InitialSpend,
         },
         utils::{

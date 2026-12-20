@@ -11,8 +11,19 @@ use {
             cage::{
                 self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
             },
-            cell::{CellId}, material::{CareMode, CareObservation, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, grip},
-            care::{CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice, CareZero}, hold::{self, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt, SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage},
+            care::{
+                CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice,
+                CareZero,
+            },
+            cell::CellId,
+            hold::{
+                self, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
+                SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage,
+            },
+            material::{
+                CareMode, CareObservation, CarePhase, CellObject, CellPermit, CellReturn,
+                CellStorage, Error as CellError, grip,
+            },
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
             room::Occupancy,
             sign::{WaitOutcome, WaitResult},
@@ -35,7 +46,7 @@ use {
 mod allocation;
 #[path = "../../ordinary_ram/authority.rs"]
 mod cell_authority;
-#[path = "../../flat/native_authority.rs"]
+#[path = "../../hold/native_authority.rs"]
 mod flat_authority;
 
 use super::{dispatch, finish, memory::mapped};
@@ -490,14 +501,19 @@ fn check_maintenance(
             Fast,
         )
         .unwrap();
-    let access = ZERO.prepare(flat, CareSlice {
+    let access = ZERO
+        .prepare(
+            flat,
+            CareSlice {
                 held,
                 round,
                 after: None,
                 control: current,
                 authority: physical,
                 range: bytes,
-            }, Fast)
+            },
+            Fast,
+        )
         .unwrap();
     reap(
         runtime,

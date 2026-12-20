@@ -3,7 +3,7 @@
 use crate::cross::continuation::{UnitPool, with_unit_room};
 use crate::{
     basis::{
-        cage, nest,
+        cage, mapping,
         room::{self, Room},
         unit::{self, End, UnitId},
     },
@@ -24,7 +24,7 @@ pub enum Error {
     State,
     Unit(unit::Error),
     Room(room::Error),
-    Nest(nest::Error),
+    Nest(mapping::Error),
 }
 
 impl From<TurnAcquireError> for Error {
@@ -61,8 +61,8 @@ impl From<room::Error> for Error {
     }
 }
 
-impl From<nest::Error> for Error {
-    fn from(error: nest::Error) -> Self {
+impl From<mapping::Error> for Error {
+    fn from(error: mapping::Error) -> Self {
         Self::Nest(error)
     }
 }

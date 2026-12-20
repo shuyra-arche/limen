@@ -1,7 +1,7 @@
 //! Compare the public construction paths with the source and subject rules
 //! independently, including exact-generation and cross-scope collisions.
 use super::*;
-use crate::basis::{nest::NestId, unit::room_units};
+use crate::basis::{mapping::NestId, unit::room_units};
 use crate::utils::identity::treaty::{Key, Slot};
 use std::{boxed::Box, vec::Vec};
 

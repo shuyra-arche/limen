@@ -110,7 +110,7 @@ pub(in crate::basis::hold) struct Source {
     pub(super) origin: RootRef,
     pub(super) issue: IssueId,
     pub(super) decisions: ContentIndex,
-    pub(super) span: Option<crate::basis::nest::SpanId>,
+    pub(super) span: Option<crate::basis::mapping::SpanId>,
 }
 
 impl Source {

@@ -2,11 +2,11 @@
 use super::{Custody, RequesterSlot};
 
 use crate::basis::{
-    material::{Audience, Rights, grip},
-    nest::{
+    mapping::{
         CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, NestId, PierId, ProjectRequest,
         Qualification, State, ViewId, ViewPhase, ViewProgress, view::ProjectPosition,
     },
+    material::{Audience, Rights, grip},
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 use core::ops::ControlFlow;

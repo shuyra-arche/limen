@@ -10,15 +10,15 @@ use {
     crate::{
         basis::{
             hold::RecoveryWindow,
-            material::{
-                self, Rights, grip,
-                table::{CellPage, TableError},
-            },
-            nest::{
+            mapping::{
                 DeckId, DeckPermit, Error, Progress, ProjectRequest, ProtectCompletion, ProtectId,
                 ProtectRequest, Qualification, RecoveryAttempt, RecoveryDecision, RecoveryInput,
                 SpanId, ViewId, ViewPhase, ViewProgress,
                 view::{EffectPosition, VIEW_PINS, VIEW_TURNS},
+            },
+            material::{
+                self, Rights, grip,
+                table::{CellPage, TableError},
             },
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },

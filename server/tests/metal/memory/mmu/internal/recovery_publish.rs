@@ -1,6 +1,6 @@
 //! Two independent original requests share the same exact Resident page.
 use super::*;
-use limen_server::basis::nest::{
+use limen_server::basis::mapping::{
     self, DeckPermit, NestReserve, NestStorage, RecoveryAddress, RecoveryDecision as Decision,
     RecoveryInput, delivery,
 };
@@ -11,7 +11,7 @@ pub(super) fn check(
     nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
-    #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
+    #[cfg(target_arch = "riscv64")] peer: (mapping::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
     source: &hold::RecoveryWindow,
     flat: &Flat,
@@ -69,7 +69,7 @@ pub(super) fn check(
                 pager,
                 Fast,
             ),
-            Err(nest::Error::Scope)
+            Err(mapping::Error::Scope)
         ));
     }
     limen_server::verification::check_delivery(owner, terms, pager, reserve, delivery_supplies);
@@ -203,7 +203,7 @@ pub(super) fn check(
 fn check_user_retry(
     nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
-    peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
+    peer: (mapping::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve_supply: &'static PendPool<NestReserve>,
     source: &hold::RecoveryWindow,
     flat: &Flat,
@@ -337,7 +337,7 @@ fn check_user_publication(
     nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
-    peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
+    peer: (mapping::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve_supply: &'static PendPool<NestReserve>,
     source: &hold::RecoveryWindow,
     flat: &Flat,
@@ -389,7 +389,7 @@ fn check_user_publication(
             peer.1,
             Fast
         ),
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     let original = nest.request_recovery(terms, pager, Fast).unwrap();
     let prepare = |slot| RecoveryInput {
@@ -464,7 +464,7 @@ fn check_publication(
     nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
-    #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
+    #[cfg(target_arch = "riscv64")] peer: (mapping::DeckId, pend::HoldingAccess<DeckPermit>),
     flat: &Flat,
     held: HeldAt,
     publication: Publication,
@@ -485,7 +485,7 @@ fn check_publication(
     let to_cancel = nest.request_recovery(terms, pager, Fast).unwrap();
     assert_eq!(
         nest.request_recovery(terms, pager, Fast),
-        Err(nest::Error::Capacity)
+        Err(mapping::Error::Capacity)
     );
     assert_eq!(
         nest.cancel_recovery(to_cancel, Fast),
@@ -495,7 +495,7 @@ fn check_publication(
         .unwrap();
     let retry = nest.retry_recovery(first, Fast).unwrap();
     assert_ne!(retry, first);
-    assert_eq!(nest.recovery_decision(first), Err(nest::Error::Gone));
+    assert_eq!(nest.recovery_decision(first), Err(mapping::Error::Gone));
     let qualification = owner.qualification().id();
     let prepare = |slot| {
         flat.select_recoverable_shared(
@@ -532,7 +532,7 @@ fn check_publication(
     );
     assert_eq!(
         unsafe { owner.publish_recovery(retry, stale, &INPUT, pager, Fast) },
-        Err(nest::Error::Conflict)
+        Err(mapping::Error::Conflict)
     );
     assert!(!nest.recovery_ready(retry, Fast).unwrap());
     assert_eq!(
@@ -558,7 +558,11 @@ fn check_publication(
                     &select,
                     grants.peer,
                     bytes,
-                    material::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
+                    material::grip::Spec::for_admitted(
+                        deck,
+                        owner.qualification().id(),
+                        Rights::READ,
+                    ),
                     &PEER_INPUT,
                     Fast,
                 )
@@ -567,7 +571,7 @@ fn check_publication(
         };
         assert_eq!(
             remote::publish(deck, peer_attempt, peer_input, &PEER_INPUT, pager),
-            Err(nest::Error::Scope)
+            Err(mapping::Error::Scope)
         );
         assert_eq!(PEER_INPUT.observe(), Ok(Some(peer_input.access)));
         assert_eq!(nest.recovery_decision(peer_attempt), Ok(Decision::Waiting));
@@ -580,7 +584,7 @@ fn check_publication(
         };
         assert_eq!(
             remote::publish(deck, peer_attempt, wrong_version, &PEER_INPUT, peer_permit),
-            Err(nest::Error::Conflict)
+            Err(mapping::Error::Conflict)
         );
         assert_eq!(PEER_INPUT.observe(), Ok(Some(peer_input.access)));
         assert_eq!(nest.recovery_decision(peer_attempt), Ok(Decision::Waiting));
@@ -657,7 +661,7 @@ fn check_publication(
             pager,
             deck_supply,
             &CONSUMER,
-            nest::DeckRights::only(nest::DeckOperation::Recover),
+            mapping::DeckRights::only(mapping::DeckOperation::Recover),
             Fast,
         )
         .unwrap();
@@ -714,7 +718,7 @@ fn check_publication(
             },
         )
         .unwrap();
-        assert_eq!(nest.recovery_decision(attempt), Err(nest::Error::Gone));
+        assert_eq!(nest.recovery_decision(attempt), Err(mapping::Error::Gone));
     }
     #[cfg(target_arch = "riscv64")]
     {
@@ -732,7 +736,11 @@ fn check_publication(
                     &select,
                     grants.peer,
                     bytes,
-                    material::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ),
+                    material::grip::Spec::for_admitted(
+                        deck,
+                        owner.qualification().id(),
+                        Rights::READ,
+                    ),
                     &FIRST_ON_PEER,
                     Fast,
                 )

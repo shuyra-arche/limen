@@ -59,7 +59,7 @@ impl Default for Destination {
 #[derive(Debug)]
 pub enum Error {
     Cage(crate::basis::cage::Error),
-    Nest(crate::basis::nest::Error),
+    Nest(crate::basis::mapping::Error),
     Pend(crate::basis::pend::Error),
     Unit(crate::basis::unit::Error),
     Permit(crate::basis::unit::PermitError),
@@ -436,7 +436,7 @@ impl Loaded {
         self.id
     }
 
-    pub fn nest(&self) -> crate::basis::nest::NestId {
+    pub fn nest(&self) -> crate::basis::mapping::NestId {
         self.root.custody.id()
     }
 

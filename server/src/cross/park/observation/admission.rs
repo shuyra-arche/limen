@@ -7,8 +7,8 @@ use super::{
 use crate::{
     basis::{
         copy::{Permit, QueueId},
+        mapping::{DeckOperation, DeckPermit, view::ViewAdmission},
         material::CareObservation,
-        nest::{DeckOperation, DeckPermit, view::ViewAdmission},
         pend::{HoldingAccess, PreparedUse, ShutPermit, UseTarget},
         sign::{SignPermit, WaitOutcome},
         unit::{UnitId, UnitPermit, UnitRights},

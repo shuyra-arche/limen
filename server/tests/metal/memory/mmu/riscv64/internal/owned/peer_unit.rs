@@ -11,7 +11,7 @@ use core::{
 use guest::execution::Resident;
 use {
     limen_server::{
-        basis::{nest::DeckPermit, pend::HoldingAccess, unit::End},
+        basis::{mapping::DeckPermit, pend::HoldingAccess, unit::End},
         cross::{
             admission,
             continuation::{Current, ending},
@@ -120,7 +120,7 @@ fn high_permissions() {
         unsafe { (HIGH_BASE as *const u64).read_volatile() },
         0x0000_8067_0250_0513
     );
-    unsafe { super::mapping::image::expect_fetch_fault(HIGH_BASE as u64) };
+    unsafe { super::mapping_tests::image::expect_fetch_fault(HIGH_BASE as u64) };
 }
 
 #[unsafe(naked)]
@@ -523,12 +523,12 @@ fn publish_home(
     use limen_server::{
         basis::{
             cage::ObjectRoots,
-            nest::{LinkStorage, NestClose, NestDestination},
+            mapping::{LinkStorage, NestClose, NestDestination},
         },
         cross::custody::internal::{Effects, Source},
     };
     static HOME: CageStorage = CageStorage::new();
-    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
     static SOURCE: Source = Source::new(&QUALIFICATION);
     static HOLDING: HoldingSlot<DeckPermit> = HoldingSlot::new();
     static CLOSE: DeckClose = DeckClose::new();
@@ -1345,11 +1345,11 @@ fn drive(execution: &'static Resident, kernel: &mut Predecessor<'_, '_, '_>, run
                 let original = home.execution_binding();
                 assert!(matches!(
                     unsafe { home.bind_successor(binding, original, founding) },
-                    Err(nest::Error::Scope)
+                    Err(mapping::Error::Scope)
                 ));
                 assert!(matches!(
                     unsafe { home.bind_successor(original, original, founding) },
-                    Err(nest::Error::Scope)
+                    Err(mapping::Error::Scope)
                 ));
                 assert_eq!(Context::current(), Some(kernel_satp));
                 unsafe { home.bind_successor(original, binding, founding) }.unwrap()
@@ -1411,7 +1411,7 @@ fn drive(execution: &'static Resident, kernel: &mut Predecessor<'_, '_, '_>, run
         closing.close();
         assert_eq!(
             withdrawn.enter(execution.terminal),
-            Err(occupancy::Error::Nest(nest::Error::Shut))
+            Err(occupancy::Error::Nest(mapping::Error::Shut))
         );
     }
     let mut withdrawn = match withdrawn.finish() {
@@ -1485,7 +1485,7 @@ fn drive(execution: &'static Resident, kernel: &mut Predecessor<'_, '_, '_>, run
     assert_eq!(set.pending_leave(), Ok(None));
     assert!(matches!(
         kernel.prepare(execution, offered),
-        Err(occupancy::Error::Nest(nest::Error::Shut))
+        Err(occupancy::Error::Nest(mapping::Error::Shut))
     ));
     YIELDED.store(1, Release);
 

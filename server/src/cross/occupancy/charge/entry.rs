@@ -592,7 +592,7 @@ pub unsafe fn enter_funded_peer<const N: usize>(
     let attempted = unsafe { installation.install() }
         .map_err(|reason| {
             Error::from(super::super::Error::from(
-                crate::basis::nest::Error::Switch(reason),
+                crate::basis::mapping::Error::Switch(reason),
             ))
         })
         .and_then(|()| {

@@ -1,13 +1,13 @@
 //! Common ordinary RAM Memo lifecycle through a real installed local Nest.
 #[path = "../../../../basis/ordinary_ram/authority.rs"]
 mod cell_authority;
-#[path = "../../../../basis/nest/deck_authority.rs"]
+#[path = "../../../../basis/mapping/deck_authority.rs"]
 pub(crate) mod deck_authority;
 #[path = "../../../../basis/hold/native_authority.rs"]
 mod flat_authority;
 #[path = "../../../../basis/hold/native_destination.rs"]
 mod flat_home;
-#[path = "../../../../basis/nest/reserve_authority.rs"]
+#[path = "../../../../basis/mapping/reserve_authority.rs"]
 pub(crate) mod reserve_authority;
 use limen_server::cross::custody::internal::Custody;
 
@@ -31,9 +31,22 @@ use {
             cage::{
                 self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
             },
-            cell::{CellId}, material::{self, CareId, CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Rights, grip, table::{CellPage, TableError}},
-            care::{CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice, CareZero}, hold::{self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase as FlatPhase, SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage},
-            nest::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress},
+            care::{
+                CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId,
+                CareRequestState, CareResult, CareSlice, CareZero,
+            },
+            cell::CellId,
+            hold::{
+                self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight,
+                FlatStorage, HeldAt, Phase as FlatPhase, SlotOperation, SlotRequest, SlotRequestId,
+                SlotResult, SlotStorage,
+            },
+            mapping::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress},
+            material::{
+                self, CareId, CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
+                Rights, grip,
+                table::{CellPage, TableError},
+            },
             pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
         utils::{
@@ -301,7 +314,7 @@ unsafe fn publish_shared(
 #[inline(never)]
 unsafe fn check_denied_audience(
     owner: &mut Custody<'_, '_>,
-    span: nest::SpanId,
+    span: mapping::SpanId,
     virtual_address: InternalAddress,
     authority: HoldingAccess<CellPermit>,
     bytes: ByteRange,
@@ -311,7 +324,7 @@ unsafe fn check_denied_audience(
     // A valid physical grant for the other Deck cannot reach it.
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) },
-        Err(nest::Error::Cell(material::Error::Scope))
+        Err(mapping::Error::Cell(material::Error::Scope))
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
     owner.cancel_preparation(Fast).unwrap();
@@ -336,9 +349,9 @@ unsafe fn check_denied_audience(
 #[inline(never)]
 pub(super) unsafe fn check(
     owner: &mut Custody<'_, '_>,
-    nest: &'static nest::NestStorage,
-    pager: limen_server::basis::pend::HoldingAccess<nest::DeckPermit>,
-    other_deck: Option<nest::DeckId>,
+    nest: &'static mapping::NestStorage,
+    pager: limen_server::basis::pend::HoldingAccess<mapping::DeckPermit>,
+    other_deck: Option<mapping::DeckId>,
     allowance: &Allowance,
     physical: PhysicalRange,
     staging: PhysicalRange,
@@ -346,10 +359,10 @@ pub(super) unsafe fn check(
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-    #[cfg(not(target_arch = "riscv64"))] deck_supply: &'static PendPool<nest::DeckPermit>,
+    #[cfg(not(target_arch = "riscv64"))] deck_supply: &'static PendPool<mapping::DeckPermit>,
     #[cfg(not(target_arch = "riscv64"))] delivery_supplies: (
-        &'static PendPool<nest::delivery::Push>,
-        &'static PendPool<nest::delivery::Pull>,
+        &'static PendPool<mapping::delivery::Push>,
+        &'static PendPool<mapping::delivery::Pull>,
     ),
     address: u64,
     roots: &[Table],
@@ -466,7 +479,7 @@ pub(super) unsafe fn check(
 #[inline(never)]
 unsafe fn check_translations(
     owner: &mut Custody<'_, '_>,
-    other_deck: Option<nest::DeckId>,
+    other_deck: Option<mapping::DeckId>,
     allowance: &Allowance,
     physical: PhysicalRange,
     address: u64,
@@ -567,11 +580,14 @@ unsafe fn check_translations(
         .unwrap();
     assert_eq!(
         owner.missing_table(None, InternalAddress::new(address), Fast),
-        Err(nest::Error::Conflict)
+        Err(mapping::Error::Conflict)
     );
     let other = other_deck.map(|deck| {
-        let request =
-            material::grip::Spec::for_admitted(deck, owner.qualification().id(), Rights::READ_WRITE);
+        let request = material::grip::Spec::for_admitted(
+            deck,
+            owner.qualification().id(),
+            Rights::READ_WRITE,
+        );
         object
             .issue_access(
                 RootSupply::new(supply, &TRANSLATION_OTHER),
@@ -598,7 +614,11 @@ unsafe fn check_translations(
         .prepare(
             authority,
             bytes,
-            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(
+                owner.deck(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             Fast,
         )
         .unwrap();
@@ -621,7 +641,7 @@ unsafe fn check_translations(
     );
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) },
-        Err(nest::Error::Table(TableError::Scope))
+        Err(mapping::Error::Table(TableError::Scope))
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
     assert_eq!(
@@ -633,7 +653,7 @@ unsafe fn check_translations(
                 Fast,
             )
         },
-        Err(nest::Error::Table(TableError::Layout))
+        Err(mapping::Error::Table(TableError::Layout))
     );
     if roots.len() == 2 {
         assert_eq!(
@@ -645,7 +665,7 @@ unsafe fn check_translations(
                     Fast,
                 )
             },
-            Err(nest::Error::Table(TableError::Layout))
+            Err(mapping::Error::Table(TableError::Layout))
         );
         assert_eq!(
             unsafe {
@@ -656,7 +676,7 @@ unsafe fn check_translations(
                     Fast,
                 )
             },
-            Err(nest::Error::Table(TableError::Scope))
+            Err(mapping::Error::Table(TableError::Scope))
         );
     }
 
@@ -677,7 +697,7 @@ unsafe fn check_translations(
                 Fast,
             )
         },
-        Err(nest::Error::Table(TableError::Layout))
+        Err(mapping::Error::Table(TableError::Layout))
     );
     for &(root, id) in roots {
         assert!(read_private(root, id, 0, Fast).is_ok());
@@ -710,7 +730,7 @@ unsafe fn check_translations(
                 Fast,
             )
         },
-        Err(nest::Error::Table(TableError::Layout))
+        Err(mapping::Error::Table(TableError::Layout))
     );
     assert_eq!(parent.unlink_child(parent_id, wrong, Fast), Ok(child_id));
     parent
@@ -728,7 +748,7 @@ unsafe fn check_translations(
                 Fast,
             )
         },
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
     metal::boot::treaty::write("BEGIN ordinary table supply\n");
@@ -746,12 +766,12 @@ unsafe fn check_translations(
     for address in [virtual_address, last_address] {
         assert_eq!(
             owner.missing_table(None, address, Fast),
-            Err(nest::Error::Table(TableError::State))
+            Err(mapping::Error::Table(TableError::State))
         );
     }
     assert_eq!(
         unsafe { owner.map(None, virtual_address, &FIRST_ACCESS, first, Fast,) },
-        Err(nest::Error::Table(TableError::State))
+        Err(mapping::Error::Table(TableError::State))
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
     for &(root, id) in roots {
@@ -780,7 +800,7 @@ unsafe fn check_translations(
                 Fast,
             )
         },
-        Err(nest::Error::Table(TableError::Occupied))
+        Err(mapping::Error::Table(TableError::Occupied))
     );
     let first = match other_deck {
         Some(_) => unsafe {
@@ -813,11 +833,11 @@ unsafe fn check_translations(
     );
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &SECOND_ACCESS, second, Fast) },
-        Err(nest::Error::Conflict)
+        Err(mapping::Error::Conflict)
     );
     assert_eq!(
         unsafe { owner.map(span, other_address, &SECOND_ACCESS, second, Fast) },
-        Err(nest::Error::Capacity)
+        Err(mapping::Error::Capacity)
     );
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(second)));
 
@@ -834,11 +854,11 @@ unsafe fn check_translations(
     assert_eq!(load(address), 0);
     assert_eq!(
         unsafe { owner.begin_prune(virtual_address, Fast) },
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     assert_eq!(
         owner.nest().unproject(first_view, accepted.revision() + 1),
-        Err(nest::Error::State)
+        Err(mapping::Error::State)
     );
     assert_eq!(owner.nest().observe_view(first_view), Ok(accepted));
     owner
@@ -851,7 +871,7 @@ unsafe fn check_translations(
     );
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &SECOND_ACCESS, second, Fast) },
-        Err(nest::Error::Conflict)
+        Err(mapping::Error::Conflict)
     );
     let mut cancelled = None;
     assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
@@ -867,7 +887,7 @@ unsafe fn check_translations(
     );
     assert_eq!(
         owner.nest().observe_view(first_view),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     let first = FIRST_ACCESS
         .prepare(
@@ -897,7 +917,7 @@ unsafe fn check_translations(
     assert_ne!(projected_view.consumer(), first_view.consumer());
     assert_eq!(
         owner.nest().unproject(first_view, accepted.revision()),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert_eq!(load(address), 0);
     assert_eq!(load(address + PAGE), 0);
@@ -924,11 +944,11 @@ unsafe fn check_translations(
             None,
             Fast
         ),
-        Err(nest::Error::State)
+        Err(mapping::Error::State)
     );
     // The observer may predate an applied change. Its attachment revision
     // must survive even though the settled revision is then different.
-    static HISTORY: nest::ViewRetirement = nest::ViewRetirement::new();
+    static HISTORY: mapping::ViewRetirement = mapping::ViewRetirement::new();
     owner
         .nest()
         .observe_view_retirement(projected_view, before.revision(), &HISTORY, Fast)
@@ -945,7 +965,7 @@ unsafe fn check_translations(
     assert_eq!(pending.access(), before.access());
     assert_eq!(
         owner.begin_protect(projected_view, before.revision(), Rights::READ, None, Fast),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
@@ -962,12 +982,12 @@ unsafe fn check_translations(
     assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &SECOND_ACCESS, second, Fast) },
-        Err(nest::Error::Conflict)
+        Err(mapping::Error::Conflict)
     );
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(second)));
     assert_eq!(
         unsafe { owner.begin_prune(virtual_address, Fast) },
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
@@ -1050,7 +1070,7 @@ unsafe fn check_translations(
     );
     assert_eq!(
         owner.nest().observe_view(projected_view),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
 
     let applied = HISTORY.observe(projected_view).unwrap().unwrap();
@@ -1105,7 +1125,7 @@ unsafe fn check_translations(
         .nest()
         .observe_view_retirement(projected_view, old.revision(), &HISTORY, Fast)
         .unwrap();
-    assert_eq!(HISTORY.acknowledge(applied), Err(nest::Error::Gone));
+    assert_eq!(HISTORY.acknowledge(applied), Err(mapping::Error::Gone));
     assert_eq!(
         owner.begin_protect(projected_view, old.revision(), Rights::READ, None, Fast),
         Ok(old.revision() + 1)
@@ -1141,7 +1161,7 @@ unsafe fn check_translations(
     );
     assert_eq!(
         owner.nest().observe_view(projected_view),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert_eq!(unsafe { descriptor(left, address) }, 0);
     assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
@@ -1157,13 +1177,13 @@ unsafe fn check_translations(
     let replacement =
         unsafe { owner.map(span, virtual_address, &SECOND_ACCESS, second, Fast) }.unwrap();
     assert_ne!(mapped_view, replacement);
-    assert_eq!(HISTORY.observe(replacement), Err(nest::Error::Gone));
-    assert_eq!(HISTORY.acknowledge(applied), Err(nest::Error::Gone));
+    assert_eq!(HISTORY.observe(replacement), Err(mapping::Error::Gone));
+    assert_eq!(HISTORY.acknowledge(applied), Err(mapping::Error::Gone));
     assert_eq!(HISTORY.observe(projected_view), Ok(Some(withdrawn)));
     HISTORY.acknowledge(withdrawn).unwrap();
     assert_eq!(
         owner.nest().begin_unmap(mapped_view.memo()),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert_eq!(
         unsafe { owner.advance_view(replacement, Fast) },
@@ -1213,7 +1233,9 @@ unsafe fn check_translations(
             Some((&FIRST_ACCESS, late)),
             Fast,
         ),
-        Err(nest::Error::Cell(material::Error::Pend(pend::Error::Revoked)))
+        Err(mapping::Error::Cell(material::Error::Pend(
+            pend::Error::Revoked
+        )))
     );
     assert_eq!(owner.nest().observe_view(projected_view), Ok(before));
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
@@ -1235,7 +1257,7 @@ unsafe fn check_translations(
             Some((&FIRST_ACCESS, late)),
             Fast,
         ),
-        Err(nest::Error::Pend(pend::Error::Revoked)),
+        Err(mapping::Error::Pend(pend::Error::Revoked)),
     );
     assert_eq!(before.phase(), ViewPhase::Active);
     assert_eq!(owner.nest().observe_view(projected_view), Ok(before));
@@ -1283,7 +1305,7 @@ unsafe fn check_translations(
     metal::boot::treaty::write(
         "PASS pend-revoke ancestor=1 span-handoff=1 mapping-handoff=1 retained=1\n",
     );
-    assert_eq!(owner.finish_release_span(span), Err(nest::Error::Busy));
+    assert_eq!(owner.finish_release_span(span), Err(mapping::Error::Busy));
     // Shutting keeps the reservation in the interval index until even the
     // last Removing projection has actually returned its access.
     assert_eq!(
@@ -1296,10 +1318,10 @@ unsafe fn check_translations(
     );
     assert_eq!(
         unsafe { owner.map(span, other_address, &FIRST_ACCESS, late, Fast) },
-        Err(nest::Error::Shut)
+        Err(mapping::Error::Shut)
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
-    assert_eq!(owner.finish_release_span(span), Err(nest::Error::Busy));
+    assert_eq!(owner.finish_release_span(span), Err(mapping::Error::Busy));
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
         Ok(ViewProgress::Removed)
@@ -1332,7 +1354,9 @@ unsafe fn check_translations(
     assert_ne!(next_span, span);
     assert_eq!(
         unsafe { owner.map(next_span, virtual_address, &FIRST_ACCESS, late, Fast) },
-        Err(nest::Error::Cell(material::Error::Pend(pend::Error::Revoked)))
+        Err(mapping::Error::Cell(material::Error::Pend(
+            pend::Error::Revoked
+        )))
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
     // The rejected accept must also have released the actual leaf claim.
@@ -1360,7 +1384,7 @@ unsafe fn check_translations(
 #[inline(never)]
 unsafe fn retire_translation(
     owner: &mut Custody<'_, '_>,
-    next_span: nest::SpanId,
+    next_span: mapping::SpanId,
     home: &CageOwner,
     object: &Published<CellObject>,
     cell: CellId,
@@ -1507,7 +1531,7 @@ unsafe fn check_cell_closure(
     let at = InternalAddress::new(address);
     assert_eq!(
         unsafe { owner.map(None, at, &FIRST_ACCESS, read, Fast) },
-        Err(nest::Error::Conflict),
+        Err(mapping::Error::Conflict),
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(read)));
     owner.nest().begin_release_span(reserved).unwrap();
@@ -1515,7 +1539,7 @@ unsafe fn check_cell_closure(
     let mapped_view = unsafe { owner.map(None, at, &FIRST_ACCESS, read, Fast) }.unwrap();
     assert_eq!(
         owner.reserve_span(limen_server::basis::nest::logical_range(interval)),
-        Err(nest::Error::Conflict)
+        Err(mapping::Error::Conflict)
     );
     assert_eq!(
         owner.nest().observe_view(mapped_view).unwrap().placement,
@@ -1878,7 +1902,11 @@ unsafe fn check_cell_closure(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(
+                owner.deck(),
+                owner.qualification().id(),
+                Rights::READ
+            ),
             Fast
         ),
         Err(material::Error::Shut)
@@ -1915,7 +1943,7 @@ unsafe fn check_cell_closure(
                 .nest()
                 .locate(owner.id())
                 .accept_closed_access(&mut cursor, found, other, Fast),
-            Err(nest::Error::Cell(material::Error::Scope))
+            Err(mapping::Error::Cell(material::Error::Scope))
         );
         assert_eq!(cursor.advance(Fast), Ok(discovery));
         owner
@@ -1951,7 +1979,7 @@ unsafe fn check_cell_closure(
     );
     assert_eq!(
         owner.nest().observe_view(projected_view),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert_eq!(unsafe { descriptor(tables[0], address) }, 0);
     assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
@@ -2187,7 +2215,11 @@ unsafe fn check_maintenance(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(
+                owner.deck(),
+                owner.qualification().id(),
+                Rights::READ
+            ),
             Fast
         ),
         Err(material::Error::Shut)
@@ -2200,7 +2232,7 @@ unsafe fn check_maintenance(
             Some((&SECOND_ACCESS, write)),
             Fast,
         ),
-        Err(nest::Error::Cell(material::Error::Shut))
+        Err(mapping::Error::Cell(material::Error::Shut))
     );
     assert_eq!(owner.nest().observe_view(projected_view), Ok(original));
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(write)));
@@ -2263,7 +2295,7 @@ unsafe fn check_maintenance(
     // still belongs to this retiring standalone Memo.
     assert_eq!(
         owner.reserve_span(original.range),
-        Err(nest::Error::Conflict)
+        Err(mapping::Error::Conflict)
     );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
@@ -2271,7 +2303,7 @@ unsafe fn check_maintenance(
     );
     assert_eq!(
         owner.nest().observe_view(projected_view),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert_eq!(unsafe { descriptor(tables[0], address.get()) }, 0);
     assert_eq!(unsafe { descriptor(tables[1], last) }, 0);
@@ -2325,7 +2357,11 @@ unsafe fn check_maintenance(
         .prepare(
             authority,
             bytes,
-            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(
+                owner.deck(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             Fast,
         )
         .unwrap();
@@ -2716,7 +2752,8 @@ unsafe fn check_effects(
         Ok(CarePhase::Quiescent { after: None })
     );
 
-    let canceled = copy.prepare(flat, source, staging_flat, destination, Fast)
+    let canceled = copy
+        .prepare(flat, source, staging_flat, destination, Fast)
         .unwrap();
     assert_eq!(unsafe { copy.copy(canceled) }, Err(hold::Error::Conflict));
     let CareReceiver::Copy(recovered) = flat
@@ -2725,7 +2762,8 @@ unsafe fn check_effects(
     else {
         panic!("original prepared copy receiver must remain discoverable");
     };
-    recovered.cancel(flat, staging_flat, canceled, Fast)
+    recovered
+        .cancel(flat, staging_flat, canceled, Fast)
         .unwrap();
     assert_eq!(copy.observe(), Ok(None));
     assert_eq!(copy.receipt(canceled), Ok(Some(CareOutcome::Cancelled)));
@@ -2745,17 +2783,30 @@ unsafe fn check_effects(
         })
     );
 
-    let saved = copy.prepare(flat, source, staging_flat, destination, Fast)
+    let saved = copy
+        .prepare(flat, source, staging_flat, destination, Fast)
         .unwrap();
     assert_ne!(saved[0], canceled[0]);
     assert_ne!(saved[1], canceled[1]);
     assert_eq!(copy.observe(), Ok(Some(saved)));
     assert_eq!(copy.acknowledge(canceled), Err(hold::Error::Scope));
     assert_eq!(
-        copy.accept(flat, staging_flat, [saved[1], saved[0]], [source.control, destination.control], Fast),
+        copy.accept(
+            flat,
+            staging_flat,
+            [saved[1], saved[0]],
+            [source.control, destination.control],
+            Fast
+        ),
         Err(hold::Error::Scope)
     );
-    copy.accept(flat, staging_flat, saved, [source.control, destination.control], Fast)
+    copy.accept(
+        flat,
+        staging_flat,
+        saved,
+        [source.control, destination.control],
+        Fast,
+    )
     .unwrap();
     assert_eq!(
         copy.finish(flat, staging_flat, saved, Fast),
@@ -2802,8 +2853,7 @@ unsafe fn check_effects(
     };
     unsafe { recovered.copy(saved) }.unwrap();
     unsafe { recovered.copy(saved) }.unwrap();
-    recovered.finish(flat, staging_flat, saved, Fast)
-        .unwrap();
+    recovered.finish(flat, staging_flat, saved, Fast).unwrap();
     assert_eq!(copy.observe(), Ok(None));
     assert_eq!(copy.receipt(saved), Ok(Some(CareOutcome::Completed)));
     copy.acknowledge(saved).unwrap();
@@ -2846,10 +2896,14 @@ unsafe fn check_effects(
         ..source
     };
     assert_eq!(
-        zero.prepare(flat, CareSlice {
+        zero.prepare(
+            flat,
+            CareSlice {
                 range: bytes,
                 ..zero_slice
-            }, Fast),
+            },
+            Fast
+        ),
         Err(hold::Error::Cell(material::Error::Scope))
     );
     let cleared = zero.prepare(flat, zero_slice, Fast).unwrap();
@@ -2899,13 +2953,19 @@ unsafe fn check_effects(
     source.range = restore_range;
     source.authority = restore_authority;
     destination.authority = read_authority;
-    let restored = copy.prepare(staging_flat, destination, flat, source, Fast)
+    let restored = copy
+        .prepare(staging_flat, destination, flat, source, Fast)
         .unwrap();
-    copy.accept(staging_flat, flat, restored, [destination.control, source.control], Fast)
-        .unwrap();
+    copy.accept(
+        staging_flat,
+        flat,
+        restored,
+        [destination.control, source.control],
+        Fast,
+    )
+    .unwrap();
     unsafe { copy.copy(restored) }.unwrap();
-    copy.finish(staging_flat, flat, restored, Fast)
-        .unwrap();
+    copy.finish(staging_flat, flat, restored, Fast).unwrap();
     assert_eq!(copy.receipt(restored), Ok(Some(CareOutcome::Completed)));
     copy.acknowledge(restored).unwrap();
     assert_eq!(
@@ -3210,7 +3270,7 @@ unsafe fn check_expansion(
             None,
             Fast
         ),
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     assert_eq!(
         owner.begin_protect(
@@ -3220,7 +3280,7 @@ unsafe fn check_expansion(
             Some((&SECOND_ACCESS, second)),
             Fast,
         ),
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(second)));
     SECOND_ACCESS.cancel(second, Fast).unwrap();
@@ -3246,7 +3306,7 @@ unsafe fn check_expansion(
             Some((&SECOND_ACCESS, wrong)),
             Fast,
         ),
-        Err(nest::Error::Cell(material::Error::Scope))
+        Err(mapping::Error::Cell(material::Error::Scope))
     );
     assert_eq!(owner.nest().observe_view(projected_view), Ok(before));
     SECOND_ACCESS.cancel(wrong, Fast).unwrap();
@@ -3263,7 +3323,7 @@ unsafe fn check_expansion(
             Fast,
         )
         .unwrap();
-    static RESULT: nest::ProtectCompletion = nest::ProtectCompletion::new();
+    static RESULT: mapping::ProtectCompletion = mapping::ProtectCompletion::new();
     let ticket = owner
         .begin_protect_observed(
             projected_view,
@@ -3313,7 +3373,7 @@ unsafe fn check_expansion(
             assert_eq!(unsafe { descriptor(tables[1], address + 4096) }, 0);
         }
     }
-    let applied = nest::ProtectOutcome::Applied(ticket);
+    let applied = mapping::ProtectOutcome::Applied(ticket);
     assert_eq!(RESULT.observe(ticket), Ok(Some(applied)));
     RESULT.acknowledge(applied).unwrap();
     let after = owner.nest().observe_view(projected_view).unwrap();
@@ -3329,7 +3389,11 @@ unsafe fn check_expansion(
         .prepare(
             authority,
             bytes,
-            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(
+                owner.deck(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             Fast,
         )
         .unwrap();
@@ -3338,7 +3402,11 @@ unsafe fn check_expansion(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
+            material::grip::Spec::for_admitted(
+                owner.deck(),
+                owner.qualification().id(),
+                Rights::READ
+            ),
             Fast
         ),
         Err(material::Error::Capacity)
@@ -3352,13 +3420,13 @@ unsafe fn check_expansion_retirement(
     cell: CellId,
     authority: HoldingAccess<CellPermit>,
     bytes: ByteRange,
-    span: nest::SpanId,
+    span: mapping::SpanId,
     mut mapped_view: ViewId,
     tables: [Table; 2],
     address: u64,
 ) -> ViewId {
-    static VIEW: nest::ViewRetirement = nest::ViewRetirement::new();
-    static RECEIPT: nest::MemoRetirement = nest::MemoRetirement::new();
+    static VIEW: mapping::ViewRetirement = mapping::ViewRetirement::new();
+    static RECEIPT: mapping::MemoRetirement = mapping::MemoRetirement::new();
     let mut retired = None;
     let mut earlier = None;
     for steps in [1, 3] {
@@ -3376,7 +3444,7 @@ unsafe fn check_expansion_retirement(
             .unwrap();
         assert_eq!(VIEW.observe(projected_view), Ok(None));
         if let Some(earlier) = earlier {
-            assert_eq!(RECEIPT.acknowledge(earlier), Err(nest::Error::Gone));
+            assert_eq!(RECEIPT.acknowledge(earlier), Err(mapping::Error::Gone));
         }
         let target = FIRST_ACCESS
             .prepare(
@@ -3390,7 +3458,7 @@ unsafe fn check_expansion_retirement(
                 Fast,
             )
             .unwrap();
-        static RESULT: nest::ProtectCompletion = nest::ProtectCompletion::new();
+        static RESULT: mapping::ProtectCompletion = mapping::ProtectCompletion::new();
         let ticket = owner
             .begin_protect_observed(
                 projected_view,
@@ -3456,9 +3524,9 @@ unsafe fn check_expansion_retirement(
         );
         assert_eq!(
             owner.nest().observe_view(projected_view),
-            Err(nest::Error::Gone)
+            Err(mapping::Error::Gone)
         );
-        let result = nest::MemoRetired {
+        let result = mapping::MemoRetired {
             memo: original.memo(),
             placement: Some(span),
             range: before.range,
@@ -3520,14 +3588,17 @@ unsafe fn check_expansion_retirement(
         );
         assert_ne!(mapped_view, original);
         assert_eq!(RECEIPT.observe(original.memo()), Ok(Some(result)));
-        assert_eq!(RECEIPT.observe(mapped_view.memo()), Err(nest::Error::Gone));
+        assert_eq!(
+            RECEIPT.observe(mapped_view.memo()),
+            Err(mapping::Error::Gone)
+        );
         assert_eq!(VIEW.observe(projected_view), Ok(Some(view_result)));
-        assert_eq!(VIEW.observe(mapped_view), Err(nest::Error::Gone));
+        assert_eq!(VIEW.observe(mapped_view), Err(mapping::Error::Gone));
         RECEIPT.acknowledge(result).unwrap();
         assert_eq!(VIEW.observe(projected_view), Ok(Some(view_result)));
         VIEW.acknowledge(view_result).unwrap();
-        assert_eq!(RECEIPT.observe(original.memo()), Err(nest::Error::Gone));
-        let withdrawn = nest::ProtectOutcome::Withdrawn(ticket);
+        assert_eq!(RECEIPT.observe(original.memo()), Err(mapping::Error::Gone));
+        let withdrawn = mapping::ProtectOutcome::Withdrawn(ticket);
         assert_eq!(RESULT.observe(ticket), Ok(Some(withdrawn)));
         RESULT.acknowledge(withdrawn).unwrap();
         earlier = Some(result);
@@ -3576,11 +3647,11 @@ pub(super) unsafe fn check_pruning(
             assert_eq!(read_private(store, id, 0, Fast), Err(TableError::State));
             assert_eq!(
                 owner.missing_table(span, address, Fast),
-                Err(nest::Error::Table(TableError::State))
+                Err(mapping::Error::Table(TableError::State))
             );
             assert_eq!(
                 unsafe { owner.begin_prune(address, Fast) },
-                Err(nest::Error::Table(TableError::State))
+                Err(mapping::Error::Table(TableError::State))
             );
             let mut retired = None;
             assert_eq!(

@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        nest::{self, DeckId, RecoveryAttempt, RecoveryDecision, ViewId, view::ViewAdmission},
+        mapping::{self, DeckId, RecoveryAttempt, RecoveryDecision, ViewId, view::ViewAdmission},
         pend,
         sign::WaitOutcome,
     },
@@ -52,8 +52,8 @@ impl NestCondition {
             Ok(admission)
         }) {
             Ok(admission) => Ok(Some(admission)),
-            Err(nest::Error::Gone) => Ok(None),
-            Err(nest::Error::Pend(pend::Error::Receiver)) => Err(Error::Busy),
+            Err(mapping::Error::Gone) => Ok(None),
+            Err(mapping::Error::Pend(pend::Error::Receiver)) => Err(Error::Busy),
             Err(error) => Err(nest_error(error)),
         }
     }
@@ -68,7 +68,7 @@ impl NestCondition {
                 let admission = probe.ok_or(Error::Gone)?;
                 let binding = view.deck().locator();
                 match admission.accessible(binding, held, *revision) {
-                    Err(nest::Error::Shut) => return Ok(Some(WaitOutcome::SourceShut)),
+                    Err(mapping::Error::Shut) => return Ok(Some(WaitOutcome::SourceShut)),
                     result => result.map_err(nest_error)?,
                 }
             }
@@ -108,12 +108,12 @@ impl NestCondition {
     }
 }
 
-fn nest_error(error: nest::Error) -> Error {
+fn nest_error(error: mapping::Error) -> Error {
     match error {
-        nest::Error::Acquire(error) => error.into(),
-        nest::Error::Gone => Error::Gone,
-        nest::Error::Busy => Error::Busy,
-        nest::Error::Capacity => Error::Capacity,
+        mapping::Error::Acquire(error) => error.into(),
+        mapping::Error::Gone => Error::Gone,
+        mapping::Error::Busy => Error::Busy,
+        mapping::Error::Capacity => Error::Capacity,
         other => other.into(),
     }
 }

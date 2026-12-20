@@ -21,7 +21,7 @@ use metal::model::{ByteLength, PhysicalRange};
 use metal_platform::qemu::machine::ProcessorMasking;
 use {
     limen_server::{
-        basis::nest::{DeckPermit, NestClose},
+        basis::mapping::{DeckPermit, NestClose},
         entry::{
             boot::{self, Condition, Departure, Occupant, Retirement},
             hook,

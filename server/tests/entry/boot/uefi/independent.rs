@@ -7,14 +7,14 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
-use limen_server::basis::nest::ViewStorage;
-use limen_server::basis::nest::{DeckClose, DeckPublication};
+use limen_server::basis::mapping::ViewStorage;
+use limen_server::basis::mapping::{DeckClose, DeckPublication};
 use limen_server::cross::custody::internal::{DeckSlot, Progress as CpuProgress};
 use metal::model::{PhysicalAddress, PhysicalRange};
 use {
     limen_server::{
         basis::{
-            nest::{self, DeckStorage, MemoStorage, NestStorage, Progress, SpanStorage},
+            mapping::{self, DeckStorage, MemoStorage, NestStorage, Progress, SpanStorage},
             pend::{HoldingSlot, RootSupply},
         },
         entry::boot::{Boot, Retirement},
@@ -42,14 +42,14 @@ static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MEMOS: MemoStorage<1> = MemoStorage::new();
 static mut VIEWS: ViewStorage<1> = ViewStorage::new();
 static mut DECKS: DeckStorage<3> = DeckStorage::new();
-static GRANT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-static mut DECK_SUPPLY: pend_supply::Storage<nest::DeckPermit> = pend_supply::Storage::new();
+static GRANT: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
+static mut DECK_SUPPLY: pend_supply::Storage<mapping::DeckPermit> = pend_supply::Storage::new();
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static mut SLOT: MaybeUninit<DeckSlot> = MaybeUninit::uninit();
 
 struct Input {
     nest: &'static NestStorage,
-    id: nest::DeckId,
+    id: mapping::DeckId,
     address: u64,
     root: PhysicalAddress,
     source: &'static limen_server::cross::custody::internal::Source,
@@ -196,8 +196,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     unsafe { active.install() }.unwrap();
     let major_root = actual_root();
     assert_ne!(major_root, remote_root.get());
-    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<2> =
-        limen_server::basis::nest::LinkStorage::new();
+    static mut ASSOCIATIONS: limen_server::basis::mapping::LinkStorage<2> =
+        limen_server::basis::mapping::LinkStorage::new();
     let nest: &'static NestStorage = unsafe {
         (&mut *(&raw mut NEST)).write(
             NestStorage::new(
@@ -210,8 +210,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             .unwrap(),
         )
     };
-    static INITIAL: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static INITIAL: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
+    static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
     static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
         limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
     static mut EFFECTS: limen_server::cross::custody::internal::Effects<1> =
@@ -219,7 +219,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     use limen_server::basis::{
         cage::{CageStorage, ObjectRoots},
-        nest::{NestClose, NestDestination},
+        mapping::{NestClose, NestDestination},
     };
     static HOME: CageStorage = CageStorage::new();
     static mut ROOTS: ObjectRoots<16> = ObjectRoots::new();
@@ -295,7 +295,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             break;
         }
     }
-    assert_eq!(nest.observe_deck(id), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(id), Err(mapping::Error::Gone));
     assert_eq!(tree.allowance.balance(), Ok(primary_charge));
     assert_eq!(actual_root(), major_root);
     assert_eq!(unsafe { (address as *const u64).read_volatile() }, 303);

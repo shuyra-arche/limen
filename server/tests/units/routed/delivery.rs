@@ -9,7 +9,7 @@ use limen_server::{
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         copy::{self, Limits, Permit, Queue, QueueOwner, Rights},
-        nest::DeckPermit,
+        mapping::DeckPermit,
         pend::{
             BranchRevoker, HoldingAccess, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply,
             role::{Class, Issuer, Limit, Target},

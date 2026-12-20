@@ -4,11 +4,11 @@ use {
     crate::{
         basis::{
             hold::RecoveryWindow,
-            material::grip,
-            nest::{
+            mapping::{
                 DeckId, DeckPermit, Error, MemoId, RecoveryAttempt, RecoveryDecision,
                 RecoveryInput, SpanId, ViewId,
             },
+            material::grip,
             pend::{HoldingAccess, Registration},
         },
         utils::sync::treaty::{TurnAccess, TurnPlan},

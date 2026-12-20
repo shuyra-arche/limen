@@ -1,11 +1,11 @@
 //! Receive one original root together with its logical Deck publication.
 use super::{Custody, Material, RequesterProvider, RootSlot, native};
 use crate::basis::{
-    material::table::CellPage,
-    nest::{
+    mapping::{
         DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, NestId, NestStorage,
         Phase,
     },
+    material::table::CellPage,
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 use crate::cross::custody::{RootObservation, effect::EffectStorage, internal};

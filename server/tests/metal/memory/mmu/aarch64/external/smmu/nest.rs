@@ -1,11 +1,11 @@
 //! A Cell-backed Nest Context on the virt SMMUv3 and its original EDU stream.
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::basis::{material::table::CellPage, nest::Qualification};
+use limen_server::basis::{mapping::Qualification, material::table::CellPage};
 use metal::memory::access::treaty::command::CommandControl;
 use metal::memory::mmu::external::usage::controller::source::Route;
 use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 use {
-    limen_server::{basis::nest, cross::custody::external, entry::boot::Boot},
+    limen_server::{basis::mapping, cross::custody::external, entry::boot::Boot},
     metal::{
         boot::treaty as diagnostic, description::treaty::devicetree::Node,
         memory::access::treaty::register::RegisterWindow, pci::EcamBusMaster,
@@ -165,7 +165,7 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
             &boot,
             source,
             format,
-            Some(nest::Error::External(
+            Some(mapping::Error::External(
                 metal::memory::mmu::external::usage::Error::Provider(
                     smmu::Error::Unconfirmed as u32,
                 ),
@@ -208,7 +208,7 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
         assert!(source.detach_command().unwrap().drained());
         assert!(matches!(
             source.reclaim::<external::Provided<Provider<false>>>(),
-            Err(nest::Error::Scope)
+            Err(mapping::Error::Scope)
         ));
         let original = source
             .reclaim::<external::Provided<Provider<true>>>()
@@ -234,8 +234,10 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
     } else {
         use limen_server::cross::custody::external::{Provided, RootSlot};
         static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
-        static mut ROOT: RootSlot<limen_server::basis::material::table::CellPage, Controller<'static>> =
-            RootSlot::new();
+        static mut ROOT: RootSlot<
+            limen_server::basis::material::table::CellPage,
+            Controller<'static>,
+        > = RootSlot::new();
         let original = unsafe { (&mut *(&raw mut NATIVE)).write(controller) };
         let controller = Provided::new(original);
         let root_slot = unsafe { &mut *(&raw mut ROOT) };
@@ -283,7 +285,7 @@ fn admit<C: metal::memory::mmu::external::usage::controller::source::SourceProvi
     }
     .err()
     .unwrap();
-    assert_eq!(e, nest::Error::Scope);
+    assert_eq!(e, mapping::Error::Scope);
     unsafe {
         (&mut *(&raw mut SLOT)).write(
             external::RequesterSlot::admit(

@@ -4,7 +4,7 @@ use crate::cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers};
 use {
     crate::{
         basis::{
-            nest::{self, DeckId, RecoveryAddress, SpanId, SpanPhase},
+            mapping::{self, DeckId, RecoveryAddress, SpanId, SpanPhase},
             room::LeaveDestination,
             sign::{Sign, SignId},
             unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
@@ -42,7 +42,7 @@ pub(super) fn source_shut(
         .span_observation(span)
     {
         Ok(original) => Ok(original.phase == SpanPhase::Shutting),
-        Err(nest::Error::Gone) => Ok(true),
+        Err(mapping::Error::Gone) => Ok(true),
         Err(error) => Err(error.into()),
     }
 }
@@ -161,7 +161,7 @@ fn end_stopped(
                         deck: binding,
                         span,
                         address: limen_treaty::model::NestAddress::new(report.address.get()),
-                        access: nest::recovery::fault::access(report.cause),
+                        access: mapping::recovery::fault::access(report.cause),
                     };
                     let nest = held.access(binding.state()).expect("original Nest");
                     let (_, extent, _) = nest.checked_recovery_extent(terms)?;

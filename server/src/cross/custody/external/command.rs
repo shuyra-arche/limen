@@ -2,7 +2,7 @@
 use super::{Custody, RequesterAssociation, RequesterSlot};
 use crate::basis::material::Rights;
 use crate::basis::{
-    nest::{Error, Phase},
+    mapping::{Error, Phase},
     pend,
 };
 use crate::utils::identity::treaty::Outcome;

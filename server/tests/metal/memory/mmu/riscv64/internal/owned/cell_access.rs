@@ -2,7 +2,9 @@
 use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
-    material::{CellObject, CellPermit, CellReturn, Rights, derive_access, direct::ByteRequest, grip},
+    material::{
+        CellObject, CellPermit, CellReturn, Rights, derive_access, direct::ByteRequest, grip,
+    },
     pend::{PendId, PooledRecord},
 };
 use metal::model::ByteOffset;

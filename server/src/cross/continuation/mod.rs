@@ -101,7 +101,7 @@ pub enum ExecutionEntry {
 
 #[derive(Clone, Copy)]
 pub struct FundedPeerEntry {
-    pub(in crate::cross) home: crate::basis::nest::LinkId,
+    pub(in crate::cross) home: crate::basis::mapping::LinkId,
     pub(in crate::cross) body: FundedPeerBody,
     pub(in crate::cross) tail: core::time::Duration,
 }

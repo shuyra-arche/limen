@@ -7,7 +7,7 @@ pub(crate) mod view;
 
 use {
     crate::{
-        basis::nest::{DeckId, Error, NestLocator, NestStorage, Phase, State},
+        basis::mapping::{DeckId, Error, NestLocator, NestStorage, Phase, State},
         utils::identity::treaty::Slot,
     },
     metal::memory::mmu::table::TableId,
@@ -46,7 +46,7 @@ impl<P> Custody<P> {
     pub fn deck(&self) -> DeckId {
         self.deck
     }
-    pub fn id(&self) -> crate::basis::nest::NestId {
+    pub fn id(&self) -> crate::basis::mapping::NestId {
         self.deck.nest()
     }
     pub(crate) fn position(&self) -> Slot {
@@ -55,7 +55,7 @@ impl<P> Custody<P> {
     pub(crate) fn checked_deck<'s>(
         &self,
         state: &'s State,
-    ) -> Result<&'s crate::basis::nest::deck::Deck, Error> {
+    ) -> Result<&'s crate::basis::mapping::deck::Deck, Error> {
         let deck = state.deck(self.deck())?;
         deck.check_custody(self.local)?;
         Ok(deck)

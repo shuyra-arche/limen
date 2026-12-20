@@ -48,9 +48,9 @@ pub fn enter(
 /// observation, or a different rejection, requires the trusted terminal.
 fn confirm<T>(
     retained: T,
-    mut switch: impl FnMut() -> Result<(), crate::basis::nest::Error>,
-) -> Result<T, (T, crate::basis::nest::Error)> {
-    use crate::basis::nest::Error::Switch;
+    mut switch: impl FnMut() -> Result<(), crate::basis::mapping::Error>,
+) -> Result<T, (T, crate::basis::mapping::Error)> {
+    use crate::basis::mapping::Error::Switch;
     use metal::memory::mmu::treaty::SwitchError::Unconfirmed;
     match switch() {
         Ok(()) => Ok(retained),
