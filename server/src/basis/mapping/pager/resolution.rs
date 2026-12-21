@@ -261,12 +261,12 @@ impl super::super::State {
     ) -> Result<(), Error> {
         match (placement, resolution) {
             (None, None) => Ok(()),
-            (Some(span), None) if !self.recoverable_span(span)? => Ok(()),
+            (Some(span), None) if !self.requires_source(span)? => Ok(()),
             (Some(span), Some(work))
                 if work.binding == deck
                     && work.span == span
                     && work.existing.is_none()
-                    && self.recoverable_span(span)? =>
+                    && self.requires_source(span)? =>
             {
                 Ok(())
             }

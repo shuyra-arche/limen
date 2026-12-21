@@ -4,7 +4,6 @@
 //! The address layout and the logical layout never see either endpoint.
 mod binding;
 pub(in crate::basis) use binding::Binding;
-pub(super) use binding::Source;
 mod bond;
 use bond::Bond;
 pub mod delivery;

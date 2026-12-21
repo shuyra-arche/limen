@@ -55,7 +55,7 @@ impl NestLocator<'static> {
                 view.grants()
             };
             let recovery = match placement {
-                Some(span) => state.recoverable_span(span)?,
+                Some(span) => state.requires_source(span)?,
                 None => false,
             };
             Ok(ViewAdmission {

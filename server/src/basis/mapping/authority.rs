@@ -17,7 +17,10 @@ use crate::{
             RecordCursor, RecordDiscovery, RootSupply, Sweep,
         },
     },
-    utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    utils::{
+        identity::treaty::Slot,
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    },
 };
 
 use super::{DeckId, Error, NestId, SpanId};
@@ -120,19 +123,22 @@ impl DeckId {
         range: NestRange,
         reserve: HoldingAccess<NestReserve>,
     ) -> Result<SpanId, Error> {
-        self.reserve_span_with(held, range, reserve, |_, _, _| Ok(()))
-            .map(|(id, ())| id)
+        self.reserve_span_with(held, range, reserve, |_, _, _| Ok(None))
     }
 
     /// Commit the span and its owner's additional obligations after all participating
     /// branches have admitted their exact use under this same Turn.
-    pub(super) fn reserve_span_with<T>(
+    pub(super) fn reserve_span_with(
         &self,
         held: &mut TurnAccess<'_>,
         range: NestRange,
         reserve: HoldingAccess<NestReserve>,
-        publish_source: impl FnOnce(&mut TurnAccess<'_>, SpanId, &PreparedUse) -> Result<T, Error>,
-    ) -> Result<(SpanId, T), Error> {
+        publish_source: impl FnOnce(
+            &mut TurnAccess<'_>,
+            SpanId,
+            &PreparedUse,
+        ) -> Result<Option<Slot>, Error>,
+    ) -> Result<SpanId, Error> {
         let binding = *self;
         binding.check_open(held)?;
         let permit = reserve.resolve(held).map_err(Error::Pend)?;
@@ -150,8 +156,8 @@ impl DeckId {
         let registration = registration.publish(held);
         held.access(binding.state())
             .expect("original installed Nest")
-            .publish_span(position, id, range.start(), Some(registration));
-        Ok((id, source))
+            .publish_span(position, id, range.start(), Some(registration), source);
+        Ok(id)
     }
 }
 

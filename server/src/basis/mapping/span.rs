@@ -5,7 +5,10 @@ use limen_treaty::model::{NestAddress, NestRange};
 use crate::{
     basis::pend::{RegisteredUse, Registration},
     lane::{Insertion, Ranged, RegionStorage},
-    utils::{identity::treaty::Key, sync::treaty::TurnAccess},
+    utils::{
+        identity::treaty::{Key, Slot},
+        sync::treaty::TurnAccess,
+    },
 };
 
 use super::{Error, MemoId, NestId, NestLocator, Phase, State};
@@ -34,7 +37,9 @@ pub struct SpanObservation {
 }
 
 pub struct Span {
-    source: super::pager::Source,
+    // Fixed at publication. A required source stays required after withdrawal.
+    // Its slot can be reused, so only a matching Bond establishes liveness.
+    source: Option<Slot>,
     memo_after: NestAddress,
     range: NestRange,
     map_start: NestAddress,
@@ -114,10 +119,11 @@ impl State {
         id: SpanId,
         map_start: NestAddress,
         authorization: Option<RegisteredUse>,
+        source: Option<Slot>,
     ) {
         let range = position.range();
         let span = Span {
-            source: super::pager::Source::ordinary(),
+            source,
             memo_after: range.start(),
             range,
             map_start,
@@ -138,7 +144,7 @@ impl State {
     ) -> Result<SpanId, Error> {
         let start = payload.unwrap_or(range.start());
         let (position, id) = self.prepare_span(nest, range, start)?;
-        self.publish_span(position, id, start, None);
+        self.publish_span(position, id, start, None, None);
         Ok(id)
     }
 
@@ -180,15 +186,12 @@ impl State {
             .map(|(key, _)| SpanId::at(nest, key))
     }
 
-    pub(super) fn span_source(&self, id: SpanId) -> Result<&super::pager::Source, Error> {
-        Ok(&self.span(id)?.source)
+    pub(super) fn span_source(&self, id: SpanId) -> Result<Option<Slot>, Error> {
+        Ok(self.span(id)?.source)
     }
 
-    pub(super) fn advance_span_source(&mut self, id: SpanId, next: super::pager::Source) {
-        self.span_mut(id)
-            .expect("original Span")
-            .source
-            .advance(next);
+    pub(super) fn requires_source(&self, id: SpanId) -> Result<bool, Error> {
+        Ok(self.span_source(id)?.is_some())
     }
 
     pub(crate) fn check_map(&self, id: SpanId, range: NestRange) -> Result<(), Error> {
@@ -216,7 +219,7 @@ impl State {
         if span.phase != SpanPhase::Shutting {
             return Err(Error::State);
         }
-        if span.source.bound() || self.memos.conflict(span.range).is_some() {
+        if self.has_recovery_source(id) || self.memos.conflict(span.range).is_some() {
             return Err(Error::Busy);
         }
         Ok(key)

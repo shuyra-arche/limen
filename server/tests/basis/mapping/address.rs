@@ -27,7 +27,17 @@ pub(in crate::basis::mapping) fn storage_with_decks<
     const D: usize,
     const L: usize,
 >() -> &'static mut NestStorage {
-    local::supply::<12>();
+    storage_with_turns::<S, M, D, L, 12>()
+}
+
+pub(in crate::basis::mapping) fn storage_with_turns<
+    const S: usize,
+    const M: usize,
+    const D: usize,
+    const L: usize,
+    const T: usize,
+>() -> &'static mut NestStorage {
+    local::supply::<T>();
     Box::leak(Box::new(
         NestStorage::new(
             Box::leak(Box::new(SpanStorage::<S>::new())),

@@ -216,12 +216,19 @@ registrations, generation table and result types for four different facts.
 
 | Fact and owner | What would be lost by deriving it from another record |
 | --- | --- |
-| [Flat return address](../../server/src/basis/mapping/pager/binding.rs#L19) and [Bond](../../server/src/basis/mapping/pager/bond.rs#L21) | The Flat must reject a second binding and locate the original Span after revocation. The Bond holds the two actual source registrations, window, access ceiling, appointed User Deck when applicable, route and drain state. A Span key alone cannot return either registration. Settlement checks both ends before detaching them. |
-| [Span outcome](../../server/src/basis/mapping/pager/binding.rs#L92) | Once the Bond is gone, the original Span still forbids ordinary Map. Treating it as vacant would reopen that address before [reservation reissue](../../server/tests/basis/mapping/pager/binding.rs#L120). |
+| [Flat return address](../../server/src/basis/mapping/pager/binding.rs#L16) and [Bond](../../server/src/basis/mapping/pager/bond.rs#L21) | The Flat must reject a second binding and locate the original Span after revocation. The Bond holds the two actual source registrations, window, access ceiling, appointed User Deck when applicable, route and drain state. A Span key alone cannot return either registration. Settlement checks both ends before detaching them. |
+| [Span source requirement](../../server/src/basis/mapping/span.rs#L42) | A reservation fixes its admission rule at publication. An ordinary Span has no source position. A source-backed Span retains its position through withdrawal. The [lookup](../../server/src/basis/mapping/pager/bond.rs#L269) checks the Span generation and the Bond pointing back to that Span under the Nest Turn. Only a matching Bond blocks removal on behalf of the source. |
 | [Request and attempt](../../server/src/basis/mapping/pager/request.rs#L105) | A retry supersedes an attempt while readers still hold the request. Retry of a delivered attempt needs its original fault descriptor. A decision can be visible before its grant is returned. The saved input, View and revision allow exact replay even after the View disappears. Resuming execution still requires a live check. |
-| [Recovered Memo count](../../server/src/basis/mapping/pager/mod.rs#L32) | The request and recovered Memo limits both equal N. Their occupancy differs. At N = 1, [acknowledging the request](../../server/tests/basis/mapping/pager/recovery_attempt.rs#L173) can free the request position while another recovered Memo would still exceed the limit. Conversely, the last View can leave before the request is acknowledged. |
+| [Recovered Memo count](../../server/src/basis/mapping/pager/mod.rs#L31) | The request and recovered Memo limits both equal N. Their occupancy differs. At N = 1, [acknowledging the request](../../server/tests/basis/mapping/pager/recovery_attempt.rs#L173) can free the request position while another recovered Memo would still exceed the limit. Conversely, the last View can leave before the request is acknowledged. |
 
-The count is a derived index. Under the Nest Turn, [first publication and
+A live Bond prevents reuse of its Span position. Once that Bond leaves,
+another Span may take its source position while the first Span stays open.
+The old Span can neither use the new source nor admit ordinary Map.
+[Removing and reissuing the reservation](../../server/tests/basis/mapping/pager/binding.rs#L148)
+permits a new admission rule at the same address. This requires one
+indexed lookup and no withdrawal write to the Span.
+
+The recovered Memo count is a derived index. Under the Nest Turn, [first publication and
 final removal](../../server/src/basis/mapping/memo.rs#L49) charge and return
 one unit per recovered Memo. Another projection, replay and acknowledgement
 leave it alone. This takes one comparison at admission instead of scanning

@@ -313,10 +313,12 @@ are `3485d7ce463505955d21a6ece093f29084cbd7e6` and
   cannot withdraw its replacement. Mixing [Copy generations](../../server/tests/utils/allocator/source.rs#L3959)
   cannot accept either side. These two assertions also ran with the original
   receivers on the starting implementation.
-- After [source withdrawal](../../server/tests/basis/mapping/pager/binding.rs#L120),
-  the surviving reservation still refuses ordinary Map. Reissuing at the
-  same address creates a distinct identity. Both revisions passed this
-  behavior check.
+- After [source withdrawal](../../server/tests/basis/mapping/pager/binding.rs#L148),
+  the surviving reservation still refuses ordinary Map. A second Span
+  takes the only source position. The old Span cannot use or detach
+  that source. It can leave while the second Span remains bound.
+  An ordinary reservation reissued at the same address accepts Map
+  under its new identity. The test releases the actual Select holding.
 - The [compiler fixture](../../server/tests/entry/boot/contracts.sh) builds
   each coordinate module without its peers or the Server library. Three
   sibling callers originally produced five privacy diagnostics. The external

@@ -76,24 +76,23 @@ impl DeckId {
             .sources
             .vacant()
             .ok_or(Error::Capacity)?;
-        let (id, grants) = self.reserve_span_with(held, range, grant, |held, id, span| {
-            source.register(held, id, span).map_err(Error::Flat)
-        })?;
-        let state = held.access(self.state()).expect("reserved Nest");
-        state.bind_source(id, at);
-        state.pager.sources.insert(
-            at,
-            Bond {
-                span: id.local().slot(),
-                grants,
-                route: None,
-                draining: false,
-                source,
-                ceiling,
-                user_deck: (privilege == Privilege::User).then(|| self.local()),
-            },
-        );
-        Ok(id)
+        self.reserve_span_with(held, range, grant, |held, id, span| {
+            let grants = source.register(held, id, span).map_err(Error::Flat)?;
+            let state = held.access(self.state()).expect("reserved Nest");
+            state.pager.sources.insert(
+                at,
+                Bond {
+                    span: id.local().slot(),
+                    grants,
+                    route: None,
+                    draining: false,
+                    source,
+                    ceiling,
+                    user_deck: (privilege == Privilege::User).then(|| self.local()),
+                },
+            );
+            Ok(Some(at))
+        })
     }
 
     pub(crate) fn settle_recovery_source(&self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
@@ -161,7 +160,6 @@ impl SpanId {
                 .unregister(held, binding.slot, id, grants)
                 .map_err(Error::Flat)?;
             let state = held.access(binding.state()).expect("original Nest");
-            state.withdraw_source(id, at);
             let source = state.pager.sources.remove(at);
             for owner in source.grants {
                 owner.release(held);
@@ -215,7 +213,7 @@ impl super::super::State {
         placement: Option<super::SpanId>,
     ) -> Result<Option<&RecoveryWindow>, Error> {
         match placement {
-            Some(span) if self.recoverable_span(span)? => {
+            Some(span) if self.requires_source(span)? => {
                 self.recovery_for(span).map(|bond| Some(&bond.source))
             }
             _ => Ok(None),
@@ -242,7 +240,7 @@ impl super::super::State {
         let Some(span) = placement else {
             return Ok(None);
         };
-        if !self.recoverable_span(span)? {
+        if !self.requires_source(span)? {
             return Ok(None);
         }
         let (source, privilege) = self.source_for_deck(span, deck)?;
@@ -269,7 +267,9 @@ impl super::super::State {
     }
 
     pub(super) fn recovery_position(&self, id: SpanId) -> Result<Slot, Error> {
-        let at = self.bound_source(id)?;
+        // Check the full Span generation first. A live Bond prevents its
+        // Span from leaving, but its slot may later serve a different Span.
+        let at = self.span_source(id)?.ok_or(Error::Shut)?;
         self.pager
             .sources
             .at(at)

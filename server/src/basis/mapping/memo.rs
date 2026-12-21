@@ -68,7 +68,7 @@ impl super::State {
     // Ordinary Map (including a one-shot ResidentPage) never pays this charge.
     fn recovered_placement(&self, placement: Option<SpanId>) -> bool {
         matches!(placement, Some(span)
-            if self.recoverable_span(span).expect("original Span"))
+            if self.requires_source(span).expect("original Span"))
     }
 
     pub(super) fn settle_memo(&mut self, id: MemoId) {

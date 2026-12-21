@@ -1489,3 +1489,18 @@ fn fulfill_preserve_and_refund(
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
 }
+
+impl hold::RecoveryWindow {
+    /// A real source and its Select owner for host-side withdrawal tests.
+    pub(crate) fn sample_with_select() -> (Self, RecoveryHolding) {
+        let (flat, _, roles, _) = create_recoverable(flat_slot::<2>());
+        let pages = PageOffset::new(0)
+            .range(limen_treaty::model::PageCount::new(1))
+            .unwrap();
+        (
+            flat.recovery_window(pages, roles[1], roles[6], Fast)
+                .unwrap(),
+            roles[6],
+        )
+    }
+}

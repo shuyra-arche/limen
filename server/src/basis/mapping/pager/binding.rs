@@ -1,16 +1,13 @@
 //! The two directions of a source binding share one admission and withdrawal.
 //! A binding can be found from either owner after authority is revoked.
 
-use super::super::{Error, NestId, NestStorage, SpanId, State};
+use super::super::{NestId, NestStorage, SpanId};
 use crate::{
     basis::{
         hold::{self, Flat, RecoveryWindow},
         pend::{PreparedUse, RegisteredUse, Registration},
     },
-    utils::{
-        identity::treaty::{Key, Outcome, Slot},
-        sync::treaty::TurnAccess,
-    },
+    utils::{identity::treaty::Key, sync::treaty::TurnAccess},
 };
 
 /// The prepaid return address is stored beside the original content issue.
@@ -84,53 +81,6 @@ impl RecoveryWindow {
         }
         self.detach(held, Binding::new(span));
         Ok(())
-    }
-}
-
-/// A reservation can outlive withdrawal. Retain that outcome to keep the
-/// ordinary path closed until the *reservation* is removed and reissued.
-pub(in crate::basis::mapping) struct Source(Outcome<Slot, ()>);
-
-impl Source {
-    pub(in crate::basis::mapping) fn ordinary() -> Self {
-        Self(Outcome::Vacant)
-    }
-
-    pub(in crate::basis::mapping) fn bound(&self) -> bool {
-        self.0.pending().is_some()
-    }
-
-    // The Span can initialize an ordinary position. Only Pager can
-    // supply a live source or its final withdrawal.
-    pub(in crate::basis::mapping) fn advance(&mut self, next: Self) {
-        assert!(matches!(
-            (&self.0, &next.0),
-            (Outcome::Vacant, Outcome::Pending(_)) | (Outcome::Pending(_), Outcome::Ready(()))
-        ));
-        *self = next;
-    }
-}
-
-impl State {
-    pub(super) fn bound_source(&self, id: SpanId) -> Result<Slot, Error> {
-        self.span_source(id)?
-            .0
-            .pending()
-            .copied()
-            .ok_or(Error::Shut)
-    }
-
-    pub(in crate::basis::mapping) fn recoverable_span(&self, id: SpanId) -> Result<bool, Error> {
-        Ok(self.span_source(id)?.0.use_result().is_some())
-    }
-
-    pub(super) fn bind_source(&mut self, id: SpanId, position: Slot) {
-        self.advance_span_source(id, Source(Outcome::Pending(position)));
-    }
-
-    pub(super) fn withdraw_source(&mut self, id: SpanId, position: Slot) {
-        assert_eq!(self.bound_source(id), Ok(position));
-        self.advance_span_source(id, Source(Outcome::Ready(())));
     }
 }
 

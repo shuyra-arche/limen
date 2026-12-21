@@ -318,7 +318,7 @@ for moved types and methods.
 | --- | --- | --- | --- | --- |
 | `RecoveryWindow` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/source.rs#L18) | [struct](../../server/src/basis/hold/data/source.rs#L22) | **Checked input.** Carry the original Flat, page coordinates and both actual holdings through binding. Selection does not imply recovery authority. Recheck each and derive storage from identity. | [H42] [H29] |
 | `ResidentPage` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/source.rs#L26) | [struct](../../server/src/basis/hold/data/source.rs#L30) | **Temporary.** A window can span several pages and one page can change publication. Borrow the window and check the entire holding and publication alongside live authority. | [H29] [H24] |
-| `BoundSource` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/source.rs#L90) | — | **Removed.** Move the window into the Span. The reverse registration at Flat decides whether binding persists. A duplicate target, range and grants could survive unbinding. | [H42] [H25] |
+| `BoundSource` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/data/source.rs#L90) | — | **Removed.** The Bond holds the window. The Flat retains the reverse address of the original Span. A duplicate target, range and grants could survive unbinding. | [H42] [H25] |
 
 ## `retirement`
 

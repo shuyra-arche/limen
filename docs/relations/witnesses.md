@@ -52,9 +52,9 @@ Check the assertions in the linked routine as well.
 | H39 | [`retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots`](../../server/tests/basis/mapping/pager/recovery_attempt.rs#L68) | `basis/mapping/pager/recovery_attempt` |
 | H40 | [`exhausted_request_identity_skips_only_its_own_position`](../../server/tests/basis/mapping/pager/recovery_attempt.rs#L249) | `basis/mapping/pager/recovery_attempt` |
 | H41 | [`span_shutdown_does_not_release_the_reserved_range`](../../server/tests/basis/mapping/span.rs#L21) | `basis/mapping/span` |
-| H42 | [`span_lookup_and_source_withdrawal_preserve_reservation_identity`](../../server/tests/basis/mapping/pager/binding.rs#L10) | `basis/mapping/pager/binding` |
+| H42 | [`span_lookup_and_source_withdrawal_preserve_reservation_identity`](../../server/tests/basis/mapping/pager/binding.rs#L24) | `basis/mapping/pager/binding` |
 | H43 | [`guard_occupies_the_span_but_never_authorizes_a_leaf`](../../server/tests/basis/mapping/span.rs#L61) | `basis/mapping/span` |
-| H44 | [`blocked_retirement_keeps_its_range_and_advances_past_reused_slots`](../../server/tests/basis/mapping/pager/binding.rs#L68) | `basis/mapping/pager/binding` |
+| H44 | [`blocked_retirement_keeps_its_range_and_advances_past_reused_slots`](../../server/tests/basis/mapping/pager/binding.rs#L81) | `basis/mapping/pager/binding` |
 | H45 | [`span_slots_keep_local_generations_across_real_nest_republication`](../../server/tests/basis/mapping/span.rs#L83) | `basis/mapping/span` |
 | H46 | [`an_appointed_user_deck_cannot_follow_a_reused_position_or_a_foreign_parent`](../../server/tests/basis/mapping/pager/bond.rs#L6) | `basis/mapping/pager/bond` |
 | H47 | [`rejected_queue_publication_keeps_owner_and_both_roles_share_one_origin`](../../server/tests/basis/mapping/pager/delivery_publication.rs#L13) | `basis/mapping/pager/delivery_publication` |
