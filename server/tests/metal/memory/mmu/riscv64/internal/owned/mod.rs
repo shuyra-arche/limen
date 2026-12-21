@@ -1772,24 +1772,29 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
             deck_supply,
         );
         let device_registers = device_registers.unwrap();
-        device::with_controller(&device_tree, device_registers, |format, source, prior| {
-            check_decks(nest, &mut owner, &tree, format, deck_supply);
-            device::check_binding(nest, &mut owner, &tree, format, source, deck_supply);
-            external_view::check(
-                nest,
-                &mut owner,
-                &tree,
-                format,
-                source,
-                prior,
-                cell_pend,
-                flat_pend,
-                deck_supply,
-                || {
-                    device::check_group_expansion(&device_tree, device_registers, source);
-                },
-            );
-        });
+        device::with_controller(
+            &device_tree,
+            device_registers,
+            |format, source, prior, bars| {
+                check_decks(nest, &mut owner, &tree, format, deck_supply);
+                device::check_binding(nest, &mut owner, &tree, format, source, deck_supply);
+                external_view::check(
+                    nest,
+                    &mut owner,
+                    &tree,
+                    format,
+                    source,
+                    prior,
+                    bars,
+                    cell_pend,
+                    flat_pend,
+                    deck_supply,
+                    || {
+                        device::check_group_expansion(&device_tree, device_registers, source);
+                    },
+                );
+            },
+        );
         // Keep the snapshot separate from page tables and the recovery
         // fixture's six trailing pages through both processor contexts.
         let page = BASE + (PAGES as u64 - 7) * PAGE;

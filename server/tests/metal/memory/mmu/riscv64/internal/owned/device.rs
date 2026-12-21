@@ -95,9 +95,41 @@ use limen_server::utils::sync::treaty::TurnLock;
 pub(super) static REVOKE_IN_PREFLIGHT: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
 pub(super) static REVOKE_AT_ISSUE: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
 
+// The local CPU retains the original translations even when the issuing
+// callback has returned and the requester can only poll its drains.
+type Loan = core::cell::RefCell<Option<metal::memory::mmu::internal::Translation<CellPage>>>;
+pub(super) struct Bars([Loan; 2]);
+
+impl Bars {
+    pub(super) fn pending(&self) -> [bool; 2] {
+        self.0
+            .each_ref()
+            .map(|position| position.borrow().is_some())
+    }
+
+    // The User has stopped. Always try both positions, including after a
+    // partial install. An interrupted removal keeps its original translation.
+    pub(super) fn withdraw(&self, owner: &mut Custody<'_, '_>) -> Result<(), mapping::Error> {
+        let mut result = Ok(());
+        for position in &self.0 {
+            let mut loan = position.borrow_mut();
+            if loan.is_some() {
+                result = result.and(unsafe { owner.withdraw_registers(&mut loan, Fast) });
+                if loan.is_none() {
+                    assert_eq!(
+                        unsafe { owner.withdraw_registers(&mut loan, Fast) },
+                        Err(mapping::Error::Gone)
+                    );
+                }
+            }
+        }
+        result
+    }
+}
+
 pub(super) struct Traffic {
     registers: RegisterWindow<'static>,
-    loan: Option<metal::memory::mmu::internal::Translation<CellPage>>,
+    loan: &'static Loan,
     peer: bool,
 }
 
@@ -108,25 +140,16 @@ impl Traffic {
         address: u64,
     ) -> Result<(), mapping::Error> {
         let address = InternalAddress::new(address);
+        let mut loan = self.loan.borrow_mut();
         unsafe {
-            owner.lend_registers(&mut self.registers, address, &mut self.loan, Fast)?;
+            owner.lend_registers(&mut self.registers, address, &mut loan, Fast)?;
             assert_eq!(
-                owner.lend_registers(&mut self.registers, address, &mut self.loan, Fast),
+                owner.lend_registers(&mut self.registers, address, &mut loan, Fast),
                 Err(mapping::Error::Busy)
             );
         }
+        drop(loan);
         assert!(!metal::memory::access::treaty::Drain::drained(self));
-        Ok(())
-    }
-
-    pub(super) fn withdraw(&mut self, owner: &mut Custody<'_, '_>) -> Result<(), mapping::Error> {
-        if self.loan.is_some() {
-            unsafe { owner.withdraw_registers(&mut self.loan, Fast) }?;
-            assert_eq!(
-                unsafe { owner.withdraw_registers(&mut self.loan, Fast) },
-                Err(mapping::Error::Gone)
-            );
-        }
         Ok(())
     }
 }
@@ -156,7 +179,7 @@ unsafe impl CommandControl for Traffic {
 }
 unsafe impl metal::memory::access::treaty::Drain for Traffic {
     fn drained(&mut self) -> bool {
-        if self.loan.is_some() {
+        if !self.loan.try_borrow().is_ok_and(|loan| loan.is_none()) {
             return false;
         }
         let hold = if self.peer {
@@ -239,7 +262,7 @@ fn observe<T>(mut check: impl FnMut() -> Result<T, iommu::Error>) -> T {
 pub(super) fn with_controller(
     tree: &DeviceTree<'_>,
     controls: Controls<'_>,
-    check: impl FnOnce(Sv39, &'static external::RequesterSlot, mapping::PierId),
+    check: impl FnOnce(Sv39, &'static external::RequesterSlot, mapping::PierId, &Bars),
 ) {
     let range = controls.controller;
     // The major now uses the installed Nest root. No native directory is
@@ -376,10 +399,13 @@ pub(super) fn with_controller(
         )
     }
     .unwrap();
+    // Constructed once on the major. No other hart receives these positions.
+    static mut BARS: Bars = Bars([const { Loan::new(None) }; 2]);
+    let bars = unsafe { &*(&raw const BARS) };
     static mut PEER: MaybeUninit<Traffic> = MaybeUninit::uninit();
     let driver = unsafe {
         (&mut *(&raw mut PEER)).write(Traffic {
-            loan: None,
+            loan: &bars.0[1],
             registers,
             peer: true,
         })
@@ -409,7 +435,7 @@ pub(super) fn with_controller(
     assert_eq!(unsafe { bar.read_u32(0) }.unwrap() & 0xffff, 0xed);
     let driver = unsafe {
         (&mut *(&raw mut TRAFFIC)).write(Traffic {
-            loan: None,
+            loan: &bars.0[0],
             registers: bar,
             peer: false,
         })
@@ -417,7 +443,7 @@ pub(super) fn with_controller(
     unsafe { slot.attach_drain(driver) }
         .map_err(|(_, e)| e)
         .unwrap();
-    check(profile, slot, prior.id());
+    check(profile, slot, prior.id(), bars);
     slot.detach_drain().unwrap();
     assert!(matches!(
         slot.reclaim::<external::Provided<iommu::Controller>>(),

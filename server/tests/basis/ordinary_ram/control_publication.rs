@@ -18,13 +18,10 @@ fn control_publication_is_unique_and_original_roots_retire_after_shut() {
     let slot = Box::leak(Box::new(ObjectSlot::new()));
     let other = Box::leak(Box::new(ObjectSlot::new()));
     let receiver = Box::leak(Box::new(HoldingSlot::new()));
-    let publication = control
-        .publish_in(home.directory(), slot, TurnMode::Slow)
-        .unwrap();
-    assert!(matches!(
-        control.publish_in(home.directory(), other, TurnMode::Slow),
-        Err(Error::Occupied)
-    ));
+    // This test owns one permanent gate and never starts a native effect.
+    let publish = |target| unsafe { control.publish(home.directory(), target, TurnMode::Slow) };
+    let publication = publish(slot).unwrap();
+    assert!(matches!(publish(other), Err(Error::Occupied)));
     let (grant, _) = publication
         .issue(RootSupply::new(funding.supply, receiver), TurnMode::Slow)
         .unwrap();
@@ -49,9 +46,6 @@ fn control_publication_is_unique_and_original_roots_retire_after_shut() {
     assert_eq!(record.pend_id(), grant.pend_id());
     record.reclaim(TurnMode::Slow).unwrap();
     returned.retire(TurnMode::Slow).unwrap();
-    assert!(matches!(
-        control.publish_in(home.directory(), other, TurnMode::Slow),
-        Err(Error::Shut)
-    ));
+    assert!(matches!(publish(other), Err(Error::Shut)));
     funding.finish();
 }

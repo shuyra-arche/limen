@@ -182,6 +182,7 @@ pub(super) fn check(
     format: Sv39,
     source: &'static external::RequesterSlot,
     prior: mapping::PierId,
+    bars: &device::Bars,
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     deck_supply: &'static PendPool<mapping::DeckPermit>,
@@ -591,17 +592,39 @@ pub(super) fn check(
     device::REVOKE_AT_ISSUE
         .acquire(|slot| *slot = Some(revoke))
         .unwrap();
-    device::PEER_HOLD_DRAIN.store(true, Ordering::Release);
     let readback = unsafe {
         lend_user(&mut native, owner, read, source, request, || {
             user::run_driver(driver)
         })
-    }
-    .unwrap()
-    .ok()
-    .unwrap();
-    let saved = user::after_read(readback);
+    };
+    // The issuer has exited. A nested Turn prevents both native withdrawals.
+    // No callback result, grant or new source opening can discharge either.
+    grant.release().unwrap();
+    source.begin_unbind(read).unwrap();
+    let held = limen_server::utils::sync::treaty::TurnLock::new(());
+    assert_eq!(
+        held.acquire(|_| bars.withdraw(owner)).unwrap(),
+        Err(mapping::Error::Table(
+            metal::memory::mmu::table::TableError::Acquire(
+                metal::memory::mmu::treaty::AcquireError::Context
+            )
+        ))
+    );
+    assert_eq!(bars.pending(), [true, true]);
+    assert_eq!(
+        native.advance_requester(read, source, Fast),
+        Ok(external::RequesterProgress::Pending)
+    );
+    assert_eq!(
+        source.observe_pair(read).map(|v| v.pending),
+        Ok([true, true])
+    );
+    device::PEER_HOLD_DRAIN.store(true, Ordering::Release);
+    bars.withdraw(owner).unwrap();
+    assert_eq!(bars.pending(), [false, false]);
+    let saved = user::after_read(readback.unwrap().ok().unwrap());
     user::check_bars_closed();
+    metal::boot::treaty::write("PASS user-registers interrupted=2 independent-withdrawal=2\n");
     assert_eq!(
         source.observe_pair(read).map(|v| v.pending),
         Ok([true, true])
@@ -625,7 +648,6 @@ pub(super) fn check(
             .acquire(|slot| slot.is_none())
             .unwrap()
     );
-    grant.release().unwrap();
     assert_eq!(unsafe { pte.read_volatile() }, entry);
     assert_eq!(group::recover(nest, &mut native, deck, source), old_peer);
     smp::with_view_retirement_held(&FIRST_REMOVAL, first, || {
@@ -826,11 +848,9 @@ pub(super) fn check(
         lend_user(&mut native, owner, next, source, request, || {
             user::run_driver(driver)
         })
-    }
-    .unwrap()
-    .ok()
-    .unwrap();
-    user::after_write(writeback);
+    };
+    bars.withdraw(owner).unwrap();
+    user::after_write(writeback.unwrap().ok().unwrap());
     user::check_bars_closed();
     assert_eq!(
         source.observe_pair(next).map(|v| v.pending),
@@ -1241,6 +1261,8 @@ pub(super) fn check(
 // permitted functions and access rights, without interpreting device commands.
 // Safety: this immutable, bounded User image is the sole controller of both
 // EDU pages. Its CPU has no peers and the IOMMU retains the original View.
+// After every attempt withdraw both original positions before re-entering
+// User or interpreting a result, including after a partial installation.
 unsafe fn lend_user<R>(
     native: &mut external::Custody,
     owner: &mut Custody<'_, '_>,
@@ -1268,30 +1290,17 @@ unsafe fn lend_user<R>(
                     && (port as &dyn core::any::Any).is::<device::Traffic>()
             },
             |primary, peer, _| {
-                let mut ports = [None, None];
-                let start = (|| {
-                    for (index, port) in [primary, peer].into_iter().enumerate() {
-                        let Some(port) = port else { continue };
-                        let drain = port.enable()?;
-                        let device = (drain as &mut dyn core::any::Any)
-                            .downcast_mut::<device::Traffic>()
-                            .ok_or(mapping::Error::Scope)?;
-                        let port = ports[index].insert(device);
-                        port.lend(owner, [user::FIRST_BAR, user::SECOND_BAR][index])?;
-                    }
-                    if let Some(branch) = device::REVOKE_AT_ISSUE.acquire(Option::take).unwrap() {
-                        branch.revoke().unwrap();
-                    }
-                    Ok(run())
-                })();
-                // On partial exposure or a User fault, retire every original
-                // loan before consulting any result or draining the requester.
-                let mut closed = Ok(());
-                for port in ports.into_iter().flatten() {
-                    closed = closed.and(port.withdraw(owner));
+                for (index, port) in [primary, peer].into_iter().enumerate() {
+                    let Some(port) = port else { continue };
+                    let device = (port.enable()? as &mut dyn core::any::Any)
+                        .downcast_mut::<device::Traffic>()
+                        .ok_or(mapping::Error::Scope)?;
+                    device.lend(owner, [user::FIRST_BAR, user::SECOND_BAR][index])?;
                 }
-                closed?;
-                start
+                if let Some(branch) = device::REVOKE_AT_ISSUE.acquire(Option::take).unwrap() {
+                    branch.revoke().unwrap();
+                }
+                Ok(run())
             },
         )
     }?

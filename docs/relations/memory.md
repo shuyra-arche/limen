@@ -124,7 +124,7 @@ source, destination, byte count and start registers, and yields. After
 the original reads drain, the same program requests the peer alone and
 writes the data back. Device commands never cross the privilege boundary.
 
-The [fixture](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L1244)
+The [fixture](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L1266)
 interprets the two granted choices and checks the IOVA against the
 retained View. A different address, an unknown selection or a write
 through a read-only View leaves both ports untouched. Each enabled

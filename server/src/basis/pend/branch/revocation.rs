@@ -246,6 +246,16 @@ impl Registration {
         Ok(self.target(held)?.is_some())
     }
 
+    /// A consumer lookup can race settlement. Only the original branch
+    /// can tell a missing live target from an already returned use.
+    pub(in crate::basis) fn handoff_pending(self, mode: TurnMode) -> Result<bool, Error> {
+        let mut space = TurnWorkspace::<1>::new();
+        let mut pins = [None];
+        let mut plan = space.plan_with_pins(&mut pins);
+        self.plan_branch(&mut plan)?;
+        plan.acquire(mode, |held| self.check_handoff(held))?
+    }
+
     /// Check in a joint Turn before asking the exact resource to take over.
     pub(crate) fn check_handoff(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         Ok(self.handoff_target(held)?.is_some())

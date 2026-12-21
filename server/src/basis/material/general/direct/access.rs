@@ -127,14 +127,8 @@ impl Access {
                     work.grant.locator() == edge || work.access.registration() == edge
                 }) {
                     advance(original)?;
-                } else {
-                    let mut space = TurnWorkspace::<1>::new();
-                    let mut pins = [const { None }; 1];
-                    let mut plan = space.plan_with_pins(&mut pins);
-                    edge.plan_branch(&mut plan)?;
-                    if plan.acquire(mode, |held| edge.check_handoff(held))?? {
-                        return Err(Error::Scope);
-                    }
+                } else if edge.handoff_pending(mode)? {
+                    return Err(Error::Scope);
                 }
                 Ok(false)
             }

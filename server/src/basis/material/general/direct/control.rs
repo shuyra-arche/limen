@@ -74,17 +74,6 @@ impl Control {
         slot: &'static ObjectSlot<ControlOwner>,
         mode: TurnMode,
     ) -> Result<PublishedControl, Error> {
-        self.publish_in(directory, slot, mode)
-    }
-
-    /// Only the actual worker's trusted construction or native Owner calls
-    /// this entrance. The shared custody and the one-way gate open together.
-    pub(crate) fn publish_in(
-        &'static self,
-        directory: Directory<'_>,
-        slot: &'static ObjectSlot<ControlOwner>,
-        mode: TurnMode,
-    ) -> Result<PublishedControl, Error> {
         let mut work = TurnWorkspace::<5>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);

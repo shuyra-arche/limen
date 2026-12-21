@@ -174,7 +174,7 @@ to the earlier revision. Use separate Cargo target directories.
   settlement succeeds. A second edit sees no leaf to unmap.
 - [CPU refusal](../../server/tests/metal/memory/mmu/internal/mapping.rs#L309)
   leaves the same Palm and no Memo on two successive attempts.
-  [Device refusal](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L374)
+  [Device refusal](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L375)
   leaves the descriptor empty and the previous Memo with just one View.
   A [cancelled reservation](../../server/tests/metal/memory/mmu/external_context.rs#L224)
   cannot consume the sole device slot after reissue.

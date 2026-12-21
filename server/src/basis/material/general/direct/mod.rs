@@ -41,7 +41,7 @@ impl Operation {
 struct Pending {
     access: grip::Access,
     registration: RegisteredUse,
-    operation: Option<Operation>,
+    operation: Operation,
 }
 
 // The Cell's grip::Id names both the live access and its retained result.
@@ -81,7 +81,7 @@ impl ByteRequest {
         slot: &'static ObjectSlot<ControlOwner>,
         mode: TurnMode,
     ) -> Result<PublishedControl, Error> {
-        self.control.publish_in(directory, slot, mode)
+        unsafe { self.control.publish(directory, slot, mode) }
     }
 
     /// Accept a separately published physical preparation at its original
@@ -129,7 +129,7 @@ impl ByteRequest {
             *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
                 access,
                 registration,
-                operation: Some(op),
+                operation: op,
             });
             Ok(())
         })?
@@ -220,7 +220,7 @@ impl ByteRequest {
             *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
                 access,
                 registration,
-                operation: Some(op),
+                operation: op,
             });
             Ok(id)
         })?
@@ -289,9 +289,7 @@ impl ByteRequest {
             };
             let run = live && source_open && consumer_open && p.access.admission_open(&cell)?;
             let (range, extent, rights) = p.access.exclusive::<Self>(&cell)?;
-            if range.length() != ByteLength::new(1)
-                || p.operation.is_some_and(|op| !rights.covers(op.required()))
-            {
+            if range.length() != ByteLength::new(1) || !rights.covers(p.operation.required()) {
                 return Err(Error::Access);
             }
             let GeneralMaterial::Retained(storage) = &cell.state.general()?.record()?.storage
@@ -299,18 +297,18 @@ impl ByteRequest {
                 return Err(Error::Access);
             };
             let bytes = storage.bytes_in(range).ok_or(Error::Scope)?;
-            if run && p.operation.is_some() && !bytes.is_bare_range(extent) {
+            if run && !bytes.is_bare_range(extent) {
                 return Err(Error::Scope);
             }
             // This exact Cell is exclusive until the effect and both returns
             // complete under the same Turn.
-            let result = match p.operation.filter(|_| run) {
-                Some(Operation::Read) => Outcome::Read(unsafe { bytes.read_byte() }),
-                Some(Operation::Write(byte)) => {
+            let result = match (run, p.operation) {
+                (true, Operation::Read) => Outcome::Read(unsafe { bytes.read_byte() }),
+                (true, Operation::Write(byte)) => {
                     unsafe { bytes.write_byte(byte) };
                     Outcome::Written
                 }
-                None => Outcome::Cancelled,
+                (false, _) => Outcome::Cancelled,
             };
             let position = held.access(&self.state).expect("consumer");
             let pending = position.take_pending().expect("checked request");
@@ -337,14 +335,8 @@ impl ByteRequest {
                 })?;
                 if let Some(id) = id {
                     self.advance(id, mode)?;
-                } else {
-                    let mut workspace = TurnWorkspace::<1>::new();
-                    let mut pins = [const { None }; 1];
-                    let mut plan = workspace.plan_with_pins(&mut pins);
-                    edge.plan_branch(&mut plan)?;
-                    if plan.acquire(mode, |held| edge.check_handoff(held))?? {
-                        return Err(Error::Scope);
-                    }
+                } else if edge.handoff_pending(mode)? {
+                    return Err(Error::Scope);
                 }
                 Ok(false)
             }
@@ -375,8 +367,10 @@ impl ByteRequest {
                 if p.access.id() != id || !ptr::eq(p.access.slot(), slot) {
                     return Err(Error::Scope);
                 }
-                p.operation = None;
             }
+            // A permanent close cannot reopen. A maintenance round cannot
+            // reopen while this grip is live. The final Turn therefore
+            // observes closure even after this acknowledgement.
             cursor.acknowledge(&mut cell, id);
             Ok(())
         })?

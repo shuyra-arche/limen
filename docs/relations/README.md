@@ -1,4 +1,4 @@
-# Flat and Nest relationship review
+# Server relationship review
 
 A delayed caller must see the original decision, return the original material
 or fail without changing its replacement. This review asks what information
@@ -6,6 +6,7 @@ and authority each operation actually needs to meet that rule.
 
 | Start here | What to check |
 | --- | --- |
+| [Server boundaries](server.md) | Removal checks by owner, two interrupted operations and a reproducible inventory |
 | [Who can retire a use](settlement.md) | Trace an accepted Copy, replay, handoff and final return |
 | [Memory ownership](memory.md) | Local checks, handoff boundaries and retained obligations |
 | [Flat declarations](flat.md) | 157 decisions on holdings, care, conversion, content and DELETE |
