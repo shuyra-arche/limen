@@ -3,10 +3,7 @@ use super::*;
 use limen_server::basis::mapping::{DeckClose, DeckPublication};
 use limen_server::custody::external;
 use limen_server::custody::internal::Custody;
-use {
-    limen_server::utils::sync::treaty::TurnAcquireError,
-    metal::memory::access::treaty::command::Direction,
-};
+use {guest::command::Direction, limen_server::utils::sync::treaty::TurnAcquireError};
 #[path = "device_group.rs"]
 mod group;
 #[path = "shared_device.rs"]
@@ -522,17 +519,47 @@ pub(super) fn check(
     let size = ByteLength::new(4);
     use Direction::{ReadMemory, WriteMemory};
     assert_eq!(
-        unsafe { native.submit_command(read, source, size, WriteMemory, Fast) },
+        unsafe {
+            guest::command::submit::<device::Traffic>(
+                &mut native,
+                read,
+                source,
+                size,
+                WriteMemory,
+                external::RequesterMembers::Primary,
+                Fast,
+            )
+        },
         Err(mapping::Error::Scope)
     );
     assert_eq!(
-        unsafe { native.submit_command(read, source, ByteLength::new(PAGE + 1), ReadMemory, Fast) },
+        unsafe {
+            guest::command::submit::<device::Traffic>(
+                &mut native,
+                read,
+                source,
+                ByteLength::new(PAGE + 1),
+                ReadMemory,
+                external::RequesterMembers::Primary,
+                Fast,
+            )
+        },
         Err(mapping::Error::Scope)
     );
     use core::sync::atomic::Ordering;
-    use external::RequesterMembers::{Both, Peer};
+    use external::RequesterMembers::Both;
     assert_eq!(
-        unsafe { native.submit_group_command(read, source, size, WriteMemory, Both, Fast) },
+        unsafe {
+            guest::command::submit::<device::Traffic>(
+                &mut native,
+                read,
+                source,
+                size,
+                WriteMemory,
+                Both,
+                Fast,
+            )
+        },
         Err(mapping::Error::Scope)
     );
     let old_peer = source.observe_pair(read).unwrap().peer.unwrap();
@@ -542,17 +569,41 @@ pub(super) fn check(
     assert_eq!(old_peer.input, 0x38);
     assert_eq!(old_peer.root, primary_route.root);
     assert_eq!(old_peer.tag, primary_route.tag);
+    let (request, saved) = user::edu_read(ADDRESS.try_into().unwrap());
+    // A forged IOVA, an extra flag or a write through the read-only View
+    // cannot consume this association or reach either device.
+    for invalid in [
+        [request[0] ^ 4, request[1]],
+        [request[0], request[1] | (1 << 63)],
+        [request[0].rotate_left(32), 0x0203_0000_0004],
+    ] {
+        assert_eq!(
+            unsafe { submit_user(&mut native, read, source, invalid) },
+            Err(mapping::Error::Scope)
+        );
+        assert_eq!(source.observe_pair(read).unwrap().pending, [false, false]);
+    }
     device::REVOKE_AT_ISSUE
         .acquire(|slot| *slot = Some(revoke))
         .unwrap();
     device::PEER_HOLD_DRAIN.store(true, Ordering::Release);
-    unsafe { native.submit_group_command(read, source, size, ReadMemory, Both, Fast) }.unwrap();
+    unsafe { submit_user(&mut native, read, source, request) }.unwrap();
     assert_eq!(
         source.observe_pair(read).map(|v| v.pending),
         Ok([true, true])
     );
     assert_eq!(
-        unsafe { native.submit_command(read, source, size, ReadMemory, Fast) },
+        unsafe {
+            guest::command::submit::<device::Traffic>(
+                &mut native,
+                read,
+                source,
+                size,
+                ReadMemory,
+                external::RequesterMembers::Primary,
+                Fast,
+            )
+        },
         Err(mapping::Error::Shut)
     );
     assert!(
@@ -695,7 +746,17 @@ pub(super) fn check(
         .acquire(|slot| *slot = Some(stop))
         .unwrap();
     assert_eq!(
-        unsafe { native.submit_group_command(denied, source, size, ReadMemory, Both, Fast) },
+        unsafe {
+            guest::command::submit::<device::Traffic>(
+                &mut native,
+                denied,
+                source,
+                size,
+                ReadMemory,
+                Both,
+                Fast,
+            )
+        },
         Err(mapping::Error::Pend(pend::Error::Revoked))
     );
     assert_eq!(source.observe_pair(denied).unwrap().pending, [false, false]);
@@ -707,7 +768,17 @@ pub(super) fn check(
     let partial = arm(&mut native, witness, successor, source);
     device::LOSE_SUBMIT_ACK.store(true, Ordering::Release);
     assert_eq!(
-        unsafe { native.submit_group_command(partial, source, size, ReadMemory, Both, Fast) },
+        unsafe {
+            guest::command::submit::<device::Traffic>(
+                &mut native,
+                partial,
+                source,
+                size,
+                ReadMemory,
+                Both,
+                Fast,
+            )
+        },
         Err(mapping::Error::State)
     );
     assert_eq!(source.observe_pair(partial).unwrap().pending, [true, false]);
@@ -736,13 +807,17 @@ pub(super) fn check(
         Err(mapping::Error::Gone)
     );
     unsafe { word.write_volatile(0) };
-    unsafe { native.submit_group_command(next, source, size, WriteMemory, Peer, Fast) }.unwrap();
+    let request = user::edu_write(saved);
+    unsafe { submit_user(&mut native, next, source, request) }.unwrap();
     assert_eq!(
         source.observe_pair(next).map(|v| v.pending),
         Ok([false, true])
     );
     returned(&mut native, next, source);
     assert_eq!(unsafe { word.read_volatile() }, TAG);
+    metal::boot::treaty::write(
+        "PASS user-edu captured=2 wrong-iova=1 bad-flags=1 read-only=1 peer-write=1\n",
+    );
     owner.nest().unproject(witness, 1).unwrap();
     assert_eq!(
         native.advance_view(witness, Fast),
@@ -905,13 +980,33 @@ pub(super) fn check(
     assert_eq!(binding.id(), reserved);
     let write = installed(&mut native, binding, source);
     assert_eq!(
-        unsafe { native.submit_command(read, source, size, WriteMemory, Fast) },
+        unsafe {
+            guest::command::submit::<device::Traffic>(
+                &mut native,
+                read,
+                source,
+                size,
+                WriteMemory,
+                external::RequesterMembers::Primary,
+                Fast,
+            )
+        },
         Err(mapping::Error::Gone)
     );
     device::LOSE_SUBMIT_ACK.store(true, Ordering::Release);
     device::HOLD_DRAIN.store(true, Ordering::Release);
     assert_eq!(
-        unsafe { native.submit_command(write, source, size, WriteMemory, Fast) },
+        unsafe {
+            guest::command::submit::<device::Traffic>(
+                &mut native,
+                write,
+                source,
+                size,
+                WriteMemory,
+                external::RequesterMembers::Primary,
+                Fast,
+            )
+        },
         Err(mapping::Error::State)
     );
     assert_eq!(source.association(), Ok(Some(write)));
@@ -920,7 +1015,17 @@ pub(super) fn check(
         Ok([true, false])
     );
     assert_eq!(
-        unsafe { native.submit_command(write, source, size, WriteMemory, Fast) },
+        unsafe {
+            guest::command::submit::<device::Traffic>(
+                &mut native,
+                write,
+                source,
+                size,
+                WriteMemory,
+                external::RequesterMembers::Primary,
+                Fast,
+            )
+        },
         Err(mapping::Error::Shut)
     );
     source.qualification().close().unwrap();
@@ -1109,6 +1214,58 @@ pub(super) fn check(
     );
 }
 
+// Trusted fixture boundary. Decode the original register snapshot once,
+// never fetch a mutable descriptor after checking it. The low word of a0
+// is SOURCE and the high word is DESTINATION. a1 holds COUNT, COMMAND
+// and a function mask. These words confer no binding or hardware authority.
+//
+// Safety: the fixture retains these exclusive, coherent EDU functions and
+// excludes CPU access to the projected bytes until their original drain.
+unsafe fn submit_user(
+    owner: &mut external::Custody,
+    original: external::RequesterAssociation,
+    source: &'static external::RequesterSlot,
+    [addresses, control]: [usize; 2],
+) -> Result<(), mapping::Error> {
+    use external::RequesterMembers::{Both, Peer, Primary};
+    let members = match control >> 40 {
+        1 => Primary,
+        2 => Peer,
+        3 => Both,
+        _ => return Err(mapping::Error::Scope),
+    };
+    let from = addresses as u32;
+    let to = (addresses >> 32) as u32;
+    let (address, direction) = match ((control >> 32) as u8, from, to) {
+        (1, address, 0x40000) => (address, Direction::ReadMemory),
+        (3, 0x40000, address) => (address, Direction::WriteMemory),
+        _ => return Err(mapping::Error::Scope),
+    };
+    let bytes = ByteLength::new(u64::from(control as u32));
+    unsafe {
+        owner.with_access(
+            original,
+            source,
+            bytes,
+            guest::command::rights(direction),
+            members,
+            Fast,
+            |port, range| {
+                range.start().get() == u64::from(address)
+                    && guest::command::supports::<device::Traffic>(port, range, direction)
+            },
+            |primary, peer, range| {
+                for port in [primary, peer].into_iter().flatten() {
+                    if !guest::command::issue::<device::Traffic>(port.enable()?, range, direction) {
+                        return Err(mapping::Error::State);
+                    }
+                }
+                Ok(())
+            },
+        )
+    }?
+}
+
 fn arm(
     owner: &mut external::Custody,
     projected_view: mapping::ViewId,
@@ -1141,7 +1298,7 @@ fn returned(
     binding: external::RequesterAssociation,
     source: &'static external::RequesterSlot,
 ) {
-    assert!(matches!(source.detach_command(), Err(mapping::Error::Busy)));
+    assert!(matches!(source.detach_drain(), Err(mapping::Error::Busy)));
     super::smp::await_condition(
         || match owner.advance_requester(binding, source, Fast).unwrap() {
             external::RequesterProgress::Pending => false,

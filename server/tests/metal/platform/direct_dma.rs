@@ -4,7 +4,7 @@ use core::{
     mem::MaybeUninit,
     sync::atomic::{AtomicBool, Ordering},
 };
-use metal::memory::access::treaty::command::{CommandControl, Direction};
+use guest::command::{CommandControl, Direction};
 use {
     limen_server::{
         basis::{
@@ -22,7 +22,7 @@ use {
             },
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
-        custody::dma::{CoherentWindow, Command, Outcome, Owner},
+        custody::aperture::{Aperture, CoherentWindow, Owner, Progress},
         entry::boot::Boot,
         utils::{
             allocator::treaty::{AllocationConstruction, Config},
@@ -293,6 +293,8 @@ unsafe impl CommandControl for Driver {
         }
         !LOSE_ACK.swap(false, Ordering::AcqRel)
     }
+}
+unsafe impl metal::memory::access::treaty::Drain for Driver {
     fn drained(&mut self) -> bool {
         edu::drained(&mut self.0, order) && !HOLD.load(Ordering::Acquire)
     }
@@ -338,10 +340,10 @@ fn controller(boot: &Boot<'_>) -> (Owner, OriginalConfig) {
         .map_err(|(_, e)| e)
         .unwrap();
     static mut DRIVER: MaybeUninit<Driver> = MaybeUninit::uninit();
-    static mut CONTROL: MaybeUninit<Command> = MaybeUninit::uninit();
+    static mut CONTROL: MaybeUninit<Aperture> = MaybeUninit::uninit();
     let driver = unsafe { (&mut *(&raw mut DRIVER)).write(Driver(bar)) };
     let path = unsafe { CoherentWindow::admit(owned, bus) }.unwrap();
-    let control = unsafe { Command::admit(source, driver, path, order_request) }
+    let control = unsafe { Aperture::admit(source, driver, path, order_request) }
         .map_err(|(_, _, e)| e)
         .unwrap();
     (
@@ -413,6 +415,17 @@ pub(super) fn check(boot: &Boot<'_>) {
     ) * 3;
     let (admin, config) = controller(boot);
     let owner = admin.consumer();
+    let submit = |id, permit, direction| unsafe {
+        owner.with_access(
+            &INPUT,
+            id,
+            permit,
+            guest::command::rights(direction),
+            Fast,
+            |port, extent| guest::command::supports::<Driver>(port, extent, direction),
+            |port, extent| guest::command::issue::<Driver>(port, extent, direction),
+        )
+    };
     assert_eq!(owner.bus_master_enabled(), Ok(false));
     let extent = memory::extent(START, DATA + PAGE);
     let retired = memory::retirement(boot, extent);
@@ -533,14 +546,14 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert_eq!(cpu_word(cpu_physical, 16, None, cpu), 0);
     let outside = prepare(24, Rights::READ);
     assert_eq!(
-        owner.submit(&INPUT, outside, permit, Direction::ReadMemory, Fast),
+        submit(outside, permit, Direction::ReadMemory),
         Err(Error::Scope)
     );
     assert_eq!(INPUT.observe(), Ok(Some(outside)));
     INPUT.cancel(outside, Fast).unwrap();
     let unaligned = prepare(9, Rights::READ);
     assert_eq!(
-        owner.submit(&INPUT, unaligned, permit, Direction::ReadMemory, Fast),
+        submit(unaligned, permit, Direction::ReadMemory),
         Err(Error::Access)
     );
     INPUT.cancel(unaligned, Fast).unwrap();
@@ -554,14 +567,14 @@ pub(super) fn check(boot: &Boot<'_>) {
         )
         .unwrap();
     assert_eq!(
-        owner.submit(&INPUT, other_audience, permit, Direction::ReadMemory, Fast),
+        submit(other_audience, permit, Direction::ReadMemory),
         Err(Error::Scope)
     );
     assert_eq!(INPUT.observe(), Ok(Some(other_audience)));
     INPUT.cancel(other_audience, Fast).unwrap();
     let read = prepare(8, Rights::READ);
     assert_eq!(
-        owner.submit(&INPUT, read, permit, Direction::WriteMemory, Fast),
+        submit(read, permit, Direction::WriteMemory),
         Err(Error::Access)
     );
     assert_eq!(COMMANDS.load(Ordering::Relaxed), 0);
@@ -572,39 +585,33 @@ pub(super) fn check(boot: &Boot<'_>) {
         .unwrap();
     let stale = branch.revoke().unwrap();
     assert!(matches!(
-        owner.submit(&INPUT, read, expired, Direction::ReadMemory, Fast),
+        submit(read, expired, Direction::ReadMemory),
         Err(Error::Pend(limen_server::basis::pend::Error::Revoked))
     ));
     assert_eq!(INPUT.observe(), Ok(Some(read)));
     expired.release().unwrap();
     assert!((0..32).any(|_| owner.advance_revocation(&stale, Fast).unwrap()));
 
-    assert_eq!(
-        owner.submit(&INPUT, read, permit, Direction::ReadMemory, Fast),
-        Ok(Outcome::Pending)
-    );
+    assert_eq!(submit(read, permit, Direction::ReadMemory), Ok(Some(true)));
     assert_eq!(admin.forget(read), Err(Error::Scope));
     let wait = |id| {
         complete(ticks, || {
             let result = owner.advance(id, Fast).unwrap();
-            (result != Outcome::Pending).then_some(result)
+            (result != Progress::Pending).then_some(result)
         })
     };
-    assert_eq!(wait(read), Outcome::Drained);
-    assert_eq!(owner.advance(read, Fast), Ok(Outcome::Drained));
+    assert_eq!(wait(read), Progress::Drained);
+    assert_eq!(owner.advance(read, Fast), Ok(Progress::Drained));
     // Until the previous receipt is acknowledged the one request slot is full.
     let copy = prepare(16, Rights::WRITE);
     assert_eq!(
-        owner.submit(&INPUT, copy, permit, Direction::WriteMemory, Fast),
+        submit(copy, permit, Direction::WriteMemory),
         Err(Error::Occupied)
     );
     assert_eq!(INPUT.observe(), Ok(Some(copy)));
     admin.forget(read).unwrap();
-    assert_eq!(
-        owner.submit(&INPUT, copy, permit, Direction::WriteMemory, Fast),
-        Ok(Outcome::Pending)
-    );
-    assert_eq!(wait(copy), Outcome::Drained);
+    assert_eq!(submit(copy, permit, Direction::WriteMemory), Ok(Some(true)));
+    assert_eq!(wait(copy), Progress::Drained);
     assert_eq!(admin.forget(read), Err(Error::Scope));
     assert_eq!(owner.original(), Ok(Some(copy)));
     admin.forget(copy).unwrap();
@@ -621,10 +628,8 @@ pub(super) fn check(boot: &Boot<'_>) {
     let write = prepare(20, Rights::WRITE);
     closing.arm(cell);
     LOSE_ACK.store(true, Ordering::Release);
-    assert_eq!(
-        owner.submit(&INPUT, write, permit, Direction::WriteMemory, Fast),
-        Ok(Outcome::Pending)
-    );
+    let acknowledgement = submit(write, permit, Direction::WriteMemory).unwrap();
+    assert_eq!(acknowledgement, Some(false));
     HOLD.store(true, Ordering::Release);
     assert_eq!(owner.original(), Ok(Some(write)));
     assert_eq!(owner.bus_master_enabled(), Ok(true));
@@ -682,9 +687,10 @@ pub(super) fn check(boot: &Boot<'_>) {
             .unwrap()
             .then_some(())
     });
-    assert_eq!(owner.advance(write, Fast), Ok(Outcome::DrainedUncertain));
-    assert_eq!(owner.advance(write, Fast), Ok(Outcome::DrainedUncertain));
+    assert_eq!(owner.advance(write, Fast), Ok(Progress::Drained));
+    assert_eq!(owner.advance(write, Fast), Ok(Progress::Drained));
     assert_eq!(owner.bus_master_enabled(), Ok(false));
+    assert_eq!(acknowledgement, Some(false));
     assert_eq!(COMMANDS.load(Ordering::Relaxed), 3);
     assert!((0..=2).any(|_| match cursor.advance(Fast).unwrap() {
         grip::Step::End => true,

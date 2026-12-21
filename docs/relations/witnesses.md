@@ -105,7 +105,7 @@ Check the assertions in the linked routine as well.
 | G11 | [`check_translations`](../../server/tests/metal/memory/mmu/internal/mapping.rs#L485) | `metal/memory/mmu/internal/mapping` |
 | G12 | [`check_expansion_retirement`](../../server/tests/metal/memory/mmu/internal/mapping.rs#L3421) | `metal/memory/mmu/internal/mapping` |
 | G13 | [`start`](../../server/tests/metal/memory/mmu/internal/ram_pager.rs#L70) | `metal/memory/mmu/internal/ram_pager` |
-| G14 | [`check`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L181) | `metal/memory/mmu/riscv64/internal/owned/external_view` |
+| G14 | [`check`](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L178) | `metal/memory/mmu/riscv64/internal/owned/external_view` |
 | G15 | [`check_publication`](../../server/tests/metal/memory/mmu/internal/recovery_publish.rs#L463) | `metal/memory/mmu/internal/recovery_publish` |
 | G16 | [`exercise`](../../server/tests/metal/memory/mmu/internal/shared_recovery.rs#L221) | `metal/memory/mmu/internal/shared_recovery` |
 | G17 | [`check_user_publication`](../../server/tests/metal/memory/mmu/internal/recovery_publish.rs#L336) | `metal/memory/mmu/internal/recovery_publish` |

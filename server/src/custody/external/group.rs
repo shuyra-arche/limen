@@ -23,7 +23,7 @@ impl RequesterSlot {
     ///
     /// # Safety
     /// Own the complete fixed hardware group, its two exclusive original
-    /// functions and both drain paths. Meet `admit` and `attach_command` for
+    /// functions and both drain paths. Meet `admit` and `attach_drain` for
     /// both members, including all alias, routing and hotplug restrictions.
     pub unsafe fn with_peer(
         mut self,
@@ -126,7 +126,7 @@ impl RequesterSlot {
         let peer = local.peer.as_ref().ok_or(Error::Scope)?;
         if local.guarded_nest.is_some()
             || !matches!(local.position.state, Outcome::Vacant)
-            || local.command.is_some()
+            || local.drain.is_some()
             || peer.pending()
             || peer.retained()
         {

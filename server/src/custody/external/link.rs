@@ -13,7 +13,7 @@ use crate::{
     utils::sync::treaty::TurnWorkspace,
 };
 use core::{cell::RefCell, num::NonZeroUsize, ptr};
-use metal::memory::access::treaty::command::CommandControl;
+use metal::memory::access::treaty::Drain;
 use metal::memory::mmu::treaty::external::{
     Controller as NativeController, RequesterBinding, UsePhase,
 };
@@ -43,7 +43,7 @@ pub(super) struct Association {
     deck: DeckId,
     binding: RequesterBinding,
     projection: Option<ViewPositions>,
-    // One prepaid primary command. Vacant admits one submission,
+    // One prepaid primary opening. Vacant admits one submission,
     // Pending retains its stop duty, Ready permanently bars admission.
     // A peer's independent drain stays with that peer.
     pub(super) primary: Outcome<(), ()>,
@@ -78,7 +78,7 @@ pub(super) struct Resident {
     pub(super) closing: bool,
     pub(super) guarded_nest: Option<NestId>,
     pub(super) control: RequesterControl<NativeController>,
-    pub(super) command: Option<&'static mut dyn CommandControl>,
+    pub(super) drain: Option<&'static mut dyn Drain>,
     pub(super) peer: Option<metal::memory::mmu::treaty::external::peer::Peer>,
     pub(super) input: u32,
     pub(super) position: Position,
@@ -146,7 +146,7 @@ impl RequesterSlot {
                 closing: false,
                 guarded_nest: None,
                 control,
-                command: None,
+                drain: None,
                 peer: None,
                 input,
                 position: LocalPosition {
@@ -314,7 +314,7 @@ impl RequesterSlot {
         if resident.peer.is_some()
             || resident.guarded_nest.is_some()
             || !matches!(resident.position.state, Outcome::Vacant)
-            || resident.command.is_some()
+            || resident.drain.is_some()
         {
             return Err(Error::Busy);
         }
@@ -552,11 +552,11 @@ impl Custody {
         let deck = original.deck();
         let nesting = self.locator();
         // An accepted aperture belongs to exactly one preclaimed device
-        // request. Keep its driver, tree and data exposure until all effects
+        // request. Keep its drain, tree and data exposure until all effects
         // settle, including an uncertain enable or a partial submission.
         let primary_drained = if run.primary_pending() {
             if local
-                .command
+                .drain
                 .as_mut()
                 .expect("retained device worker")
                 .drained()

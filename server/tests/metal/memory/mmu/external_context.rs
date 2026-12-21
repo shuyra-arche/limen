@@ -4,6 +4,7 @@
 mod retirement_owner;
 use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use guest::command::{CommandControl, Direction};
 use limen_server::basis::cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot};
 use limen_server::basis::mapping::{DeckClose, DeckPublication};
 use limen_server::basis::mapping::{DeckOperation, DeckRights, ViewStorage};
@@ -25,7 +26,6 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use metal::memory::access::treaty::command::{CommandControl, Direction};
 use metal::model::{
     ByteLength, ByteOffset, ExternalAddress, InternalAddress, PhysicalAddress, PhysicalRange,
 };
@@ -130,7 +130,8 @@ unsafe impl<D: CommandControl> CommandControl for Endpoint<D> {
         // Lose the write acknowledgement only after the real EDU issue.
         direction == Direction::ReadMemory
     }
-
+}
+unsafe impl<D: CommandControl> metal::memory::access::treaty::Drain for Endpoint<D> {
     fn drained(&mut self) -> bool {
         let done = self.0.drained();
         DEVICE_DONE.store(done, SeqCst);
@@ -163,7 +164,7 @@ struct Grants {
 }
 
 #[inline(never)]
-fn transfer(
+fn transfer<D: CommandControl>(
     owner: &mut Custody,
     grants: &Grants,
     source: &'static RequesterSlot,
@@ -289,7 +290,17 @@ fn transfer(
             Direction::ReadMemory
         };
         assert_eq!(
-            unsafe { owner.submit_command(original, source, ByteLength::new(4), denied, Fast) },
+            unsafe {
+                guest::command::submit::<Endpoint<D>>(
+                    owner,
+                    original,
+                    source,
+                    ByteLength::new(4),
+                    denied,
+                    external::RequesterMembers::Primary,
+                    Fast,
+                )
+            },
             Err(mapping::Error::Scope)
         );
     }
@@ -299,7 +310,17 @@ fn transfer(
     HOLD_DRAIN.store(true, SeqCst);
     DEVICE_DONE.store(false, SeqCst);
     assert_eq!(
-        unsafe { owner.submit_command(original, source, ByteLength::new(4), direction, Fast) },
+        unsafe {
+            guest::command::submit::<Endpoint<D>>(
+                owner,
+                original,
+                source,
+                ByteLength::new(4),
+                direction,
+                external::RequesterMembers::Primary,
+                Fast,
+            )
+        },
         if read {
             Ok(())
         } else {
@@ -308,7 +329,17 @@ fn transfer(
     );
     source.begin_unbind(original).unwrap();
     assert_eq!(
-        unsafe { owner.submit_command(original, source, ByteLength::new(4), direction, Fast) },
+        unsafe {
+            guest::command::submit::<Endpoint<D>>(
+                owner,
+                original,
+                source,
+                ByteLength::new(4),
+                direction,
+                external::RequesterMembers::Primary,
+                Fast,
+            )
+        },
         Err(mapping::Error::Shut)
     );
     if close_parent {
@@ -339,7 +370,7 @@ fn transfer(
     assert!(DEVICE_DONE.load(SeqCst));
     let retained = |owner: &mut Custody| {
         assert_eq!(source.association(), Ok(Some(original)));
-        assert!(matches!(source.detach_command(), Err(mapping::Error::Busy)));
+        assert!(matches!(source.detach_drain(), Err(mapping::Error::Busy)));
         assert_eq!(owner.observe_deck(deck).unwrap().root, Some(root));
         assert_eq!(owner.advance_view(view, Fast), Ok(ViewProgress::Pending));
         assert_eq!(
@@ -415,7 +446,10 @@ fn transfer(
     original
 }
 
-pub(crate) fn check<C: external::RequesterProvider<Format = crate::ExternalFormat>>(
+pub(crate) fn check<
+    D: CommandControl,
+    C: external::RequesterProvider<Format = crate::ExternalFormat>,
+>(
     boot: &Boot<'_>,
     source: &'static RequesterSlot,
     format: crate::ExternalFormat,
@@ -423,7 +457,7 @@ pub(crate) fn check<C: external::RequesterProvider<Format = crate::ExternalForma
 ) {
     let original = core::ptr::from_ref(slot);
     let mut storage = Some(slot);
-    let owner = check_via(
+    let owner = check_via::<D>(
         boot,
         source,
         format,
@@ -454,7 +488,7 @@ type Attached = (
     limen_server::basis::pend::BranchRevoker,
 );
 
-pub(crate) fn check_via(
+pub(crate) fn check_via<D: CommandControl>(
     boot: &Boot<'_>,
     source: &'static RequesterSlot,
     format: crate::ExternalFormat,
@@ -584,7 +618,7 @@ pub(crate) fn check_via(
         (&mut *(&raw mut DATA)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let target = memory::extent(start + 12 * PAGE, start + 13 * PAGE);
-    let first = transfer(
+    let first = transfer::<D>(
         &mut owner,
         &grants,
         source,
@@ -595,7 +629,7 @@ pub(crate) fn check_via(
         false,
         supply,
     );
-    let second = transfer(
+    let second = transfer::<D>(
         &mut owner,
         &grants,
         source,

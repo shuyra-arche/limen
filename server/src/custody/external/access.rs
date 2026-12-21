@@ -1,4 +1,4 @@
-//! One preclaimed, independently recoverable DMA operation per binding.
+//! One opening per binding, with independent drain for each enabled source.
 use super::{Custody, RequesterAssociation, RequesterSlot};
 use crate::basis::material::Rights;
 use crate::basis::{
@@ -9,7 +9,7 @@ use crate::utils::identity::treaty::Outcome;
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 use metal::model::ByteLength;
 
-use metal::memory::access::treaty::command::{CommandControl, Direction};
+use metal::memory::access::treaty::Drain;
 
 /// Select the original issuing functions of a fixed group. Both members can
 /// read the same authorized range concurrently. A writer must be exclusive.
@@ -20,83 +20,89 @@ pub enum RequesterMembers {
     Both,
 }
 
+/// A single opportunity to open one of the admitted sources. An unused
+/// port has no hardware effects. The original owner retains the drain even
+/// if enable fails or the issuer never reports a result.
+pub struct Port<'a>(Member<'a>);
+
+enum Member<'a> {
+    Primary(
+        &'a mut Outcome<(), ()>,
+        &'a mut metal::pci::EcamBusMaster<'static>,
+        &'a mut dyn Drain,
+    ),
+    Peer(&'a mut metal::memory::mmu::treaty::external::peer::Peer),
+}
+
+impl<'a> Port<'a> {
+    pub fn enable(self) -> Result<&'a mut dyn Drain, Error> {
+        match self.0 {
+            Member::Primary(pending, function, drain) => {
+                *pending = Outcome::Pending(());
+                unsafe { function.enable() }.map_err(|_| Error::State)?;
+                Ok(drain)
+            }
+            Member::Peer(peer) => unsafe { Ok(peer.enable()?) },
+        }
+    }
+}
+
 impl RequesterSlot {
     /// # Safety
     /// The supplied device control belongs to this exact stopped group and
-    /// satisfies the CommandControl contract over all of its transaction paths.
-    pub unsafe fn attach_command(
+    /// satisfies the Drain contract over all of its transaction paths.
+    pub unsafe fn attach_drain(
         &self,
-        driver: &'static mut dyn CommandControl,
-    ) -> Result<(), (&'static mut dyn CommandControl, Error)> {
+        drain: &'static mut dyn Drain,
+    ) -> Result<(), (&'static mut dyn Drain, Error)> {
         let Ok(mut slot) = self.0.try_borrow_mut() else {
-            return Err((driver, Error::Busy));
+            return Err((drain, Error::Busy));
         };
         let Some(source) = slot.as_mut() else {
-            return Err((driver, Error::Gone));
+            return Err((drain, Error::Gone));
         };
-        if source.position.state.ready().is_some() || source.command.is_some() {
-            return Err((driver, Error::Busy));
+        if source.position.state.ready().is_some() || source.drain.is_some() {
+            return Err((drain, Error::Busy));
         }
-        source.command = Some(driver);
+        source.drain = Some(drain);
         Ok(())
     }
 
-    pub fn detach_command(&self) -> Result<&'static mut dyn CommandControl, Error> {
+    pub fn detach_drain(&self) -> Result<&'static mut dyn Drain, Error> {
         let mut slot = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let source = slot.as_mut().ok_or(Error::Gone)?;
         if source.position.state.ready().is_some() {
             return Err(Error::Busy);
         }
-        source.command.take().ok_or(Error::Gone)
+        source.drain.take().ok_or(Error::Gone)
     }
 }
 
 impl Custody {
-    /// Claim one transfer starting at the original projected address. The
-    /// resident worker drives drain and withdrawal even if the submitter
-    /// leaves. A partial hardware submission returns State and remains
-    /// discoverable in the original link; never repeat the command.
+    /// Admit once against the original View and association. Both positions
+    /// are reserved together. The issuer chooses which ports to exercise and
+    /// in what order, outside the Turn. Only Err permits another admission
+    /// attempt. No issuer result participates in retirement.
     ///
     /// # Safety
-    /// Synchronize outside CPU accesses to this physical buffer. Meet the
-    /// attaching platform's stable, coherent, exclusive device contract.
-    pub unsafe fn submit_command(
+    /// Synchronize competing access. Check must be side-effect free with
+    /// respect to the device. Confine each enabled member to the admitted
+    /// range and rights and preserve its independent drain. Both callbacks
+    /// must be bounded and cannot unwind or retain a native control.
+    pub unsafe fn with_access<R>(
         &mut self,
         original: RequesterAssociation,
         source: &'static RequesterSlot,
         bytes: ByteLength,
-        direction: Direction,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        unsafe {
-            self.submit_group_command(
-                original,
-                source,
-                bytes,
-                direction,
-                RequesterMembers::Primary,
-                mode,
-            )
-        }
-    }
-
-    /// Claim one command per physical member of a prequalified pair, addressing
-    /// the same original grant. Both source controls remain recoverable after
-    /// partial submission or an unconfirmed acknowledgement.
-    ///
-    /// # Safety
-    /// Meet the source and buffer synchronization contract of `submit_command`
-    /// for both original functions. Serialize external access to the projected range.
-    pub unsafe fn submit_group_command(
-        &mut self,
-        original: RequesterAssociation,
-        source: &'static RequesterSlot,
-        bytes: ByteLength,
-        direction: Direction,
+        required: Rights,
         members: RequesterMembers,
         mode: TurnMode,
-    ) -> Result<(), Error> {
-        if members == RequesterMembers::Both && direction == Direction::WriteMemory {
+        check: impl Fn(&dyn Drain, metal::model::ExternalRange) -> bool,
+        open: impl FnOnce(Option<Port<'_>>, Option<Port<'_>>, metal::model::ExternalRange) -> R,
+    ) -> Result<R, Error> {
+        if !matches!(required, Rights::READ | Rights::WRITE | Rights::READ_WRITE)
+            || (members == RequesterMembers::Both && required != Rights::READ)
+        {
             return Err(Error::Scope);
         }
         if original.deck().nest() != self.id() || bytes.get() == 0 {
@@ -109,7 +115,7 @@ impl Custody {
         if !run.accepting() {
             return Err(Error::Shut);
         }
-        let driver = resident.command.as_mut().ok_or(Error::Scope)?;
+        let drain = resident.drain.as_mut().ok_or(Error::Scope)?;
         let binding = self.locator();
         let admission = binding.view_admission(view)?;
         let (grant, rights) = binding.state().acquire(|state| {
@@ -118,7 +124,7 @@ impl Custody {
             Ok::<_, Error>((grant, state.initial_view_rights(view)?))
         })??;
         // The exclusive worker and source keep this native material, range,
-        // drivers and function selection stable across the joint claim.
+        // drains and function selection stable across the joint claim.
         if original.deck() != self.deck() {
             return Err(Error::Scope);
         }
@@ -132,22 +138,17 @@ impl Custody {
             return Err(Error::Busy);
         }
         let range = leaf.as_ref().ok_or(Error::State)?.range();
-        let start = range.start();
+        let extent = range.start().range(bytes).ok_or(Error::Scope)?;
         if bytes.get() > range.length().get()
-            || !matches!(
-                (direction, rights),
-                (_, Rights::READ_WRITE)
-                    | (Direction::ReadMemory, Rights::READ)
-                    | (Direction::WriteMemory, Rights::WRITE)
-            )
-            || (members != RequesterMembers::Peer
-                && !driver.supports(start.get(), bytes.get(), direction))
+            || !Rights::READ_WRITE.covers(rights)
+            || !rights.covers(required)
+            || (members != RequesterMembers::Peer && !check(*drain, extent))
         {
             return Err(Error::Scope);
         }
         if members != RequesterMembers::Primary {
             let peer = resident.peer.as_mut().ok_or(Error::Scope)?;
-            if !peer.ready() || !peer.supports(start, bytes, direction) {
+            if !peer.ready() || !check(peer.witness(), extent) {
                 return Err(Error::Scope);
             }
             if !peer.stopped()? {
@@ -194,43 +195,22 @@ impl Custody {
             if state.nest(binding.id())?.phase != Phase::Living {
                 return Err(Error::Shut);
             }
-            // One association can claim exactly once. Each selected original
-            // source has a prepaid drain position before the first PCI write.
-            run.primary = match members {
-                RequesterMembers::Primary | RequesterMembers::Both => Outcome::Pending(()),
-                RequesterMembers::Peer => Outcome::Ready(()),
-            };
-            if members != RequesterMembers::Primary {
-                resident.peer.as_mut().expect("validated pair").claim();
-            }
+            // Close admission before exposing either port. The exclusive
+            // source borrow prevents retirement until the issuer returns.
+            // Each port records its own drain before the first PCI write.
+            run.primary = Outcome::Ready(());
             Ok::<_, Error>(())
         })??;
-
-        if run.primary_pending()
-            && (unsafe { resident.control.function.enable() }.is_err()
-                || !unsafe { driver.submit(start.get(), bytes.get(), direction) })
-        {
-            // Primary may have issued. The peer has not reached its enable.
-            if members == RequesterMembers::Both {
-                unsafe {
-                    resident
-                        .peer
-                        .as_mut()
-                        .expect("validated pair")
-                        .cancel_unissued()
-                };
-            }
-            return Err(Error::State);
-        }
-        if members != RequesterMembers::Primary {
-            unsafe {
-                resident
-                    .peer
-                    .as_mut()
-                    .expect("validated pair")
-                    .issue_claimed(start, bytes, direction)
-            }?;
-        }
-        Ok(())
+        let primary = (members != RequesterMembers::Peer).then_some(Port(Member::Primary(
+            &mut run.primary,
+            &mut resident.control.function,
+            *drain,
+        )));
+        let peer = (members != RequesterMembers::Primary).then(|| {
+            Port(Member::Peer(
+                resident.peer.as_mut().expect("validated pair"),
+            ))
+        });
+        Ok(open(primary, peer, extent))
     }
 }

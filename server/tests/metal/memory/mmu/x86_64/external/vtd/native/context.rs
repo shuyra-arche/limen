@@ -3,7 +3,7 @@ use super::edu::{Endpoint, REQUESTER};
 use crate::external_context;
 use core::{mem::MaybeUninit, ptr};
 use limen_server::basis::mapping::Qualification;
-use metal::memory::access::treaty::command::CommandControl;
+use metal::memory::access::treaty::Drain;
 use metal::memory::mmu::external::usage::controller::source::Route;
 use {
     limen_server::{
@@ -62,13 +62,13 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
     source
         .recheck_topology(Route::Acpi(acpi, 0, REQUESTER))
         .unwrap();
-    unsafe { source.attach_command(driver) }
+    unsafe { source.attach_drain(driver) }
         .map_err(|(_, error)| error)
         .unwrap();
 
-    external_context::check(boot, source, format, root_slot);
+    external_context::check::<Endpoint, _>(boot, source, format, root_slot);
 
-    let returned: &mut dyn CommandControl = source.detach_command().unwrap();
+    let returned: &mut dyn Drain = source.detach_drain().unwrap();
     assert_eq!(ptr::from_mut(returned).cast::<()>(), original_driver);
     assert!(returned.drained());
     let mut returned = source.reclaim::<Provided<Controller>>().unwrap();

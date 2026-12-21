@@ -1,10 +1,10 @@
 //! A CPU and an unbound device use successive slots in one Nest directory.
 use super::*;
+use guest::command::{CommandControl, Direction};
 use limen_server::basis::mapping::Qualification;
 use limen_server::basis::mapping::{DeckClose, DeckPublication};
 use limen_server::custody::external;
 use limen_server::custody::internal::Custody;
-use metal::memory::access::treaty::command::{CommandControl, Direction};
 use metal::memory::mmu::external::usage::controller::source::Route;
 use metal::{
     description::treaty::devicetree::{DeviceTree, NodeId},
@@ -95,7 +95,7 @@ use limen_server::utils::sync::treaty::TurnLock;
 pub(super) static REVOKE_IN_PREFLIGHT: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
 pub(super) static REVOKE_AT_ISSUE: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
 
-struct Traffic {
+pub(super) struct Traffic {
     registers: RegisterWindow<'static>,
     peer: bool,
 }
@@ -122,6 +122,8 @@ unsafe impl CommandControl for Traffic {
         unsafe { edu_request::start(&mut self.registers, order, start as u32, dir) };
         !LOSE_SUBMIT_ACK.swap(false, Ordering::AcqRel)
     }
+}
+unsafe impl metal::memory::access::treaty::Drain for Traffic {
     fn drained(&mut self) -> bool {
         let hold = if self.peer {
             &PEER_HOLD_DRAIN
@@ -349,7 +351,7 @@ pub(super) fn with_controller(
     };
     let peer = external::RequesterPeer {
         function: peer_function,
-        driver,
+        drain: driver,
     };
     let (primary, peer, error) =
         unsafe { primary.with_peer(tree, controls.host, [RID, RID], peer) }
@@ -376,11 +378,11 @@ pub(super) fn with_controller(
             peer: false,
         })
     };
-    unsafe { slot.attach_command(driver) }
+    unsafe { slot.attach_drain(driver) }
         .map_err(|(_, e)| e)
         .unwrap();
     check(profile, slot, prior.id());
-    slot.detach_command().unwrap();
+    slot.detach_drain().unwrap();
     assert!(matches!(
         slot.reclaim::<external::Provided<iommu::Controller>>(),
         Err(mapping::Error::Busy)

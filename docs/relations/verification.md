@@ -174,9 +174,9 @@ to the earlier revision. Use separate Cargo target directories.
   settlement succeeds. A second edit sees no leaf to unmap.
 - [CPU refusal](../../server/tests/metal/memory/mmu/internal/mapping.rs#L309)
   leaves the same Palm and no Memo on two successive attempts.
-  [Device refusal](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L377)
+  [Device refusal](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L374)
   leaves the descriptor empty and the previous Memo with just one View.
-  A [cancelled reservation](../../server/tests/metal/memory/mmu/external_context.rs#L223)
+  A [cancelled reservation](../../server/tests/metal/memory/mmu/external_context.rs#L224)
   cannot consume the sole device slot after reissue.
   [Fixed admission](../../server/tests/metal/memory/mmu/riscv64/internal/owned/fixed.rs#L259)
   is active before the first poll.
@@ -599,7 +599,8 @@ Use [native handoff checks](#native-handoff-checks) for the latest run.
 
 ## Physical access storage
 
-Compare `ddaa448` with the change that moved audience selections to View.
+Compare `ddaa448` with `bad5b2b`, which moved audience selections to View.
+The measurements below predate the removal of device command handling.
 Build each checkout in its own target directory with the pinned toolchain.
 
 ```sh

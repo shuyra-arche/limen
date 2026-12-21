@@ -1,10 +1,10 @@
 //! The second original PCI source, its native command and independent DMA drain.
 use super::super::binding::{accepted, confirmed};
 use super::{Error, source::RequesterProvider};
-use crate::model::{ByteLength, ExternalAddress};
+
 use crate::{
     memory::{
-        access::treaty::command::{CommandControl, Direction},
+        access::treaty::Drain,
         mmu::treaty::{BindingChange, BindingEffect},
     },
     pci::EcamBusMaster,
@@ -14,7 +14,7 @@ use crate::{
 #[must_use]
 pub struct RequesterPeer {
     pub function: EcamBusMaster<'static>,
-    pub driver: &'static mut dyn CommandControl,
+    pub drain: &'static mut dyn Drain,
 }
 
 pub struct Peer {
@@ -58,19 +58,6 @@ impl Peer {
         self.pending
     }
 
-    /// Reserve the drain obligation before either member can issue.
-    pub fn claim(&mut self) {
-        assert!(!self.pending);
-        self.pending = true;
-    }
-
-    /// # Safety
-    /// This member has neither enabled its function nor issued its command.
-    pub unsafe fn cancel_unissued(&mut self) {
-        assert!(self.pending);
-        self.pending = false;
-    }
-
     pub fn into_control(self) -> RequesterPeer {
         assert!(!self.pending && !self.retained());
         self.control
@@ -109,38 +96,23 @@ impl Peer {
             .map_err(|_| Error::State)
     }
 
-    pub fn supports(
-        &self,
-        start: ExternalAddress,
-        bytes: ByteLength,
-        direction: Direction,
-    ) -> bool {
-        self.control
-            .driver
-            .supports(start.get(), bytes.get(), direction)
+    pub fn witness(&self) -> &dyn Drain {
+        self.control.drain
     }
 
-    pub unsafe fn issue_claimed(
-        &mut self,
-        start: ExternalAddress,
-        bytes: ByteLength,
-        direction: Direction,
-    ) -> Result<(), Error> {
-        debug_assert!(self.pending);
+    /// # Safety
+    /// An exclusive caller has admitted this exact member and reserved its
+    /// drain position. Keep the binding and controls until drain completes.
+    pub unsafe fn enable(&mut self) -> Result<&mut dyn Drain, Error> {
+        assert!(!self.pending);
+        self.pending = true;
         unsafe { self.control.function.enable() }.map_err(|_| Error::State)?;
-        if !unsafe {
-            self.control
-                .driver
-                .submit(start.get(), bytes.get(), direction)
-        } {
-            return Err(Error::State);
-        }
-        Ok(())
+        Ok(self.control.drain)
     }
 
     pub fn drain(&mut self) -> Result<bool, Error> {
         if self.pending {
-            if !self.control.driver.drained() {
+            if !self.control.drain.drained() {
                 return Ok(false);
             }
             self.control.function.stop().map_err(|_| Error::State)?;

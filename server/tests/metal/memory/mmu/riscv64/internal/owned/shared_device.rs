@@ -97,11 +97,13 @@ pub(super) fn check(
     );
     device::HOLD_DRAIN.store(true, Ordering::Release);
     unsafe {
-        native.submit_command(
+        guest::command::submit::<device::Traffic>(
+            native,
             binding,
             source,
             ByteLength::new(4),
             Direction::ReadMemory,
+            external::RequesterMembers::Primary,
             Fast,
         )
     }

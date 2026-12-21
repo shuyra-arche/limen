@@ -204,11 +204,11 @@ fn nest(
     let driver =
         unsafe { (&mut *(&raw mut DRIVER)).write(crate::external_context::Endpoint(driver)) };
     let original_driver = core::ptr::from_mut(driver).addr();
-    unsafe { slot.attach_command(driver) }
+    unsafe { slot.attach_drain(driver) }
         .map_err(|(_, error)| error)
         .unwrap();
-    crate::external_context::check(boot, slot, Format::new(1).unwrap(), root_slot);
-    let driver = slot.detach_command().unwrap();
+    crate::external_context::check::<Endpoint, _>(boot, slot, Format::new(1).unwrap(), root_slot);
+    let driver = slot.detach_drain().unwrap();
     assert_eq!(core::ptr::from_mut(driver).addr(), original_driver);
     assert!(driver.drained());
     let mut returned = slot.reclaim::<Provided<Controller>>().unwrap();

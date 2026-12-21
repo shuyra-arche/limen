@@ -74,6 +74,9 @@ static TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Software);
 
 unsafe extern "C" {
     static limen_user_witness: u8;
+    static limen_user_edu: u8;
+    static limen_user_edu_read: u8;
+    static limen_user_edu_write: u8;
     static limen_user_witness_first: u8;
     static limen_user_witness_second: u8;
     static limen_user_witness_fetch: u8;
@@ -724,6 +727,26 @@ limen_published_plic_wait_second_end:
     bne gp, t0, .Lbad_unit
     li a3, 0x781
     j .Lexit_unit
+    // The User names its IOVA, EDU buffer, byte count, command and
+    // members. First read on both functions. After resumption write back
+    // from the second function alone. No MMIO page is mapped to User.
+    .globl limen_user_edu
+limen_user_edu:
+    mv s0, a0
+    li t0, 0x40000
+    slli t1, t0, 32
+    or a0, s0, t1
+    li a1, 0x030100000004
+    .globl limen_user_edu_read
+limen_user_edu_read:
+    ecall
+    slli a0, s0, 32
+    li t0, 0x40000
+    or a0, a0, t0
+    li a1, 0x020300000004
+    .globl limen_user_edu_write
+limen_user_edu_write:
+    ecall
     .option pop
     .balign 4096
     .popsection
@@ -1319,6 +1342,28 @@ pub(super) fn check_live_translation(active: &mut Usage<'_, '_, CellPage>, root:
         (13, load, DYNAMIC as usize)
     );
     write("PASS live User translation admits only the actual readonly page until removal\n");
+}
+
+/// This fixture's private two-register protocol uses an actual User trap.
+/// Only the suspended User owns the second half of the transfer.
+pub(super) fn edu_read(address: u32) -> ([usize; 2], UserContinuation) {
+    let entry = user_address(&raw const limen_user_edu);
+    let capture = enter(Context::current().unwrap(), entry, address as usize);
+    let report = capture.report();
+    assert_eq!(
+        (report.cause, report.pc),
+        (8, user_address(&raw const limen_user_edu_read))
+    );
+    (report.arguments, capture.after_call().ok().unwrap())
+}
+
+pub(super) fn edu_write(saved: UserContinuation) -> [usize; 2] {
+    let report = unsafe { TRAP.enter_user(saved) }.ok().unwrap().report();
+    assert_eq!(
+        (report.cause, report.pc),
+        (8, user_address(&raw const limen_user_edu_write))
+    );
+    report.arguments
 }
 
 pub(super) fn check_recovered_read(address: u64, value: Option<u64>) {

@@ -21,7 +21,7 @@ walkthrough](memory.md) explains which value survives each handoff.
 | Maintenance names in Cell and Flat | `basis::care` for requests, control, receipts, rounds, `CareSlice`, `CareZero` and `CareCopy`. |
 | `basis::nest` | Keep `logical_address` and `logical_range` here. Use `basis::mapping` for owners, Span, Memo, Deck, View and native qualification. |
 | Recovery types and `nest::delivery` | `basis::pager` and `basis::pager::delivery`. The latter exports `Error` for the former `DeliveryError`. |
-| `cross::custody` and `cross::usage` | `custody` and `custody::dma`. Keep the original native owner until completion. |
+| `cross::custody` and `cross::usage` | `custody` and `custody::aperture`. Keep the original native owner until drain and stop. |
 | `cross::fault` | `cross::continuation::fault` for Unit suspension and termination. Fault requests and their delivery belong to `basis::pager`. |
 | `cross::maintenance` and `cross::span` | `care::Error` and `span::{Error, ReserveDelivery}`. The typed holding still comes from `cross::holding`. |
 
@@ -106,6 +106,31 @@ See [Zero, Copy and recovery](../memory-maintenance.md#zero-copy-and-recovery).
 
 The change leaves `Range`, `Memo`, the generic `identity::treaty::Use`
 and Pend's own registration types in their existing roles.
+
+### Device access
+
+Rebuild all trusted adapters. The [fixed window](../../server/src/custody/aperture.rs#L168)
+now takes a bounded preflight and issuer. An outer error leaves the prepared
+access untouched. Both success variants require retirement. `Ok(None)`
+means PCI enable was uncertain and the issuer did not run. `Ok(Some(r))`
+delivers the issuer's result immediately. Only `advance` can establish
+`Progress::Drained`. Preserve any uncertainty in the issuer across that return.
+
+For a [projected View](../../server/src/custody/external/access.rs#L92),
+install the original `Drain` through `attach_drain`. Select the members
+and rights before admission. Each port can enable once. After admission,
+an issuer error leaves the association closed to replay. Keep advancing
+the original association and use `detach_drain` only after withdrawal.
+
+For [RISC-V Bare](../../metal/riscv64/standard/src/mmu/iommu/fixed/group.rs#L191),
+pass the device check at admission and opening. Keep the acknowledgement
+with the caller. `Group::drained` observes the original stop cursor.
+An uncertain enable consumes that member's opening.
+
+These are unsafe native interfaces. A trusted adapter must confine the
+issuer to the admitted bytes and rights. The callbacks run synchronously
+outside the Turn. They are never user pointers. The [EDU example](memory.md#device-access)
+uses a private guest protocol without changing Treaty.
 
 ## Pass the original identity
 

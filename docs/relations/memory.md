@@ -105,7 +105,7 @@ checks both generations, the owner and the mode. One remaining shared use
 cannot satisfy this check. The original Mark fixes the byte interval.
 Exclusive use forbids narrowing. The [CPU](../../server/src/basis/material/general/direct/mod.rs#L234)
 recovers the interval and rights before touching one byte. The
-[controller](../../server/src/custody/dma.rs#L247) waits for device and
+[fixed window](../../server/src/custody/aperture.rs#L224) waits for device and
 fabric drain, stops the source and orders memory before returning both
 registrations. Neither consumer keeps a second copy of the physical terms.
 
@@ -115,6 +115,30 @@ selections effective until [native completion](../../server/src/basis/mapping/vi
 The replacement brings its own access and selections. Narrowing keeps the
 original selections. Withdrawal checks all retained revisions before
 returning either use. The consumer decides how many uses end.
+
+### Device access
+
+The [RV64 User](../../server/tests/metal/memory/mmu/riscv64/internal/owned/user.rs#L1349)
+packs an EDU read into two registers and traps. After the original read
+drains, the same continuation requests a write from the peer alone.
+The [trusted fixture](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L1224)
+checks the entire snapshot, including the device buffer, count, operation,
+member mask and IOVA against the retained leaf. The caller supplies no
+authority through those words. The original Link, View and grants determine
+whether the selected sources can open. A changed IOVA, unknown flag or
+write on a read-only View must leave the association available.
+
+The issuer controls the order of register writes and the meaning of an
+acknowledgement. Each enabled source owes its own [drain and stop](../../server/src/custody/external/link.rs#L539).
+A failed enable may already have taken effect. A selected port that never
+reached enable has no such duty. The owner retains the tree and bytes
+through every outstanding drain even when the issuer disappears.
+
+This is an isolated test of User request construction and trusted issue.
+The guest never maps a raw PCI doorbell into User. Neither an untranslated
+window nor Bare confines arbitrary bus traffic. A production User service
+still needs a delegated route, a way to exclude new issues on revocation,
+and a platform proof of quiescence independent of User.
 
 ### Map and Project
 
