@@ -6,6 +6,7 @@ and authority each operation actually needs to meet that rule.
 
 | Start here | What to check |
 | --- | --- |
+| [Who can retire a use](settlement.md) | Trace an accepted Copy, replay, handoff and final return |
 | [Memory ownership](memory.md) | Local checks, handoff boundaries and retained obligations |
 | [Flat declarations](flat.md) | 157 decisions on holdings, care, conversion, content and DELETE |
 | [Nest declarations](nest.md) | 162 decisions on addresses, projection, execution, recovery and delivery |

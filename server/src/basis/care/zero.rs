@@ -38,10 +38,7 @@ impl CareZero {
     /// Preserve the original coherent-RAM qualification and exclude
     /// conflicting access until completion is published.
     pub unsafe fn clear(&'static self, access: grip::Id) -> Result<(), Error> {
-        if let Some(claim) = self.claim([access])? {
-            unsafe { claim.clear() };
-        }
-        Ok(())
+        unsafe { self.run_zero(access) }
     }
 
     fn with_maintenance_authority<R>(

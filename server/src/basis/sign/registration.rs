@@ -101,13 +101,15 @@ impl<const N: usize> Registrations<N> {
         );
     }
 
-    fn recycle(&mut self, local: RegistrationId) {
-        self.records
+    fn recycle(&mut self, local: RegistrationId) -> Link {
+        let link = self
+            .records
             .remove_settled(local.0.local())
             .expect("original registration");
         if !self.has_waits() {
             self.source = None;
         }
+        link
     }
 }
 
@@ -121,7 +123,7 @@ pub(crate) trait LocalTable {
     ) -> Result<Option<Registration>, WaitError>;
     fn link(&mut self, local: RegistrationId, member: Member, grant: Option<RegisteredUse>);
     fn rollback(&mut self, local: RegistrationId, member: Member);
-    fn retire(&mut self, local: RegistrationId, member: Member);
+    fn retire(&mut self, local: RegistrationId, member: Member) -> Option<RegisteredUse>;
 }
 
 impl<const N: usize> LocalTable for Registrations<N> {
@@ -159,10 +161,13 @@ impl<const N: usize> LocalTable for Registrations<N> {
         self.recycle(local);
     }
 
-    fn retire(&mut self, local: RegistrationId, member: Member) {
+    fn retire(&mut self, local: RegistrationId, member: Member) -> Option<RegisteredUse> {
         self.linked_grant(local, member)
             .expect("original published registration");
-        self.recycle(local);
+        let Link::Linked(_, owner) = self.recycle(local) else {
+            unreachable!()
+        };
+        owner
     }
 }
 

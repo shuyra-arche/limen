@@ -148,6 +148,19 @@ impl Request {
         }
     }
 
+    // Preserve a published result even when revocation initiated settlement.
+    fn surrender_grant(&mut self) -> RegisteredUse {
+        let Use::Pending((owner, result)) =
+            core::mem::replace(&mut self.registration, Use::Ready(Err(())))
+        else {
+            unreachable!("checked original registration")
+        };
+        if let Some(result) = result {
+            self.registration = Use::Ready(result);
+        }
+        owner
+    }
+
     fn cancel_pending(&mut self) {
         if let Use::Pending((_, result)) = &mut self.registration {
             result.get_or_insert(Err(()));
@@ -475,7 +488,15 @@ impl NestStorage {
                 return Err(Error::Busy);
             }
             if let Some(g) = grant {
-                g.unregister(held).map_err(Error::Pend)?;
+                g.check_retirement(held).map_err(Error::Pend)?;
+                let request = held
+                    .access(&self.state)
+                    .expect("request")
+                    .pager
+                    .request_mut(attempt)
+                    .expect("checked request");
+                let owner = request.surrender_grant();
+                owner.release(held);
             }
             let recovery = &mut held.access(&self.state).expect("request").pager;
             if acknowledge.is_some() {
@@ -486,9 +507,6 @@ impl NestStorage {
                 Ok(decision)
             } else {
                 let r = recovery.request_mut(attempt).expect("retained request");
-                if let Use::Pending((_, original)) = &r.registration {
-                    r.registration = Use::Ready(original.unwrap_or(Err(())));
-                }
                 Ok(r.decision())
             }
         })?

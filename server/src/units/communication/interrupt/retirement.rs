@@ -188,17 +188,17 @@ impl<const N: usize> InterruptSource<N> {
                     return Err(Error::Stale);
                 }
             }
-            for key in keys {
-                key.unregister(held)
-                    .expect("distinct checked registrations under the same Turn");
-            }
-            *held.access(&self.history).expect("history") = Some(history);
-            Ok(held
+            let retired = held
                 .access(&self.state)
                 .expect("IRQ record")
                 .state
                 .take()
-                .expect("original binding"))
+                .expect("original binding");
+            for owner in retired.uses {
+                owner.release(held);
+            }
+            *held.access(&self.history).expect("history") = Some(history);
+            Ok(retired.hardware)
         })??;
         drop(retired);
         Ok(())

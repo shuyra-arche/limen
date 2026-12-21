@@ -413,20 +413,28 @@ impl<const N: usize> Access<N> {
             ) {
                 return Err(Error::Access);
             }
-            if material.usage.locator().target(held)? != Some(request.id().consumer::<Material>()) {
+            if material.usage.locator().retirement_target(held)?
+                != Some(request.id().consumer::<Material>())
+            {
                 return Err(Error::Scope);
             }
         }
 
+        self.return_all(held, cells, receiver);
+        Ok(())
+    }
+
+    // Only finish_all can reach this commit, under the same joint Turn.
+    fn return_all(
+        &mut self,
+        held: &mut TurnAccess<'_>,
+        cells: [CellLocator; N],
+        receiver: ReceiverId,
+    ) {
         let materials = self.materials.take().expect("checked original mappings");
         for ((cell, request), material) in cells.into_iter().zip(&self.requests).zip(materials) {
             cell.settle(held, receiver, request, Some(material.mapping));
-            material
-                .usage
-                .locator()
-                .unregister(held)
-                .expect("original maintenance physical registration");
+            material.usage.release(held);
         }
-        Ok(())
     }
 }

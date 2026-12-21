@@ -15,7 +15,7 @@ For CPU mappings, continue through [private preparation](../../server/src/custod
 [native step](../../server/src/custody/internal/view/advance.rs#L60).
 [Protection](../../server/src/basis/mapping/view/revision.rs#L117) retains the
 current revision and any replacement until the effect is known. Both
-[application](../../server/src/basis/mapping/view/revision.rs#L364) and
+[application](../../server/src/basis/mapping/view/revision.rs#L361) and
 withdrawal use the [same receiver check](../../server/src/basis/mapping/view/mod.rs#L319).
 An interrupted narrowing still owes a result even without a replacement.
 
@@ -272,11 +272,11 @@ for moved types and methods.
 | `PublicationResult` | — | [type](../../server/src/basis/mapping/pager/request.rs#L100) | **Alias.** Represent cancellation without input and publication with its result. Deck supplies Nest and the holding supplies Flat. Keep the View position and original revision independently. | [G16] [G15] |
 | `Request` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/recovery/request.rs#L53) | [struct](../../server/src/basis/mapping/pager/request.rs#L105) | **State.** A request can outlive Nest. Pending work retains registration. Decision can precede return. Retain terminal history after return. Address cannot recover attempt, delivery duty, registrations or reader count. | [H39] [H40] [G18] |
 | `Position` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/recovery/request.rs#L87) | — | **Removed.** Delegate occupancy, issuance and terminal generation quarantine to the ordinary table. Reuse preserves issuance history and rejects old attempts and foreign terms. | [H40] [H39] |
-| `RecoveryRequests` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/recovery/request.rs#L110) | [type](../../server/src/basis/mapping/pager/request.rs#L174) | **Merged.** Supply the request table without a second origin history slot per entry. Its capacity still bounds occupied recovery mappings after individual requests return. | [H39] [H40] [G15] |
+| `RecoveryRequests` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/recovery/request.rs#L110) | [type](../../server/src/basis/mapping/pager/request.rs#L187) | **Merged.** Supply the request table without a second origin history slot per entry. Its capacity still bounds occupied recovery mappings after individual requests return. | [H39] [H40] [G15] |
 | `RequestAdmission` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/recovery/request.rs#L507) | — | **Removed.** Direct and first fault admission share source, reservation registration and live Deck holding. The origin decides delivery. Direct callers cannot set a delivered flag. | [G04] [G15] |
 | `Retry` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/recovery/request.rs#L578) | — | **Removed.** Retry uses the existing registration without new grants. Share temporary input, check request before reservation registration and recheck the original attempt at commit. | [H39] [G04] |
-| `Admission` | — | [struct](../../server/src/basis/mapping/pager/request.rs#L517) | **Shared.** Carry source and reservation registration into joint validation. New work brings a holding and retry a registration. Only fault retry needs notice and route location. | [G04] [G07] [H39] |
-| `RequestOrigin` | — | [trait](../../server/src/basis/mapping/pager/request.rs#L500) | **Shared.** Derive both participants and delivery obligation from the input. Use target for first fault, notice for redelivery and borrowed terms or attempt for direct calls. Remove an independently selectable delivery flag. | [G04] [G07] |
+| `Admission` | — | [struct](../../server/src/basis/mapping/pager/request.rs#L535) | **Shared.** Carry source and reservation registration into joint validation. New work brings a holding and retry a registration. Only fault retry needs notice and route location. | [G04] [G07] [H39] |
+| `RequestOrigin` | — | [trait](../../server/src/basis/mapping/pager/request.rs#L518) | **Shared.** Derive both participants and delivery obligation from the input. Use target for first fault, notice for redelivery and borrowed terms or attempt for direct calls. Remove an independently selectable delivery flag. | [G04] [G07] |
 
 ## `region`
 
@@ -349,7 +349,7 @@ for moved types and methods.
 | `Change` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/revision.rs#L46) | — | **Removed.** Current and requested rights determine whether access can stay. Check the pair and required new material before admission. No extra change tag is needed. | [H60] [G12] |
 | `RevisionAccess` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/revision.rs#L438) | — | **Removed.** The View owns the only current revision, rights and access. The former wrapper was never issued, handed off or returned independently. | [H60] [H56] |
 | `TargetAccess` | [enum](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/revision.rs#L444) | — | **Removed.** An optional new access distinguishes expansion from in-place narrowing inside a pending edit. The outer stage still distinguishes narrowing from no edit. | [H57] [G12] |
-| `Protection` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/revision.rs#L449) | [struct](../../server/src/basis/mapping/view/revision.rs#L399) | **Material.** Native synchronization can span Turns. Retain the new access and optional completion destination until resolution. Derive the target revision and narrowing rights. Reject progression past the last generation. | [G09] [H56] [H57] [G12] |
+| `Protection` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/nest/view/revision.rs#L449) | [struct](../../server/src/basis/mapping/view/revision.rs#L401) | **Material.** Native synchronization can span Turns. Retain the new access and optional completion destination until resolution. Derive the target revision and narrowing rights. Reject progression past the last generation. | [G09] [H56] [H57] [G12] |
 
 [G01]: ../../server/tests/metal/memory/mmu/internal/mapping.rs#L2042 "check_maintenance"
 [G02]: ../../server/tests/basis/mapping/zero_native.rs#L45 "check"
@@ -399,11 +399,11 @@ for moved types and methods.
 [H62]: ../../server/tests/basis/mapping/seat.rs#L10 "both_profiles_retain_private_and_published_seats_to_their_own_exit"
 [H63]: ../../server/tests/basis/mapping/seat.rs#L57 "counted_seat_blocks_drain_after_the_private_reservation_rolls_back"
 [H64]: ../../server/tests/basis/mapping/seat.rs#L62 "tracked_reservation_blocks_drain_after_the_published_unit_leaves"
-[H65]: ../../server/tests/basis/material/mod.rs#L161 "retained_use_positions_require_the_same_original_cell_generation"
+[H65]: ../../server/tests/basis/material/mod.rs#L173 "retained_use_positions_require_the_same_original_cell_generation"
 [H66]: ../../server/tests/basis/mapping/link.rs#L109 "parent_closure_covers_every_link_without_overwriting_individual_requests"
 [H67]: ../../server/tests/utils/list.rs#L87 "neither_a_missing_head_nor_a_zero_count_alone_allows_reclamation"
 [H70]: ../../server/tests/basis/mapping/lifecycle.rs#L161 "projection_preserves_target_presence_through_interrupted_protection"
-[H71]: ../../server/tests/basis/material/mod.rs#L413 "failed_cancellation_and_withdrawal_keep_distinct_effect_slots"
+[H71]: ../../server/tests/basis/material/mod.rs#L429 "failed_cancellation_and_withdrawal_keep_distinct_effect_slots"
 [H72]: ../../server/tests/basis/mapping/memo.rs#L16 "equal_directory_keys_cannot_exchange_use_targets_or_parents"
 [H73]: ../../server/tests/basis/unit/record.rs#L280 "the_same_pool_retains_ended_records_for_inspect_grants"
 [H74]: ../../server/tests/basis/copy/mod.rs#L544 "closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation"

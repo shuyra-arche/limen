@@ -150,16 +150,22 @@ impl NestStorage {
                 .map_err(Error::Pend)?;
             let grant = prepared.publish(held);
             if let Some(prior) = original {
-                prior
-                    .grant
-                    .unregister(held)
-                    .expect("live owner retained original registration");
+                let old = held
+                    .access(&self.state)
+                    .expect("original Nest")
+                    .recovery_mut(span)
+                    .expect("original span")
+                    .route
+                    .take()
+                    .expect("original route");
+                old.grant.release(held);
                 held.access(&prior.queue.0).expect("original queue").routes[prior.index] = None;
             }
             held.access(&queue.0).expect("original queue").routes[index] = Some(span);
             held.access(&self.state)
                 .expect("original Nest")
-                .recovery_mut(span)?
+                .recovery_mut(span)
+                .expect("checked span under the same Turn")
                 .route = Some(FaultRoute {
                 queue,
                 grant,
@@ -222,12 +228,16 @@ impl NestStorage {
             if queue_state.routes[route.index] != Some(span) {
                 return Err(Error::Gone);
             }
-            route.grant.unregister(held).map_err(Error::Pend)?;
-            held.access(&route.queue.0).expect("original queue").routes[route.index] = None;
-            held.access(&self.state)
+            route.grant.check_retirement(held).map_err(Error::Pend)?;
+            let retired = held
+                .access(&self.state)
                 .expect("original Nest")
                 .recovery_mut(span)?
-                .route = None;
+                .route
+                .take()
+                .expect("checked route");
+            retired.grant.release(held);
+            held.access(&route.queue.0).expect("original queue").routes[route.index] = None;
             Ok(())
         })?
     }

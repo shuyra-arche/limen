@@ -361,10 +361,13 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
                 plan.acquire(Slow, |held| {
                     assert!(registered.check_handoff(held).unwrap());
                     registered.acknowledge_handoff(held);
-                    registered.unregister(held).unwrap();
+                    accepted
+                        .take()
+                        .expect("original resource registration")
+                        .release(held);
                 })
                 .unwrap();
-                drop(accepted.take().expect("original resource registration"));
+
                 handed_off = true;
             }
             CloseProgress::Retired => break,

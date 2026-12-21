@@ -302,6 +302,8 @@ impl ByteRequest {
                 Err(pend::Error::Revoked) => false,
                 Err(e) => return Err(Error::Pend(e)),
             };
+            registration.check_retirement(held)?;
+            physical.check_retirement(held)?;
             let consumer_open = self.control.open_held(held);
             let (s, mut cell) = slot.together(held, &self.state);
             let Some(p) = s.pending() else {
@@ -319,7 +321,7 @@ impl ByteRequest {
             // This registration reserves the complete original Cell against
             // other hardware/software uses. The constructor initialized RAM.
             p.access
-                .finish_locked(&mut cell, id.consumer::<Self>(), p.extent, p.rights, None)?;
+                .check_finish(&mut cell, id.consumer::<Self>(), p.extent, p.rights)?;
             let result = match p.operation.filter(|_| run) {
                 Some(Operation::Read) => Outcome::Read(unsafe { bytes.read_byte() }),
                 Some(Operation::Write(byte)) => {
@@ -328,17 +330,11 @@ impl ByteRequest {
                 }
                 None => Outcome::Cancelled,
             };
-            registration
-                .unregister(held)
-                .expect("validated original registration");
-            physical
-                .unregister(held)
-                .expect("validated physical registration");
-            // Both original registrations settle before the request
-            // releases its owners and publishes the completed result.
-            held.access(&self.state)
-                .expect("consumer")
-                .resolve((id, result));
+            let position = held.access(&self.state).expect("consumer");
+            let pending = position.take_pending().expect("checked request");
+            pending.access.finish(held);
+            pending.registration.release(held);
+            *held.access(&self.state).expect("consumer") = Position::Ready((id, result));
             Ok(result)
         })?
     }

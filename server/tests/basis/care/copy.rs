@@ -5,12 +5,20 @@ use super::{CareCopy, grip};
 pub(crate) fn while_copy_executing(
     copy: &'static CareCopy,
     ids: [grip::Id; 2],
-    inspect: impl FnOnce(),
+    mut inspect: impl FnMut(),
 ) {
-    let claim = copy.claim(ids).unwrap().unwrap();
-    inspect();
-    // The fixture retains disjoint coherent RAM and excludes other users.
-    unsafe { claim.copy() };
+    let mut calls = 0;
+    // Same admitted pair, both before touching memory and after the last
+    // byte access but before Release publication.
+    unsafe {
+        copy.run_copy(ids, || {
+            calls += 1;
+            inspect();
+        })
+    }
+    .unwrap();
+    assert_eq!(calls, 2);
+    unsafe { copy.run_copy(ids, || panic!("replayed byte access")) }.unwrap();
 }
 
 impl super::Flat {

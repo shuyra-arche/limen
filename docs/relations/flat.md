@@ -194,7 +194,7 @@ for moved types and methods.
 
 | Declaration | Before | After | Reason | Checks |
 | --- | --- | --- | --- | --- |
-| `EffectClaim` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/care/receiver/effect.rs#L22) | [struct](../../server/src/basis/care/receiver/effect.rs#L21) | **Material.** Only the winning executor can use the byte ranges outside the lock. Retain them and the completion location through the effect. Dropping the claim cannot report success. | [G01] [H14] |
+| `EffectClaim` | [struct](https://github.com/shuyra-arche/limen/blob/6ac762a37f20b9bce66c1873b52665f3a1566271/server/src/basis/flat/care/receiver/effect.rs#L22) | [take_bytes](../../server/src/basis/care/receiver/effect.rs#L18) | **Removed.** The receiver lends its exact spans to one executor. The last byte access precedes completion publication. | [G01] [H14] |
 
 ## `conversion`
 

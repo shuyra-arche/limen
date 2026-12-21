@@ -343,10 +343,7 @@ impl NestLocator<'static> {
                 })?;
             if let Some(original) = retired {
                 assert_eq!(progress, ViewProgress::Active);
-                original
-                    .registration()
-                    .unregister(held)
-                    .expect("original replaced physical registration");
+                original.finish(held);
             }
             if progress == ViewProgress::Active
                 && let Some((ticket, receiver)) = completion
@@ -380,10 +377,15 @@ impl View {
                 .access
                 .narrow(cell, id.consumer(), physical)
                 .map_err(Error::Cell)?,
-            Some(replacement) => self
-                .access
-                .settle_replaced(cell, id.consumer(), replacement, physical)
-                .map_err(Error::Cell)?,
+            Some(replacement) => {
+                let permitted = self
+                    .access
+                    .check_replacement(cell, id.consumer(), replacement, physical)
+                    .map_err(Error::Cell)?;
+                if permitted != rights {
+                    return Err(Error::Cell(material::Error::Access));
+                }
+            }
         }
         let replacement = self.stage.complete_protection().replacement;
         let retired = replacement.map(|(_, access)| core::mem::replace(&mut self.access, access));
@@ -416,6 +418,10 @@ impl Protection {
         self.replacement
             .as_ref()
             .map_or(Rights::READ, |(rights, _)| *rights)
+    }
+
+    pub(super) fn into_replacement(self) -> Option<grip::Access> {
+        self.replacement.map(|(_, access)| access)
     }
 
     pub(super) fn replacement(&self) -> Option<&grip::Access> {

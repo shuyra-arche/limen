@@ -70,9 +70,21 @@ impl Fixture {
         &self,
         supply: &'static PendPool<CellPermit>,
     ) -> (PooledRecord<CellPermit>, HoldingAccess<CellPermit>) {
+        let (r, h, _) = self.revocable_grant(supply);
+        (r, h)
+    }
+
+    fn revocable_grant(
+        &self,
+        supply: &'static PendPool<CellPermit>,
+    ) -> (
+        PooledRecord<CellPermit>,
+        HoldingAccess<CellPermit>,
+        pend::BranchRevoker,
+    ) {
         let position = Box::leak(Box::new(HoldingSlot::new()));
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-        let (holding, _) = self
+        let (holding, revoker) = self
             .object
             .issue_access(
                 RootSupply::new(supply, position),
@@ -85,7 +97,7 @@ impl Fixture {
         loop {
             match self.object.discover_root(supply, &mut cursor, 2).unwrap() {
                 pend::RecordDiscovery::Found(record) if record.pend_id() == holding.pend_id() => {
-                    return (record, holding);
+                    return (record, holding, revoker);
                 }
                 pend::RecordDiscovery::Found(_) | pend::RecordDiscovery::More => {}
                 pend::RecordDiscovery::End => panic!("original Cell root"),
@@ -382,19 +394,23 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
                 Ok(physical)
             );
             assert_eq!(
-                accepted.finish_locked(
+                accepted.check_finish(
                     &mut cell,
                     original.consumer::<ByteRequest>(),
                     physical,
-                    Rights::READ,
-                    None
+                    Rights::READ
                 ),
                 Err(Error::Scope)
             );
             accepted
-                .finish_locked(&mut cell, owner, physical, Rights::READ, None)
+                .check_finish(&mut cell, owner, physical, Rights::READ)
                 .unwrap();
-            accepted.registration().unregister(held).unwrap();
+            let key = accepted.registration();
+            assert_eq!(key.target(held), Ok(Some(owner)));
+            accepted.finish(held);
+            assert_eq!(key.target(held), Ok(None));
+            let cell = slot.locked(held);
+            assert!(cell.state.general().unwrap().grips.is_empty());
         })
         .unwrap();
         assert_eq!(receiver.observe(), Ok(None));
@@ -922,6 +938,120 @@ fn a_closed_cell_keeps_its_disposition_until_the_last_palm_leaves() {
         }
         assert!(matches!(scan.advance(TurnMode::Fast), Ok(grip::Step::End)));
         fixture.refund();
+        funding.finish();
+        assert_eq!(allowance.balance(), Ok(before));
+    })
+    .join()
+    .unwrap();
+}
+#[test]
+fn two_physical_uses_survive_handoff_until_each_access_returns() {
+    std::thread::spawn(|| {
+        crate::utils::sync::local::supply::<16>();
+        let allowance = cell_allowance();
+        let before = allowance.balance().unwrap();
+        let slot = ordinary_slot();
+        let fixture = Fixture::publish(slot, &allowance);
+        let funding = fund_pend_pool();
+        let (root, source, revoker) = fixture.revocable_grant(funding.supply);
+        let initial = funding.edges.capacity().unwrap().free;
+        let owner = consumer();
+        let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
+        let [read, write] = [Rights::READ, Rights::READ_WRITE].map(|rights| {
+            let palm = Box::leak(Box::new(grip::Palm::new()));
+            let id = palm
+                .prepare(
+                    source,
+                    range,
+                    grip::Spec::for_direct_bytes(fixture.consumer, rights),
+                    TurnMode::Fast,
+                )
+                .unwrap();
+            palm.discover_access(id).unwrap()
+        });
+        // Prepared grips consume no Pend use capacity.
+        assert_eq!(funding.edges.capacity().unwrap().free, initial);
+        let mut work = TurnWorkspace::<16>::new();
+        let mut pins = [const { None }; 2 * pend::HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        read.plan_access(&mut plan).unwrap();
+        write.plan_access(&mut plan).unwrap();
+        let (a, b) = plan
+            .acquire(TurnMode::Slow, |held| {
+                let a = read.accept(held, owner, read.audience, &[]).unwrap();
+                let b = write.accept(held, owner, write.audience, &[]).unwrap();
+                (a, b)
+            })
+            .unwrap();
+        let first = a.registration();
+        let second = b.registration();
+        assert!(first != second);
+        assert_eq!(funding.edges.capacity().unwrap().free, initial - 2);
+        let sweep = revoker.revoke().unwrap();
+        source.release().unwrap();
+        for key in [first, second] {
+            let pend::Discovery::Use(seen) = sweep.discover(TurnMode::Slow).unwrap() else {
+                panic!("missing use")
+            };
+            assert!(key == seen);
+            let mut plan = work.plan_with_pins(&mut pins);
+            key.plan_branch(&mut plan).unwrap();
+            slot.plan(&mut plan);
+            plan.acquire(TurnMode::Slow, |held| {
+                assert_eq!(seen.handoff_target(held), Ok(Some(owner)));
+                seen.acknowledge_handoff(held);
+                assert!(key.check_retirement(held).is_err());
+                assert_eq!(key.target(held), Ok(Some(owner)));
+                let mut cell = slot.locked(held);
+                assert_eq!(
+                    a.check_replacement(&mut cell, owner, &a, fixture.physical),
+                    Err(Error::Scope)
+                );
+                a.check_replacement(&mut cell, owner, &b, fixture.physical)
+                    .unwrap();
+            })
+            .unwrap();
+        }
+        assert!(matches!(
+            sweep.discover(TurnMode::Slow),
+            Ok(pend::Discovery::Scanned)
+        ));
+        assert_eq!(root.reclaim(TurnMode::Fast), Err(pend::Error::References));
+        let old = a.id();
+        let mut plan = work.plan_with_pins(&mut pins);
+        slot.plan(&mut plan);
+        first.plan_retirement(&mut plan).unwrap();
+        second.plan_retirement(&mut plan).unwrap();
+        plan.acquire(TurnMode::Slow, |held| {
+            let mut cell = slot.locked(held);
+            a.check_replacement(&mut cell, owner, &b, fixture.physical)
+                .unwrap();
+            a.finish(held);
+            assert_eq!(first.target(held), Ok(None));
+            assert_eq!(second.target(held), Ok(Some(owner)));
+            let mut cell = slot.locked(held);
+            assert!(
+                cell.state
+                    .general()
+                    .unwrap()
+                    .grips
+                    .accepted(old.0.local(), owner)
+                    .is_err()
+            );
+            b.check_finish(&mut cell, owner, fixture.physical, Rights::READ_WRITE)
+                .unwrap();
+            b.finish(held);
+            assert_eq!(second.target(held), Ok(None));
+            assert!(slot.locked(held).state.general().unwrap().grips.is_empty());
+        })
+        .unwrap();
+        assert!(matches!(
+            sweep.discover(TurnMode::Slow),
+            Ok(pend::Discovery::Settled)
+        ));
+        assert_eq!(funding.edges.capacity().unwrap().free, initial);
+        root.reclaim(TurnMode::Slow).unwrap();
+        fixture.finish(&[]);
         funding.finish();
         assert_eq!(allowance.balance(), Ok(before));
     })

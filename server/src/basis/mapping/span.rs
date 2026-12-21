@@ -273,12 +273,16 @@ impl NestLocator<'_> {
             return Err(Error::Gone);
         }
         if let Some(original) = authorization {
-            original.unregister(held).map_err(Error::Pend)?;
+            original.check_retirement(held).map_err(Error::Pend)?;
         }
-        held.access(self.state())
+        let span = held
+            .access(self.state())
             .expect("original Nest")
             .spans
             .remove(key);
+        if let Some(owner) = span.authorization {
+            owner.release(held);
+        }
         Ok(())
     }
 }

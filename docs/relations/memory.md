@@ -74,7 +74,7 @@ audience pair against the original preparation. This check moves no Grip.
 physical use with the other grants, including earlier uses of the same pool. The [book](../../server/src/basis/material/grip/book.rs#L239)
 checks the exact Palm, source, range, rights and exclusivity before changing
 the endpoint. The consumer keeps the original Grip until
-[settlement](../../server/src/basis/material/grip/access.rs#L461).
+[settlement](../../server/src/basis/material/grip/access.rs#L440).
 
 [Closing admission](../../server/src/basis/material/general/mod.rs#L86) leaves
 existing registrations intact. The [scan](../../server/src/basis/material/grip/scan.rs#L133)
@@ -82,7 +82,7 @@ cancels a pending Palm or finds the consumer responsible for an accepted use.
 [Physical retirement](../../server/src/basis/material/general/mod.rs#L101) waits
 for both ordinary and maintenance uses to drain. A failed attempt leaves the
 [return position](../../server/src/basis/material/general/disposition.rs#L228)
-intact. The [two-Palm test](../../server/tests/basis/material/mod.rs#L884)
+intact. The [two-Palm test](../../server/tests/basis/material/mod.rs#L900)
 checks this after each attempt and follows the original allocation through refund.
 
 ### Map and Project
@@ -128,7 +128,7 @@ installation or protection errors require withdrawal.
   activates only a still-installing View. Closure in between leaves work
   for withdrawal, even if the translation is active.
 - [Protection](../../server/src/custody/internal/view/advance.rs#L157) checks
-  the actual extent and rights. [Applying](../../server/src/basis/mapping/view/revision.rs#L364)
+  the actual extent and rights. [Applying](../../server/src/basis/mapping/view/revision.rs#L361)
   a narrowing keeps the original Grip. Widening replaces it and returns the
   old registration. Interrupted protection retains every access that might
   still be effective. Both outcomes check the [successor and receiver](../../server/src/basis/mapping/view/mod.rs#L319).
@@ -217,7 +217,7 @@ registrations, generation table and result types for four different facts.
 | Fact and owner | What would be lost by deriving it from another record |
 | --- | --- |
 | [Flat return address](../../server/src/basis/mapping/pager/binding.rs#L19) and [Bond](../../server/src/basis/mapping/pager/bond.rs#L21) | The Flat must reject a second binding and locate the original Span after revocation. The Bond holds the two actual source registrations, window, access ceiling, appointed User Deck when applicable, route and drain state. A Span key alone cannot return either registration. Settlement checks both ends before detaching them. |
-| [Span outcome](../../server/src/basis/mapping/pager/binding.rs#L97) | Once the Bond is gone, the original Span still forbids ordinary Map. Treating it as vacant would reopen that address before [reservation reissue](../../server/tests/basis/mapping/pager/binding.rs#L120). |
+| [Span outcome](../../server/src/basis/mapping/pager/binding.rs#L92) | Once the Bond is gone, the original Span still forbids ordinary Map. Treating it as vacant would reopen that address before [reservation reissue](../../server/tests/basis/mapping/pager/binding.rs#L120). |
 | [Request and attempt](../../server/src/basis/mapping/pager/request.rs#L105) | A retry supersedes an attempt while readers still hold the request. Retry of a delivered attempt needs its original fault descriptor. A decision can be visible before its grant is returned. The saved input, View and revision allow exact replay even after the View disappears. Resuming execution still requires a live check. |
 | [Recovered Memo count](../../server/src/basis/mapping/pager/mod.rs#L32) | The request and recovered Memo limits both equal N. Their occupancy differs. At N = 1, [acknowledging the request](../../server/tests/basis/mapping/pager/recovery_attempt.rs#L173) can free the request position while another recovered Memo would still exceed the limit. Conversely, the last View can leave before the request is acknowledged. |
 

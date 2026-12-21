@@ -78,14 +78,9 @@ impl RecoveryWindow {
     ) -> Result<(), hold::Error> {
         self.check_bound(held, nest, span)?;
         for original in registrations {
-            if !original.registered(held)? {
+            if original.retirement_target(held)?.is_none() {
                 return Err(hold::Error::Gone);
             }
-        }
-        for original in registrations {
-            original
-                .unregister(held)
-                .expect("original source registration");
         }
         self.detach(held, Binding::new(span));
         Ok(())

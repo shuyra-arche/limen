@@ -410,7 +410,7 @@ impl Access {
         held.state.general_mut()?.grips.narrow(self.grip.key)
     }
 
-    fn check_pair(
+    pub(crate) fn check_replacement(
         &self,
         held: &mut CellTurn<'_>,
         owner: Consumer,
@@ -435,52 +435,33 @@ impl Access {
         Ok(new.rights)
     }
 
-    fn settle(&self, held: &mut CellTurn<'_>) {
-        let key = self.grip.position(held).expect("validated Cell");
-        let store = held
-            .state
+    /// Consume after joint preflight and the end of the original effect.
+    /// The existing Turn holds the same Cell, branch and pool throughout.
+    pub(crate) fn finish(self, held: &mut TurnAccess<'_>) {
+        self.registration()
+            .check_retirement(held)
+            .expect("planned physical use");
+        let cell = self.slot().locked(held);
+        let key = self.grip.position(&cell).expect("validated Cell");
+        cell.state
             .general_mut()
-            .expect("validated general access store");
-        store.grips.settle(key);
+            .expect("original general Cell")
+            .grips
+            .settle(key);
+        self.physical.release(held);
     }
 
-    /// Settle the old access after the consumer installs its replacement.
-    pub(crate) fn settle_replaced(
-        &self,
-        held: &mut CellTurn<'_>,
-        owner: Consumer,
-        replacement: &Self,
-        extent: PhysicalRange,
-    ) -> Result<(), Error> {
-        self.check_pair(held, owner, replacement, extent)?;
-        self.settle(held);
-        Ok(())
-    }
-
-    /// Validate every original access before settling any of them.
-    pub(crate) fn finish_locked(
+    pub(crate) fn check_finish(
         &self,
         held: &mut CellTurn<'_>,
         owner: Consumer,
         extent: PhysicalRange,
         rights: Rights,
-        replacement: Option<&Self>,
     ) -> Result<(), Error> {
-        if let Some(replacement) = replacement {
-            if !self
-                .check_pair(held, owner, replacement, extent)?
-                .covers(rights)
-            {
-                return Err(Error::Scope);
-            }
-            replacement.settle(held);
-        } else {
-            let record = self.original_locked(held, owner, extent)?;
-            if !record.rights.covers(rights) {
-                return Err(Error::Scope);
-            }
+        let record = self.original_locked(held, owner, extent)?;
+        if !record.rights.covers(rights) {
+            return Err(Error::Scope);
         }
-        self.settle(held);
         Ok(())
     }
 }

@@ -162,7 +162,10 @@ impl SpanId {
                 .map_err(Error::Flat)?;
             let state = held.access(binding.state()).expect("original Nest");
             state.withdraw_source(id, at);
-            state.pager.sources.remove(at);
+            let source = state.pager.sources.remove(at);
+            for owner in source.grants {
+                owner.release(held);
+            }
             Ok(SourceExit::Released)
         })??;
         match pending {

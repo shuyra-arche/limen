@@ -47,7 +47,7 @@ They cover 167 distinct cases.
 - [Narrowing](../../server/tests/basis/mapping/lifecycle.rs#L161) can
   leave a target without a replacement Grip. [A reused native position](../../server/tests/basis/mapping/memo.rs#L292)
   cannot complete the original edit.
-- [Cage reuse](../../server/tests/basis/cage/receive.rs#L691).
+- [Cage reuse](../../server/tests/basis/cage/receive.rs#L694).
   Even equal local keys and an identical wire value cannot substitute
   for the original Cage and installation.
 
@@ -165,7 +165,7 @@ to the earlier revision. Use separate Cargo target directories.
 
 ### Failure and retry
 
-- [Private cancellation](../../server/tests/basis/material/mod.rs#L413)
+- [Private cancellation](../../server/tests/basis/material/mod.rs#L429)
   can be pending beside the withdrawal of another View. Presenting
   the wrong Grip leaves both intact. Acceptance changes the owner
   without relocating the stored translation.
@@ -310,7 +310,7 @@ are `3485d7ce463505955d21a6ece093f29084cbd7e6` and
   Flats and the original transfer receipts. [Address search](../../server/tests/basis/mapping/nest.rs)
   respects the guard and checked arithmetic at the last aligned address.
 - A [delayed Zero cancellation](../../server/tests/basis/hold/shared.rs#L570)
-  cannot withdraw its replacement. Mixing [Copy generations](../../server/tests/utils/allocator/source.rs#L3953)
+  cannot withdraw its replacement. Mixing [Copy generations](../../server/tests/utils/allocator/source.rs#L3959)
   cannot accept either side. These two assertions also ran with the original
   receivers on the starting implementation.
 - After [source withdrawal](../../server/tests/basis/mapping/pager/binding.rs#L120),
@@ -465,7 +465,7 @@ at [`0b4438b0`](https://github.com/shuyra-arche/limen/tree/0b4438b092db0643aa754
 The storage and stack comparisons in the later sections cover the earlier
 Flat and Nest review. Keep its CSV and test counts with that revision.
 
-- Run the [receiver reuse test](../../server/tests/basis/material/mod.rs#L785)
+- Run the [receiver reuse test](../../server/tests/basis/material/mod.rs#L801)
   with the original holding still live. Reusing the same Palm, byte range
   and source must invalidate the old Hint and cancel request.
 - Run the [RV64 byte request](../../server/tests/metal/memory/mmu/riscv64/internal/owned/direct_bytes.rs#L176)

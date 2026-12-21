@@ -385,11 +385,12 @@ impl Link {
             observation.retire(held);
             return;
         }
-        if let Some(grant) = grant {
-            grant.unregister(held).expect("original linked branch");
-        }
         match self {
-            Self::Tick { tick, local } => tick.local(held).retire(local, member),
+            Self::Tick { tick, local } => {
+                if let Some(owner) = tick.local(held).retire(local, member) {
+                    owner.release(held);
+                }
+            }
             Self::Copy {
                 queue,
                 id,
@@ -397,11 +398,15 @@ impl Link {
                 local,
                 ..
             } => {
-                waits.local(held).retire(local, member);
+                if let Some(owner) = waits.local(held).retire(local, member) {
+                    owner.release(held);
+                }
                 queue.release(held, id, waits.owner());
             }
-            Self::Unit { units, unit, slot } => {
-                held.access(&units.state).expect("Unit").remove_observation(
+            Self::Unit { units, unit, slot } => held
+                .access(&units.state)
+                .expect("Unit")
+                .remove_observation(
                     unit,
                     slot,
                     ObservationLocator {
@@ -409,8 +414,11 @@ impl Link {
                         grant: grant.expect("original INSPECT use"),
                     },
                 )
+                .release(held),
+            Self::Nest { source, grant } => {
+                grant.release(held);
+                source.release(held)
             }
-            Self::Nest { source, .. } => source.release(held),
             Self::Flat(receipt) => receipt.release(held),
             Self::Cell(_) => {}
             Self::Pend(_) => unreachable!("settled Pend observation"),

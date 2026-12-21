@@ -86,6 +86,20 @@ impl RegisteredUse {
     pub(crate) fn locator(&self) -> Registration {
         self.0
     }
+
+    /// Under the same Turn, after all distinct targets and pools passed.
+    pub(crate) fn release(self, held: &mut TurnAccess<'_>) {
+        let key = self.0;
+        key.branch
+            .check_edge_supply(held, 0)
+            .expect("planned edge pool");
+        let mut node = key.branch.get(held).expect("checked branch");
+        let removed = node
+            .uses()
+            .remove(key.ordinal)
+            .expect("checked original use");
+        removed.release(held);
+    }
 }
 
 impl PreparedUse {
@@ -212,11 +226,18 @@ impl Registration {
         self.branch.prepare_use(held, target)
     }
 
-    pub(crate) fn unregister(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    /// Check the original pool before a group gives up any of its owners.
+    /// Retirement needs no free slots and remains possible after revocation.
+    pub(crate) fn retirement_target(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Option<UseTarget>, Error> {
         self.branch.check_edge_supply(held, 0)?;
-        let mut record = self.branch.get(held)?;
-        let removed = record.uses().remove(self.ordinal).ok_or(Error::Receiver)?;
-        removed.release(held);
+        self.target(held)
+    }
+
+    pub(crate) fn check_retirement(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.retirement_target(held)?.ok_or(Error::Receiver)?;
         Ok(())
     }
 

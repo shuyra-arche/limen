@@ -3851,6 +3851,12 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         );
         if DEEP {
             crate::basis::care::while_copy_executing(resident, ids, || {
+                for side in ids {
+                    assert_eq!(
+                        unsafe { recovery.advance(side, Fast) },
+                        Err(hold::Error::Acquire(TurnAcquireError::Busy))
+                    );
+                }
                 assert_eq!(
                     recovery.recover(ids[1], Fast),
                     Err(hold::Error::Acquire(TurnAcquireError::Busy))

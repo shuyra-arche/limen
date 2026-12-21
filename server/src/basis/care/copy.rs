@@ -51,10 +51,13 @@ impl CareCopy {
     /// Preserve the admitted coherent-RAM mappings and exclude all
     /// conflicting access to either non-aliasing extent.
     pub unsafe fn copy(&'static self, accesses: [grip::Id; 2]) -> Result<(), Error> {
-        if let Some(claim) = self.claim(accesses)? {
-            unsafe { claim.copy() };
+        unsafe {
+            self.run_copy(
+                accesses,
+                #[cfg(test)]
+                || {},
+            )
         }
-        Ok(())
     }
 
     /// Protect the two real Flat/Slot and Cell positions and both

@@ -277,7 +277,11 @@ impl NestLocator<'static> {
                 })
                 .transpose()?;
             for grant in grants.into_iter().flatten() {
-                if !grant.registered(held).map_err(Error::Pend)? {
+                if grant
+                    .retirement_target(held)
+                    .map_err(Error::Pend)?
+                    .is_none()
+                {
                     return Err(Error::State);
                 }
             }
@@ -287,22 +291,39 @@ impl NestLocator<'static> {
             if view.effect_slot() != effect {
                 return Err(Error::State);
             }
-            view.access
-                .finish_locked(
-                    &mut cell,
-                    id.consumer(),
-                    physical,
-                    rights,
-                    view.replacement(),
-                )
-                .map_err(Error::Cell)?;
-            // Keep the original accepted registrations until their edges settle.
-            for grant in grants.into_iter().flatten() {
-                grant.unregister(held).expect("original View registration");
+            // Withdrawal must validate both revisions before unlinking either one.
+            if let Some(replacement) = view.replacement() {
+                let permitted = view
+                    .access
+                    .check_replacement(&mut cell, id.consumer(), replacement, physical)
+                    .map_err(Error::Cell)?;
+                if !permitted.covers(rights) {
+                    return Err(Error::Cell(crate::basis::material::Error::Scope));
+                }
+            } else {
+                view.access
+                    .check_finish(&mut cell, id.consumer(), physical, rights)
+                    .map_err(Error::Cell)?;
             }
-            let state = held.access(self.state()).expect("original Nest");
-            state.unlink_view(id);
+            let retired = held
+                .access(self.state())
+                .expect("original Nest")
+                .unlink_view(id);
+            let super::ViewStage::Removing(target) = retired.stage else {
+                unreachable!("checked removal")
+            };
+            for grant in [retired.deck_grant, retired.span_grant]
+                .into_iter()
+                .flatten()
+            {
+                grant.release(held);
+            }
+            retired.access.finish(held);
+            if let Some(access) = target.and_then(|t| t.into_replacement()) {
+                access.finish(held);
+            }
             if last {
+                let state = held.access(self.state()).expect("original Nest");
                 state.settle_memo(memo_id);
             }
             if let Some((ticket, receiver)) = protect_result {

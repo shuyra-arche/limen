@@ -98,12 +98,13 @@ impl<B: 'static, M: 'static, S> PoolState<B, M, S> {
         unit: UnitId,
         slot: Slot,
         original: ObservationLocator,
-    ) {
+    ) -> RegisteredUse {
         assert!(self.unit_observation(unit, slot, original.member) == Ok(original));
         self.prepaid(unit)
             .expect("retained observed Unit")
             .inspection
             .observers
-            .remove(slot);
+            .remove(slot)
+            .grant
     }
 }

@@ -94,9 +94,9 @@ Released or Converted result, original boundary and takeover outcome.
 
 ## Zero, Copy and recovery
 
-Follow one Copy from [prepare](../server/src/basis/care/copy.rs#L106)
+Follow one Copy from [prepare](../server/src/basis/care/copy.rs#L109)
 to [admission](../server/src/basis/material/general/care/usage.rs#L333),
-[execution](../server/src/basis/care/receiver/effect.rs#L51) and
+[execution](../server/src/basis/care/receiver/effect.rs#L18) and
 [settlement](../server/src/basis/care/receiver/mod.rs#L490).
 Zero follows the same path with a single write side. Copy reads the first
 side and writes the second. The receiver derives these rights again at
@@ -122,10 +122,10 @@ or cancellation.
 
 The executor runs outside ordinary Turns and publishes Completed with Release
 ordering after its last byte access. Finish observes completion with Acquire,
-rechecks every original registration target, returns the mappings and clears
+rechecks every original registration target and pool, returns the mappings and clears
 the receiver links. Either Slot can rediscover the whole operation after
 revocation. Recovery can cancel a preparation or finish a completed effect.
-Only a qualified executor may run an unclaimed effect.
+Only a qualified executor may run an unclaimed effect. See [who can retire a use](relations/settlement.md).
 
 Cancel and finish both move the Cells to Synchronizing. The outcome records
 whether the byte operation ran. Replay checks the

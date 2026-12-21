@@ -156,10 +156,7 @@ impl ShutObservation {
         self.locator()
             .check(held)
             .expect("original Shut observation");
-        self.grant
-            .locator()
-            .unregister(held)
-            .expect("original observation use");
+        self.grant.release(held);
         self.branch
             .0
             .get(held)

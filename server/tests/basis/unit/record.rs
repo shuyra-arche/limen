@@ -439,9 +439,10 @@ fn accepted_completion_retains_record_after_last_external_grant() {
             Err(Error::Gone)
         ));
         assert!(units.unit_observation(id, position, member) == Ok(original));
-        original.grant.unregister(held).unwrap();
+        units
+            .remove_observation(id, position, original)
+            .release(held);
         let units = held.access(&pool.state).unwrap();
-        units.remove_observation(id, position, original);
         assert!(matches!(
             units.unit_observation(id, position, member),
             Err(Error::Gone)

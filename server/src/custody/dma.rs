@@ -264,6 +264,11 @@ impl Command {
         let Position::Pending(work) = &state.position else {
             unreachable!()
         };
+        let outcome = if work.confirmed {
+            Outcome::Drained
+        } else {
+            Outcome::DrainedUncertain
+        };
         let slot = work.access.slot();
         let mut ws = TurnWorkspace::<5>::new();
         let mut pins = [const { None }; 2];
@@ -274,31 +279,21 @@ impl Command {
         physical.plan_retirement(&mut plan)?;
         slot.plan(&mut plan);
         plan.acquire(mode, |held| {
-            if !grant.registered(held)? || !physical.registered(held)? {
+            if grant.retirement_target(held)?.is_none()
+                || physical.retirement_target(held)?.is_none()
+            {
                 return Err(Error::Scope);
             }
             let mut cell = slot.locked(held);
-            work.access.finish_locked(
-                &mut cell,
-                id.consumer::<Self>(),
-                work.extent,
-                work.rights,
-                None,
-            )?;
-            grant
-                .unregister(held)
-                .expect("original DMA control registration");
-            physical
-                .unregister(held)
-                .expect("original DMA physical registration");
+            let work = state.position.pending().expect("checked DMA work");
+            work.access
+                .check_finish(&mut cell, id.consumer::<Self>(), work.extent, work.rights)?;
+            let pending = state.position.take_pending().expect("checked DMA work");
+            pending.access.finish(held);
+            pending.grant.release(held);
+            state.position = Position::Ready((id, outcome));
             Ok::<_, Error>(())
         })??;
-        let outcome = if work.confirmed {
-            Outcome::Drained
-        } else {
-            Outcome::DrainedUncertain
-        };
-        state.position.resolve((id, outcome));
         Ok(outcome)
     }
 

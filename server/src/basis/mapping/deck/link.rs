@@ -160,6 +160,11 @@ impl State {
     /// offer can return before it was explicitly closed; depart through
     /// Closing in the same Turn, without dropping a live source obligation.
     pub(crate) fn detach_link(&mut self, slot: Slot, id: LinkId) {
+        assert!(self.decks.links[slot].grant.is_none());
+        let _ = self.detach_grant(slot, id);
+    }
+
+    pub(crate) fn detach_grant(&mut self, slot: Slot, id: LinkId) -> Option<RegisteredUse> {
         self.close_link(slot, id).expect("original returned Link");
         let links = self.decks.links[slot].links;
         self.deck_mut(id.deck())
@@ -168,7 +173,7 @@ impl State {
             .unlink(slot, links.next);
         let bank = &mut self.decks.links;
         links.unlink(bank, slot, |bank, key| &mut bank[key].links);
-        bank.remove(slot);
+        bank.remove(slot).grant
     }
 }
 

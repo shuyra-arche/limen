@@ -75,13 +75,13 @@ Check the assertions in the linked routine as well.
 | H62 | [`both_profiles_retain_private_and_published_seats_to_their_own_exit`](../../server/tests/basis/mapping/seat.rs#L10) | `basis/mapping/seat` |
 | H63 | [`counted_seat_blocks_drain_after_the_private_reservation_rolls_back`](../../server/tests/basis/mapping/seat.rs#L57) | `basis/mapping/seat` |
 | H64 | [`tracked_reservation_blocks_drain_after_the_published_unit_leaves`](../../server/tests/basis/mapping/seat.rs#L62) | `basis/mapping/seat` |
-| H65 | [`retained_use_positions_require_the_same_original_cell_generation`](../../server/tests/basis/material/mod.rs#L161) | `basis/material` |
+| H65 | [`retained_use_positions_require_the_same_original_cell_generation`](../../server/tests/basis/material/mod.rs#L173) | `basis/material` |
 | H66 | [`parent_closure_covers_every_link_without_overwriting_individual_requests`](../../server/tests/basis/mapping/link.rs#L109) | `basis/mapping/link` |
 | H67 | [`neither_a_missing_head_nor_a_zero_count_alone_allows_reclamation`](../../server/tests/utils/list.rs#L87) | `utils/list` |
 | H68 | [`history_search_respects_budget_and_keeps_a_foreign_cursor_intact`](../../server/tests/basis/hold/content.rs#L360) | `basis/hold/content` |
 | H69 | [`losing_all_content_history_authority_keeps_the_original_flat_shutting`](../../server/tests/basis/hold/recoverable_integration.rs#L98) | `basis/hold/recoverable_integration` |
 | H70 | [`projection_preserves_target_presence_through_interrupted_protection`](../../server/tests/basis/mapping/lifecycle.rs#L161) | `basis/mapping/lifecycle` |
-| H71 | [`failed_cancellation_and_withdrawal_keep_distinct_effect_slots`](../../server/tests/basis/material/mod.rs#L413) | `basis/material` |
+| H71 | [`failed_cancellation_and_withdrawal_keep_distinct_effect_slots`](../../server/tests/basis/material/mod.rs#L429) | `basis/material` |
 | H72 | [`equal_directory_keys_cannot_exchange_use_targets_or_parents`](../../server/tests/basis/mapping/memo.rs#L16) | `basis/mapping/memo` |
 | H73 | [`the_same_pool_retains_ended_records_for_inspect_grants`](../../server/tests/basis/unit/record.rs#L280) | `basis/unit/record` |
 | H74 | [`closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation`](../../server/tests/basis/copy/mod.rs#L544) | `basis/copy` |

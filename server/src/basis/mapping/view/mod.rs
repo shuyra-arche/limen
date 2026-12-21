@@ -524,7 +524,7 @@ impl State {
         views.publish_next(id.position, view);
     }
 
-    fn unlink_view(&mut self, id: ViewId) {
+    fn unlink_view(&mut self, id: ViewId) -> View {
         let record = self.retained_view(id).expect("settled View");
         let (memo, deck) = (record.memo_links, record.deck_links);
         let at = id.position.slot();
@@ -539,7 +539,7 @@ impl State {
             .unlink(at, deck.next);
         self.views
             .remove_settled(id.position)
-            .expect("settled View");
+            .expect("settled View")
     }
 
     pub(crate) fn next_deck_view_link(&self, id: ViewId) -> Result<Option<ViewId>, Error> {

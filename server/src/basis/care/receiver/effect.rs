@@ -1,9 +1,6 @@
 //! Claim and complete one physical effect for the original accepted work.
 use super::{CareOutcome, Receiver};
-use core::sync::atomic::{
-    AtomicU8,
-    Ordering::{Acquire, Release},
-};
+use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use {
     crate::{
         basis::{hold::Error, material::grip},
@@ -15,43 +12,10 @@ pub(super) const READY: u8 = 0;
 const EXECUTING: u8 = 1;
 pub(super) const COMPLETED: u8 = 2;
 
-/// The single executor owns these exact byte spans until it consumes them.
-/// Dropping the claim does not certify a byte effect or return material.
-#[must_use]
-pub(in crate::basis::care) struct EffectClaim<const N: usize> {
-    spans: [RetainedBytes; N],
-    effect: &'static AtomicU8,
-}
-
-impl EffectClaim<1> {
-    /// The original coherent mapping must remain exclusive for the write.
-    pub(in crate::basis::care) unsafe fn clear(self) {
-        let Self {
-            spans: [bytes],
-            effect,
-        } = self;
-        unsafe { bytes.clear() };
-        effect.store(COMPLETED, Release);
-    }
-}
-
-impl EffectClaim<2> {
-    /// Both original coherent mappings must remain exclusive and disjoint.
-    pub(in crate::basis::care) unsafe fn copy(self) {
-        let Self {
-            spans: [source, destination],
-            effect,
-        } = self;
-        unsafe { source.copy_to(destination) };
-        effect.store(COMPLETED, Release);
-    }
-}
-
 impl<const N: usize> Receiver<N> {
-    pub(in crate::basis::care) fn claim(
-        &'static self,
-        ids: [grip::Id; N],
-    ) -> Result<Option<EffectClaim<N>>, Error> {
+    // Every taker holds the position Turn. Only that Turn can initialize
+    // READY or move away from it. The executor only writes COMPLETED.
+    fn take_bytes(&'static self, ids: [grip::Id; N]) -> Result<Option<[RetainedBytes; N]>, Error> {
         self.position.acquire(|position| {
             if let Some(outcome) = position.result_for(ids) {
                 return match outcome {
@@ -63,19 +27,49 @@ impl<const N: usize> Receiver<N> {
             if active.ids() != ids {
                 return Err(Error::Scope);
             }
-            let spans = active.bytes()?.ok_or(Error::Conflict)?;
-            match self
-                .effect
-                .compare_exchange(READY, EXECUTING, Acquire, Acquire)
-            {
-                Ok(_) => Ok(Some(EffectClaim {
-                    spans,
-                    effect: &self.effect,
-                })),
-                Err(COMPLETED) => Ok(None),
-                Err(EXECUTING) => Err(TurnAcquireError::Busy.into()),
-                Err(_) => unreachable!("original effect state"),
+            match self.effect.load(Acquire) {
+                READY => {
+                    let spans = active.bytes()?.ok_or(Error::Conflict)?;
+                    self.effect.store(EXECUTING, Relaxed);
+                    Ok(Some(spans))
+                }
+                COMPLETED => Ok(None),
+                EXECUTING => Err(TurnAcquireError::Busy.into()),
+                _ => unreachable!("original effect state"),
             }
         })?
+    }
+}
+
+impl Receiver<1> {
+    /// The caller preserves coherent exclusive write access.
+    pub(in crate::basis::care) unsafe fn run_zero(
+        &'static self,
+        id: grip::Id,
+    ) -> Result<(), Error> {
+        if let Some([bytes]) = self.take_bytes([id])? {
+            unsafe { bytes.clear() };
+            self.effect.store(COMPLETED, Release);
+        }
+        Ok(())
+    }
+}
+
+impl Receiver<2> {
+    /// The caller preserves the two disjoint coherent mappings.
+    pub(in crate::basis::care) unsafe fn run_copy(
+        &'static self,
+        ids: [grip::Id; 2],
+        #[cfg(test)] mut inspect: impl FnMut(),
+    ) -> Result<(), Error> {
+        if let Some([source, destination]) = self.take_bytes(ids)? {
+            #[cfg(test)]
+            inspect();
+            unsafe { source.copy_to(destination) };
+            #[cfg(test)]
+            inspect();
+            self.effect.store(COMPLETED, Release);
+        }
+        Ok(())
     }
 }
