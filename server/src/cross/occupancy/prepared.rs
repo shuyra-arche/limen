@@ -7,10 +7,8 @@ use {
             room::{Occupancy, Room},
             unit::{KernelProfile, UnitId},
         },
-        cross::{
-            continuation::{UnitPool, check_dispatchers, with_unit_room},
-            custody::internal::Binding,
-        },
+        cross::continuation::{UnitPool, check_dispatchers, with_unit_room},
+        custody::internal::Binding,
         utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::{

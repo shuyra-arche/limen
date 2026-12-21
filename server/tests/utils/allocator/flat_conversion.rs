@@ -10,15 +10,14 @@ use crate::{
             CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot,
             Published,
         },
-        cell::{
-            CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage,
-            Error as CellError, PrivateCell, Rights, UseDiscovery, UseReceiver, UseRequest,
-            UseStorage, direct::ByteRequest,
+        care::{CareMode, CarePhase, CareRequest, CareRequestState, CareResult},
+        hold::{
+            self, ConversionReceipt, ConversionSource, Flat, FlatConversion, FlatDelete,
+            FlatIssuer, FlatObject, FlatPermit, FlatRight, HeldAt, SlotOperation,
         },
-        flat::{
-            self, CareRequest, CareRequestState, CareResult, ConversionReceipt, ConversionSource,
-            Flat, FlatConversion, FlatDelete, FlatIssuer, FlatObject, FlatPermit, FlatRight,
-            HeldAt, SlotOperation,
+        material::{
+            CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, PrivateCell,
+            Rights, direct::ByteRequest, grip,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
@@ -89,15 +88,15 @@ fn close_flat(
 }
 
 fn cell_slot() -> &'static CellStorage {
-    let accesses = Box::leak(Box::new(UseStorage::<1>::new()));
+    let accesses = Box::leak(Box::new(grip::Pool::<1>::new()));
     Box::leak(Box::new(CellStorage::for_general(accesses).unwrap()))
 }
 
 fn quiesce(
     flat: &Flat,
     held: HeldAt,
-    control: HoldingAccess<flat::FlatPermit>,
-    successor: HoldingAccess<flat::FlatPermit>,
+    control: HoldingAccess<hold::FlatPermit>,
+    successor: HoldingAccess<hold::FlatPermit>,
 ) -> ConversionSource {
     let (request, round) = begin_flat_maintenance(
         flat,
@@ -108,11 +107,11 @@ fn quiesce(
         Box::leak(Box::new(CareRequest::new())),
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
     ConversionSource {
@@ -206,7 +205,7 @@ fn allocate(
 
 fn refund(
     receiver: &'static CellReturn,
-    expected: flat::SlotObservation,
+    expected: hold::SlotObservation,
     (allocation, id): (AllocationId, ReturnId),
 ) {
     let mut retired = None;
@@ -226,7 +225,7 @@ fn place_private(
     flat: &Flat,
     at: PageOffset,
     mut private: Option<PrivateCell>,
-    hold: HoldingAccess<flat::FlatPermit>,
+    hold: HoldingAccess<hold::FlatPermit>,
 ) -> HeldAt {
     let id = private.as_ref().unwrap().id();
     let outside = PageOffset::new(u64::MAX);
@@ -238,7 +237,7 @@ fn place_private(
         .unwrap();
     assert_eq!(
         flat.hold_private(outside, &mut private, id, hold, rejected, Fast),
-        Err(flat::Error::Scope)
+        Err(hold::Error::Scope)
     );
     assert_eq!(private.as_ref().unwrap().id(), id);
     assert_eq!(rejected.receipt(), Ok(None));
@@ -298,7 +297,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         .ok()
         .unwrap();
     let consumer = Box::leak(Box::new(ByteRequest::new()));
-    let request = UseRequest::for_direct_bytes(consumer, Rights::READ);
+    let request = grip::Spec::for_direct_bytes(consumer, Rights::READ);
     let byte_range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
     let funding = crate::utils::allocator::fund_pend_pool::<CellPermit>();
     let grant = Box::leak(Box::new(HoldingSlot::new()));
@@ -312,7 +311,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         .unwrap();
     // An unaccepted preparation is not a live authorization or a physical
     // disposition. It must nevertheless be cancelled before conversion.
-    let pending: &'static UseReceiver = Box::leak(Box::new(UseReceiver::new()));
+    let pending: &'static grip::Palm = Box::leak(Box::new(grip::Palm::new()));
     let old_access = pending.prepare(old, byte_range, request, Fast).unwrap();
     old.release().unwrap();
     funding.root(&object, old.pend_id()).reclaim(Fast).unwrap();
@@ -368,7 +367,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
     if NODES >= 14 && HOLDINGS >= 2 {
         assert_eq!(
             flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
-            Err(flat::Error::Cell(CellError::Access))
+            Err(hold::Error::Cell(CellError::Access))
         );
         assert_eq!(split_receipt.observe(), Ok(None));
         assert_eq!(flat.inspect(start), Ok(Some(original_info)));
@@ -376,16 +375,16 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         assert_eq!(allowance.balance(), Ok(occupied));
     }
     assert_eq!(pending.observe(), Ok(Some(old_access)));
-    let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::More));
-    assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
+    let mut cursor = round.accesses(&flat, held, Fast).unwrap();
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::More));
+    assert_eq!(cursor.advance(Fast), Ok(grip::Step::End));
     assert_eq!(pending.observe(), Ok(None));
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(&flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(&flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
 
@@ -396,7 +395,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
     let outcome = if insufficient {
         flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast)
     } else {
-        flat::interleave_split(
+        hold::interleave_split(
             &flat,
             boundary,
             cut,
@@ -408,28 +407,30 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
     };
     if insufficient {
         let expected = if remaining.is_some() {
-            flat::Error::Exhausted
+            hold::Error::Exhausted
         } else if NODES < 14 {
-            flat::Error::Acquire(TurnAcquireError::Capacity)
+            hold::Error::Acquire(TurnAcquireError::Capacity)
         } else {
-            flat::Error::Capacity
+            hold::Error::Capacity
         };
         assert_eq!(outcome, Err(expected));
         assert_eq!(split_receipt.observe(), Ok(None));
         assert_eq!(flat.inspect(start), Ok(Some(original_info)));
         assert_eq!(allocation_at(source, id, physical), Some(initial_key));
         assert_eq!(allowance.balance(), Ok(occupied));
-        flat.release_maintained(
-            held,
-            boundary.round,
-            None,
-            boundary.request,
-            left_control,
-            release,
-            returning,
-            Fast,
-        )
-        .unwrap();
+        boundary
+            .request
+            .release(
+                &flat,
+                held,
+                boundary.round,
+                None,
+                left_control,
+                release,
+                returning,
+                Fast,
+            )
+            .unwrap();
         let CareRequestState::Done(receipt) = maintenance_request.observe().unwrap() else {
             panic!("the rejected split still owed its original Care");
         };
@@ -467,7 +468,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         assert_ne!(identities[0].1, identities[1].1);
         assert_eq!(allowance.balance(), Ok(occupied));
 
-        let input = Box::leak(Box::new(UseReceiver::new()));
+        let input = Box::leak(Box::new(grip::Palm::new()));
         assert!(
             flat.select_shared(
                 split_outputs[0].held,
@@ -494,7 +495,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
                 Fast,
             )
         } else {
-            flat::interleave_merge(
+            hold::interleave_merge(
                 &flat,
                 [left, right],
                 initial_slot,
@@ -506,7 +507,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         if NODES < 17 {
             assert_eq!(
                 outcome,
-                Err(flat::Error::Acquire(TurnAcquireError::Capacity))
+                Err(hold::Error::Acquire(TurnAcquireError::Capacity))
             );
             assert_eq!(merge_receipt.observe(), Ok(None));
             for ((part, boundary), key) in
@@ -514,17 +515,19 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
             {
                 assert_eq!(flat.inspect(part.held.start), Ok(Some(part)));
                 assert_eq!(allocation_at(source, id, part.physical), Some(key));
-                flat.release_maintained(
-                    boundary.held,
-                    boundary.round,
-                    None,
-                    boundary.request,
-                    boundary.control,
-                    release,
-                    returning,
-                    Fast,
-                )
-                .unwrap();
+                boundary
+                    .request
+                    .release(
+                        &flat,
+                        boundary.held,
+                        boundary.round,
+                        None,
+                        boundary.control,
+                        release,
+                        returning,
+                        Fast,
+                    )
+                    .unwrap();
                 refund(returning, part, key);
             }
         } else {
@@ -560,7 +563,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
                     original,
                     outputs: wrong
                 }),
-                Err(flat::Error::Scope)
+                Err(hold::Error::Scope)
             );
             wrong = split_outputs;
             wrong[0].held = output.held;
@@ -569,17 +572,17 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
                     original,
                     outputs: wrong
                 }),
-                Err(flat::Error::Scope)
+                Err(hold::Error::Scope)
             );
             assert_eq!(split_receipt.observe(), Ok(Some(split)));
             assert_eq!(
                 merge_receipt.acknowledge(ConversionReceipt::Merge {
                     originals,
-                    output: flat::SlotObservation { held, ..output }
+                    output: hold::SlotObservation { held, ..output }
                 }),
-                Err(flat::Error::Scope)
+                Err(hold::Error::Scope)
             );
-            assert_eq!(merge_receipt.acknowledge(split), Err(flat::Error::Scope));
+            assert_eq!(merge_receipt.acknowledge(split), Err(hold::Error::Scope));
             assert_eq!(merge_receipt.observe(), Ok(Some(merged)));
             assert_eq!(
                 flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
@@ -630,7 +633,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
             ] {
                 assert_eq!(
                     flat.split(input, point, slots, grant, split_receipt, Fast),
-                    Err(flat::Error::Conflict),
+                    Err(hold::Error::Conflict),
                 );
             }
             for (inputs, slot, grant) in [
@@ -640,7 +643,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
             ] {
                 assert_eq!(
                     flat.merge(inputs, slot, grant, merge_receipt, Fast),
-                    Err(flat::Error::Conflict),
+                    Err(hold::Error::Conflict),
                 );
             }
             assert_eq!(
@@ -672,10 +675,10 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
         }
         assert_eq!(split_receipt.observe(), Ok(Some(split)));
         split_receipt.acknowledge(split).unwrap();
-        assert_eq!(split_receipt.acknowledge(split), Err(flat::Error::Scope));
+        assert_eq!(split_receipt.acknowledge(split), Err(hold::Error::Scope));
         assert_eq!(
             flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
-            Err(flat::Error::Gone)
+            Err(hold::Error::Gone)
         );
     }
     assert_eq!(allowance.balance(), Ok(initial_balance));
@@ -686,7 +689,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
     flat.begin_delete(delete, Fast).unwrap();
     assert_eq!(
         flat.advance_retirement(delete, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
@@ -790,14 +793,14 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         let unused = cell_slot();
         assert_eq!(
             flat.split_many(source, &[first; 32], [unused; 33], split, oversized, Fast),
-            Err(flat::Error::Capacity),
+            Err(hold::Error::Capacity),
         );
         assert_eq!(oversized.observe(), Ok(None));
         let receipt = Box::leak(Box::new(FlatConversion::<3>::new()));
         let outputs = [cell_slot(), cell_slot(), cell_slot()];
         assert_eq!(
             flat.split_many(source, &[third, first], outputs, split, receipt, Fast),
-            Err(flat::Error::Scope),
+            Err(hold::Error::Scope),
         );
         assert_eq!(receipt.observe(), Ok(None));
         assert_eq!(flat.inspect(start).unwrap().unwrap().held, original);
@@ -849,11 +852,11 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         flat.begin_delete(delete, Fast).unwrap();
         assert_eq!(
             flat.advance_retirement(delete, Fast),
-            Ok(flat::RetirementProgress::LocalReturn(output.cell))
+            Ok(hold::RetirementProgress::LocalReturn(output.cell))
         );
         assert_eq!(
             flat.advance_retirement(delete, Fast),
-            Ok(flat::RetirementProgress::Retired)
+            Ok(hold::RetirementProgress::Retired)
         );
         let mut retired = None;
         unsafe { delete.receiver().retire(output.cell, &mut retired, Fast) }.unwrap();
@@ -949,7 +952,7 @@ fn conversion_cannot_cancel_an_original_shared_return() {
         let reject = || {
             assert_eq!(
                 flat.split(boundary, cut, outputs, split, receipt, Fast),
-                Err(flat::Error::Cell(CellError::Access))
+                Err(hold::Error::Cell(CellError::Access))
             );
             assert_eq!(receipt.observe(), Ok(None));
             assert_eq!(flat.inspect(start), Ok(Some(original)));
@@ -969,37 +972,41 @@ fn conversion_cannot_cancel_an_original_shared_return() {
 
         let wrong = Box::leak(Box::new(CellReturn::new()));
         assert!(
-            flat.release_maintained(
-                held,
-                boundary.round,
-                boundary.after,
-                boundary.request,
-                control,
-                release,
-                wrong,
-                Fast,
-            )
-            .is_err()
+            boundary
+                .request
+                .release(
+                    &flat,
+                    held,
+                    boundary.round,
+                    boundary.after,
+                    control,
+                    release,
+                    wrong,
+                    Fast
+                )
+                .is_err()
         );
         assert_eq!(wrong.observe(), Ok(None));
         assert_eq!(flat.inspect(start), Ok(Some(original)));
-        flat.release_maintained(
-            held,
-            boundary.round,
-            boundary.after,
-            boundary.request,
-            control,
-            release,
-            custody.placed_return().unwrap(),
-            Fast,
-        )
-        .unwrap();
+        boundary
+            .request
+            .release(
+                &flat,
+                held,
+                boundary.round,
+                boundary.after,
+                control,
+                release,
+                custody.placed_return().unwrap(),
+                Fast,
+            )
+            .unwrap();
         refund(returning, original, original_key);
         assert_eq!(allowance.balance(), Ok(before));
         flat.begin_delete(delete, Fast).unwrap();
         assert_eq!(
             flat.advance_retirement(delete, Fast),
-            Ok(flat::RetirementProgress::Retired)
+            Ok(hold::RetirementProgress::Retired)
         );
         delete
             .acknowledge(delete.receipt().unwrap().unwrap(), Fast)

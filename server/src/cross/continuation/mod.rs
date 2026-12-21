@@ -2,6 +2,7 @@
 mod buffer;
 pub(in crate::cross) mod current;
 pub mod ending;
+pub mod fault;
 pub use buffer::BootOutput;
 pub(crate) use buffer::UserOutput;
 mod segment;
@@ -101,7 +102,7 @@ pub enum ExecutionEntry {
 
 #[derive(Clone, Copy)]
 pub struct FundedPeerEntry {
-    pub(in crate::cross) home: crate::basis::nest::LinkId,
+    pub(in crate::cross) home: crate::basis::mapping::LinkId,
     pub(in crate::cross) body: FundedPeerBody,
     pub(in crate::cross) tail: core::time::Duration,
 }
@@ -119,8 +120,7 @@ const _: () =
     assert!(core::mem::size_of::<FundedPeerEntry>() <= core::mem::size_of::<treaty::user::Image>());
 
 /// The Unit's admitted entry and placement.
-pub type KernelBinding =
-    unit::KernelBinding<ExecutionEntry, crate::cross::custody::internal::Binding<()>>;
+pub type KernelBinding = unit::KernelBinding<ExecutionEntry, crate::custody::internal::Binding<()>>;
 
 /// The Unit owner for trusted cooperative entries.
 pub type UnitPool = unit::KernelPool<KernelBinding>;

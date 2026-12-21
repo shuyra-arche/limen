@@ -361,10 +361,13 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
                 plan.acquire(Slow, |held| {
                     assert!(registered.check_handoff(held).unwrap());
                     registered.acknowledge_handoff(held);
-                    registered.unregister(held).unwrap();
+                    accepted
+                        .take()
+                        .expect("original resource registration")
+                        .release(held);
                 })
                 .unwrap();
-                drop(accepted.take().expect("original resource registration"));
+
                 handed_off = true;
             }
             CloseProgress::Retired => break,
@@ -734,14 +737,26 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         (receive, handle, target)
     };
 
+    use crate::cross::holding::{Admission, CAGE_AUTHORITY_TURNS, HoldingSource};
+    let discover = |owner: &super::CageOwner, handle| {
+        HoldingSource::<super::CageId>::from((CageSource::from_owner(owner), handle))
+            .discover()
+            .unwrap()
+    };
+    let resolve = |source: &Admission<super::CageId>| {
+        let mut work = TurnWorkspace::<CAGE_AUTHORITY_TURNS>::new();
+        let mut pins = [const { None }; crate::basis::pend::HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        source.plan_authority(&mut plan).unwrap();
+        plan.acquire(Slow, |held| source.holding(held)).unwrap()
+    };
     let identity = |owner: &super::CageOwner, handle| {
-        let (access, _) = CageSource::from_owner(owner)
-            .discover_holding::<super::CageId>(handle)
-            .unwrap();
+        let access = resolve(&discover(owner, handle)).unwrap();
         assert_eq!(access.pend_id(), grant.pend_id());
         access.identity()
     };
     let (original_receipt, original, old_destination) = install(&owner, None);
+    let captured = discover(&owner, original);
     let initial = identity(&owner, original);
     assert!(initial == identity(&owner, original));
     let first = owner.expose_handle(original).unwrap();
@@ -778,6 +793,10 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     assert_eq!(next.0.slot(), original.0.slot());
     assert_ne!(next.0.generation(), original.0.generation());
     // The same Pend is back at the same index, with a new generation.
+    assert!(matches!(
+        resolve(&captured),
+        Err(SourceError::Cage(Error::StaleHandle))
+    ));
     assert!(initial != identity(&owner, next));
     // The local key in the receipt must not be resolved as a live handle.
     assert_eq!(
@@ -819,6 +838,12 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     // Only the Cage epoch distinguishes these two installations.
     assert_eq!(newest.0.slot(), original.0.slot());
     assert_eq!(newest.0.generation(), original.0.generation());
+    // Even the local handle key is now identical. A delayed operation
+    // must check the captured Cage generation before following its Pend.
+    assert!(matches!(
+        resolve(&captured),
+        Err(SourceError::Cage(Error::Gone))
+    ));
     assert!(initial != identity(&replacement, newest));
     let third = replacement.expose_handle(newest).unwrap();
     assert_ne!(third, second);

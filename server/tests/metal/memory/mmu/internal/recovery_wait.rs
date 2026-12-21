@@ -9,16 +9,14 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
-        nest::{DeckId, DeckPermit},
+        mapping::{DeckId, DeckPermit},
         pend::HoldingAccess,
         room::Occupancy,
         sign::{WaitOutcome, WaitResult},
         unit::{End, Lifecycle},
     },
-    cross::{
-        custody::internal::DeckSlot,
-        park::{self as execution, NestCondition, WaitProgress, WaitSet, WaitSource},
-    },
+    cross::park::{self as execution, NestCondition, WaitProgress, WaitSet, WaitSource},
+    custody::internal::DeckSlot,
     utils::sync::treaty::TurnLock,
 };
 

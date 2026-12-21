@@ -1,17 +1,16 @@
 //! Two live Nests occupy the same virtual address with different ordinary Cells.
-#[path = "../../../../../../basis/nest/retirement_owner.rs"]
+#[path = "../../../../../../basis/mapping/retirement_owner.rs"]
 mod retirement_owner;
 use super::*;
-use limen_server::basis::nest::{DeckClose, DeckPublication, ViewStorage};
+use limen_server::basis::mapping::{DeckClose, DeckPublication, ViewStorage};
 use limen_server::basis::{
     cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
-    cell::{
-        CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest, UseStorage,
-    },
-    nest::{ViewId, ViewProgress},
+    cell::CellId,
+    mapping::{ViewId, ViewProgress},
+    material::{CellObject, CellPermit, CellReturn, Rights, grip},
     pend::HoldingAccess,
 };
-use limen_server::cross::custody::internal::{Custody, SharedPeers};
+use limen_server::custody::internal::{Custody, SharedPeers};
 use limen_server::utils::sync::treaty::TurnLock;
 use metal::model::{ByteOffset, ByteRange};
 
@@ -29,7 +28,7 @@ struct Data {
     physical: HoldingSlot<CellPermit>,
     allocation: AllocationConstruction,
     spend: InitialSpend,
-    input: UseReceiver,
+    input: grip::Palm,
 }
 
 struct PublishedData {
@@ -50,7 +49,7 @@ impl Data {
             physical: HoldingSlot::new(),
             allocation: AllocationConstruction::new(),
             spend: InitialSpend::for_cells(),
-            input: UseReceiver::new(),
+            input: grip::Palm::new(),
         }
     }
 
@@ -59,7 +58,7 @@ impl Data {
         &'static self,
         tree: &Tree<'_>,
         slot: &'static mut MaybeUninit<CellStorage>,
-        accesses: &'static mut UseStorage<N>,
+        accesses: &'static mut grip::Pool<N>,
         start: u64,
         supply: &'static PendPool<CellPermit>,
     ) -> PublishedData {
@@ -100,7 +99,7 @@ impl Data {
             .issue_access(
                 RootSupply::new(data.supply, &self.physical),
                 bytes,
-                UseRequest::for_admitted(
+                grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -152,7 +151,7 @@ impl Data {
             .prepare(
                 authority,
                 bytes,
-                UseRequest::for_admitted(
+                grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -235,17 +234,17 @@ static mut PEER_NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 
 pub(super) struct Domain {
     nest: &'static NestStorage,
-    id: nest::NestId,
-    management: pend::HoldingAccess<nest::NestId>,
-    object: Published<nest::NestOwner>,
-    supply: &'static PendPool<nest::NestId>,
-    deck_supply: &'static PendPool<nest::DeckPermit>,
+    id: mapping::NestId,
+    management: pend::HoldingAccess<mapping::NestId>,
+    object: Published<mapping::NestOwner>,
+    supply: &'static PendPool<mapping::NestId>,
+    deck_supply: &'static PendPool<mapping::DeckPermit>,
 }
 
 #[inline(never)]
 pub(super) fn check_empty_domain(
-    supply: &'static PendPool<nest::NestId>,
-    deck_supply: &'static PendPool<nest::DeckPermit>,
+    supply: &'static PendPool<mapping::NestId>,
+    deck_supply: &'static PendPool<mapping::DeckPermit>,
 ) -> Domain {
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MEMOS: MemoStorage<3> = MemoStorage::new();
@@ -255,13 +254,14 @@ pub(super) fn check_empty_domain(
     static mut ROOTS: limen_server::basis::cage::ObjectRoots<5> =
         limen_server::basis::cage::ObjectRoots::new();
     // These positions are lent once, exclusively to the stable Nest close receiver.
-    static CLOSE: nest::NestClose = nest::NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
-    static MANAGEMENT: HoldingSlot<nest::NestId> = HoldingSlot::new();
-    static NEXT: HoldingSlot<nest::NestId> = HoldingSlot::new();
-    static CONTROLS: [HoldingSlot<nest::DeckPermit>; 4] = [const { HoldingSlot::new() }; 4];
+    static CLOSE: mapping::NestClose =
+        mapping::NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
+    static MANAGEMENT: HoldingSlot<mapping::NestId> = HoldingSlot::new();
+    static NEXT: HoldingSlot<mapping::NestId> = HoldingSlot::new();
+    static CONTROLS: [HoldingSlot<mapping::DeckPermit>; 4] = [const { HoldingSlot::new() }; 4];
     static DECK_CLOSES: [DeckClose; 4] = [const { DeckClose::new() }; 4];
-    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<3> =
-        limen_server::basis::nest::LinkStorage::new();
+    static mut ASSOCIATIONS: limen_server::basis::mapping::LinkStorage<3> =
+        limen_server::basis::mapping::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut PEER_NEST)).write(
             NestStorage::new(
@@ -282,7 +282,7 @@ pub(super) fn check_empty_domain(
         .range(limen_treaty::model::ByteLength::new(3 * PAGE - 2))
         .unwrap();
     let home = HOME.create().unwrap();
-    let nest::NestPublication {
+    let mapping::NestPublication {
         locator,
         management: grant,
         object,
@@ -316,7 +316,7 @@ pub(super) fn check_empty_domain(
             DeckPublication::new(RootSupply::new(deck_supply, &CONTROLS[3]), &DECK_CLOSES[3]),
             Fast
         ),
-        Err(nest::Error::Capacity)
+        Err(mapping::Error::Capacity)
     ));
     nest.close_deck_authorized(ids[0].1, Fast).unwrap();
     nest.retire_empty_deck(ids[0].0).unwrap();
@@ -328,20 +328,20 @@ pub(super) fn check_empty_domain(
         )
         .unwrap();
     assert_ne!(reused, ids[0].0);
-    assert_eq!(nest.inspect_deck(ids[0].1, Fast), Err(nest::Error::Gone));
+    assert_eq!(nest.inspect_deck(ids[0].1, Fast), Err(mapping::Error::Gone));
     assert!(nest.inspect_deck(ids[1].1, Fast).is_ok());
     grant.release().unwrap();
     assert_eq!(CLOSE.original(), Ok(Some(id)));
     let (custody, returned) = retirement_owner::detach(&object, &CLOSE);
-    assert_eq!(custody.acknowledge(Fast), Err(nest::Error::Busy));
+    assert_eq!(custody.acknowledge(Fast), Err(mapping::Error::Busy));
     custody.shut(Fast).unwrap();
     for _ in 0..4 {
-        if nest.locate(id).advance_retirement().unwrap() == nest::Progress::Retired {
+        if nest.locate(id).advance_retirement().unwrap() == mapping::Progress::Retired {
             break;
         }
     }
-    assert_eq!(nest.locate(id).observe(), Err(nest::Error::Gone));
-    assert_eq!(nest.observe_deck(reused), Err(nest::Error::Gone));
+    assert_eq!(nest.locate(id).observe(), Err(mapping::Error::Gone));
+    assert_eq!(nest.observe_deck(reused), Err(mapping::Error::Gone));
     admin.release().unwrap();
     retirement_owner::root(admin.pend_id(), |cursor| {
         returned.discover_root(deck_supply, cursor, 64)
@@ -364,7 +364,7 @@ pub(super) fn check_empty_domain(
             &CLOSE,
             Fast,
         ),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     ));
     custody.acknowledge(Fast).unwrap();
     retirement_owner::root(grant.pend_id(), |cursor| {
@@ -373,7 +373,7 @@ pub(super) fn check_empty_domain(
     .reclaim(Fast)
     .unwrap();
     returned.retire(Fast).unwrap();
-    let nest::NestPublication {
+    let mapping::NestPublication {
         locator,
         management,
         object,
@@ -389,7 +389,7 @@ pub(super) fn check_empty_domain(
         .unwrap();
     let next = locator.id();
     assert_ne!(next, id);
-    assert_eq!(custody.shut(Fast), Err(nest::Error::Gone));
+    assert_eq!(custody.shut(Fast), Err(mapping::Error::Gone));
     Domain {
         nest,
         id: next,
@@ -424,9 +424,9 @@ pub(super) fn start(
     let control = unsafe { (&mut *(&raw mut CONTROL)).write(admit_context(mmu).unwrap()) };
     let mut bound = unsafe { root.bind(control, Fast) }.ok().unwrap();
     unsafe { bound.install() }.unwrap();
-    static OCCUPIED: HoldingSlot<limen_server::basis::nest::DeckPermit> = HoldingSlot::new();
+    static OCCUPIED: HoldingSlot<limen_server::basis::mapping::DeckPermit> = HoldingSlot::new();
     static OCCUPIED_CLOSE: DeckClose = DeckClose::new();
-    static INITIAL: HoldingSlot<limen_server::basis::nest::DeckPermit> = HoldingSlot::new();
+    static INITIAL: HoldingSlot<limen_server::basis::mapping::DeckPermit> = HoldingSlot::new();
     static INITIAL_CLOSE: DeckClose = DeckClose::new();
     let (empty, existing, _) = nest
         .create_empty_deck(
@@ -435,17 +435,17 @@ pub(super) fn start(
             Fast,
         )
         .unwrap();
-    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
-    static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
-        limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
+    static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
+    static PROCESSOR_SOURCE: limen_server::custody::internal::Source =
+        limen_server::custody::internal::Source::new(&QUALIFICATION);
     let installed = Context::current();
     let domain = nest.locate(next).observe().unwrap();
-    static mut EFFECTS: limen_server::cross::custody::internal::Effects<3> =
-        limen_server::cross::custody::internal::Effects::new();
+    static mut EFFECTS: limen_server::custody::internal::Effects<3> =
+        limen_server::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
-    static CLOSED_QUALIFICATION: nest::Qualification = nest::Qualification::new();
-    static CLOSED_SOURCE: limen_server::cross::custody::internal::Source =
-        limen_server::cross::custody::internal::Source::new(&CLOSED_QUALIFICATION);
+    static CLOSED_QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
+    static CLOSED_SOURCE: limen_server::custody::internal::Source =
+        limen_server::custody::internal::Source::new(&CLOSED_QUALIFICATION);
     CLOSED_QUALIFICATION.close().unwrap();
     // Reuse one rejected material position on the peer's resident dispatcher.
     // Each failure must leave both the installed tree and its effect supply intact.
@@ -455,15 +455,20 @@ pub(super) fn start(
             &PROCESSOR_SOURCE,
             &OCCUPIED,
             &INITIAL_CLOSE,
-            nest::Error::Pend(pend::Error::Installed),
+            mapping::Error::Pend(pend::Error::Installed),
         ),
         (
             &PROCESSOR_SOURCE,
             &INITIAL,
             &OCCUPIED_CLOSE,
-            nest::Error::Busy,
+            mapping::Error::Busy,
         ),
-        (&CLOSED_SOURCE, &INITIAL, &INITIAL_CLOSE, nest::Error::Shut),
+        (
+            &CLOSED_SOURCE,
+            &INITIAL,
+            &INITIAL_CLOSE,
+            mapping::Error::Shut,
+        ),
     ] {
         let failure = nest
             .attach_local_root(
@@ -485,14 +490,14 @@ pub(super) fn start(
     existing.release().unwrap();
     assert_eq!(
         OCCUPIED_CLOSE.acknowledge(nest, empty, Fast),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     OCCUPIED_CLOSE.shut(nest, empty, Fast).unwrap();
     nest.retire_empty_deck(empty).unwrap();
     OCCUPIED_CLOSE.acknowledge(nest, empty, Fast).unwrap();
     assert_eq!(
         OCCUPIED_CLOSE.shut(nest, empty, Fast),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
 
     let (owner, initial, _) = nest
@@ -519,7 +524,7 @@ pub(super) fn start(
         .unwrap();
     assert_eq!(
         owner.reserve_span(limen_server::basis::nest::logical_range(outside)),
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     initial.release().unwrap();
     deck_authority::settle(nest, next, deck_supply);
@@ -559,11 +564,11 @@ pub(super) fn map_peer(test: Peer) {
     }
     assert_eq!(
         owner.nest().observe_memo(test.major.memo()),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     assert!(matches!(
         owner.nest().next_memo_view(test.major.memo(), None),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     ));
     let word = ADDRESS as *mut u64;
     assert_eq!(unsafe { word.read_volatile() }, 0);
@@ -623,7 +628,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
                 &mut *(&raw mut EXCESS),
             )
         },
-        Err(nest::Error::Switch(
+        Err(mapping::Error::Switch(
             metal::memory::mmu::treaty::SwitchError::Scope
         ))
     ));
@@ -640,11 +645,11 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     owner.qualification().close().unwrap();
     assert_eq!(
         nest.locate(owner.id()).observe().unwrap().phase,
-        nest::Phase::Living
+        mapping::Phase::Living
     );
     assert_eq!(
         nest.observe_deck(original).unwrap().phase,
-        nest::Phase::Living
+        mapping::Phase::Living
     );
     assert!(matches!(
         owner.reserve_issuer().issue_reserve(
@@ -652,7 +657,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
             memo_observation.range,
             Fast,
         ),
-        Err(nest::Error::Shut)
+        Err(mapping::Error::Shut)
     ));
     assert_eq!(
         unsafe { owner.advance_view(pending, Fast) },
@@ -660,7 +665,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     );
     assert_eq!(
         owner.nest().observe_view(pending).unwrap().phase(),
-        nest::ViewPhase::Removing
+        mapping::ViewPhase::Removing
     );
     offered.close();
     assert!(offered.returned());
@@ -677,11 +682,11 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     }));
     assert_eq!(
         owner.nest().observe_memo(memo_observation.id),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
-    assert_eq!(nest.observe_deck(original), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_deck(original), Err(mapping::Error::Gone));
     let logical = nest.locate(owner.id()).observe().unwrap();
-    assert_eq!(logical.phase, nest::Phase::Living);
+    assert_eq!(logical.phase, mapping::Phase::Living);
     assert_eq!(Context::current(), Some(Context::BARE));
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
@@ -704,14 +709,14 @@ pub(super) fn protect_during_close(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     boot: &Boot<'_>,
-    last_deck: nest::DeckId,
+    last_deck: mapping::DeckId,
     supply: &'static PendPool<CellPermit>,
 ) {
     use shared_peers::Step as PeerStep;
     static DATA: Data = Data::new();
     static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
-    static mut ACCESSES: UseStorage<1> = UseStorage::new();
-    static RESULT: nest::ProtectCompletion = nest::ProtectCompletion::new();
+    static mut ACCESSES: grip::Pool<1> = grip::Pool::new();
+    static RESULT: mapping::ProtectCompletion = mapping::ProtectCompletion::new();
 
     let balance = tree.allowance.balance().unwrap();
     let data = unsafe {
@@ -734,7 +739,7 @@ pub(super) fn protect_during_close(
         .supply_shared_peers(unsafe { &mut *duplicate })
         .err()
         .unwrap();
-    assert_eq!(reason, nest::Error::Capacity);
+    assert_eq!(reason, mapping::Error::Capacity);
     assert!(core::ptr::eq(supply, duplicate));
     // A different peer record in the original capacity. The actual fourth
     // hart has claimed it, without writing SATP, when this returns.
@@ -752,7 +757,7 @@ pub(super) fn protect_during_close(
     owner.qualification().close().unwrap();
     assert_eq!(
         owner.observe_deck(owner.deck()).unwrap().phase,
-        nest::Phase::Living
+        mapping::Phase::Living
     );
     assert_eq!(RESULT.observe(request), Ok(None));
     assert_eq!(
@@ -794,7 +799,7 @@ pub(super) fn protect_during_close(
         unsafe { owner.advance_view(view, Fast) },
         Ok(ViewProgress::Removed)
     );
-    let result = nest::ProtectOutcome::Withdrawn(request);
+    let result = mapping::ProtectOutcome::Withdrawn(request);
     assert_eq!(RESULT.observe(request), Ok(Some(result)));
     RESULT.acknowledge(result).unwrap();
     DATA.refund(data, authority);
@@ -812,13 +817,13 @@ pub(super) fn check(
     range: PhysicalRange,
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-    management_supply: &'static PendPool<nest::NestId>,
-    deck_supply: &'static PendPool<nest::DeckPermit>,
+    management_supply: &'static PendPool<mapping::NestId>,
+    deck_supply: &'static PendPool<mapping::DeckPermit>,
 ) {
     static mut MAJOR_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static mut PEER_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
-    static mut MAJOR_ACCESS: UseStorage<1> = UseStorage::new();
-    static mut PEER_ACCESS: UseStorage<3> = UseStorage::new();
+    static mut MAJOR_ACCESS: grip::Pool<1> = grip::Pool::new();
+    static mut PEER_ACCESS: grip::Pool<3> = grip::Pool::new();
     let before = primary.allowance.balance().unwrap();
     let mut peer = Tree {
         first_slot: 2 * CAPACITY,

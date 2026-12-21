@@ -7,7 +7,7 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, CageStorage, ObjectRoots},
-            nest::{self, DeckPermit, NestClose},
+            mapping::{self, DeckPermit, NestClose},
             pend::HoldingAccess,
         },
         utils::{allocator::treaty::RegionDescription, sync::treaty::TurnMode::Fast},
@@ -553,7 +553,7 @@ fn activate(
     assert_eq!(Context::current(), Some(current));
     let observed = custody.observe_deck(custody.deck()).unwrap();
     assert_eq!(observed.root, Some(root));
-    assert_eq!(observed.phase, nest::Phase::Living);
+    assert_eq!(observed.phase, mapping::Phase::Living);
     assert_eq!(
         tree.allowance.balance().unwrap().occupied().get(),
         tree.charged
@@ -579,17 +579,17 @@ fn publish_root(
     let mut active = Some(bind_root(description, original, current, tree));
     static mut STORAGE: boot::KernelStorage<2, 2, 2, 2> = boot::KernelStorage::new();
     static mut ROOT: MaybeUninit<boot::KernelRoot> = MaybeUninit::uninit();
-    use limen_server::cross::custody::internal::Source;
-    static CLOSED: nest::Qualification = nest::Qualification::new();
+    use limen_server::custody::internal::Source;
+    static CLOSED: mapping::Qualification = mapping::Qualification::new();
     static REJECT: Source = Source::new(&CLOSED);
-    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
     static SOURCE: Source = Source::new(&QUALIFICATION);
     CLOSED.close().unwrap();
     let mut candidate = unsafe { (&mut *(&raw mut STORAGE)).prepare(&CLOSE) }.unwrap();
 
     assert!(matches!(
         candidate.publish(&mut active, &REJECT, cage, funding.pend, Fast),
-        Err(nest::Error::Shut)
+        Err(mapping::Error::Shut)
     ));
     assert!(active.is_some());
     let installed = candidate
@@ -601,7 +601,7 @@ fn publish_root(
     assert_eq!(Context::current(), Some(current));
     let observation = custody.observe_deck(custody.deck()).unwrap();
     assert_eq!(observation.root, Some(root_id));
-    assert_eq!(observation.phase, nest::Phase::Living);
+    assert_eq!(observation.phase, mapping::Phase::Living);
     assert_eq!(
         tree.allowance.balance().unwrap().occupied().get(),
         tree.charged
@@ -616,8 +616,11 @@ fn bind_root(
     original: Context,
     current: Context,
     tree: &mut tables::Owner,
-) -> metal::memory::mmu::internal::Usage<'static, 'static, limen_server::basis::cell::table::CellPage>
-{
+) -> metal::memory::mmu::internal::Usage<
+    'static,
+    'static,
+    limen_server::basis::material::table::CellPage,
+> {
     let mut ordinary = unsafe { admit_context(description) }.unwrap();
     let root = tree.retained.take().unwrap();
     let (root, _wrong_scope) = unsafe { root.bind(&mut ordinary, Fast) }

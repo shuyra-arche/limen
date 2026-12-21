@@ -7,14 +7,11 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectSlot, Published},
-            cell::{
-                CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
-                UseStorage,
-            },
-            nest::{ViewId, ViewPhase, ViewProgress},
+            mapping::{ViewId, ViewPhase, ViewProgress},
+            material::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
-        cross::custody::internal::Custody,
+        custody::internal::Custody,
         utils::{
             allocator::treaty::{AllocationConstruction, Allowance},
             sync::treaty::TurnMode::Fast,
@@ -37,14 +34,14 @@ const SUPPLY: u64 = DECKS + 2 * PAGE;
 const BACKING: u64 = 0x8463_3000;
 const RAM: u64 = BACKING + PAGE;
 static mut RECORDS: pend::Storage<CellPermit> = pend::Storage::new();
-static mut USES: UseStorage<1> = UseStorage::new();
+static mut USES: grip::Pool<1> = grip::Pool::new();
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static RETURN: CellReturn = CellReturn::new();
 static SPEND: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static HOLDING: HoldingSlot<CellPermit> = HoldingSlot::new();
-static ACCESS: UseReceiver = UseReceiver::new();
+static ACCESS: grip::Palm = grip::Palm::new();
 
 pub(super) const fn window_end() -> u64 {
     RAM + BYTES
@@ -110,7 +107,7 @@ pub(super) fn check(
     assert_eq!(payload, span(STACK, STACK + BYTES));
     assert_eq!(
         custody.missing_table(reserved, InternalAddress::new(GUARD), Fast),
-        Err(limen_server::basis::nest::Error::Scope)
+        Err(limen_server::basis::mapping::Error::Scope)
     );
     let stack = span(STACK, STACK + BYTES);
     let address = InternalAddress::new(STACK);
@@ -148,7 +145,7 @@ pub(super) fn check(
         )
     };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(BYTES)).unwrap();
-    let request = UseRequest::for_admitted(
+    let request = grip::Spec::for_admitted(
         custody.deck(),
         custody.qualification().id(),
         Rights::READ_WRITE,
@@ -236,7 +233,7 @@ pub(super) fn check(
 }
 
 impl Mapping {
-    fn check_retained(&self, nest: &limen_server::basis::nest::NestStorage) {
+    fn check_retained(&self, nest: &limen_server::basis::mapping::NestStorage) {
         assert_eq!(
             nest.observe_view(self.view).unwrap().phase(),
             ViewPhase::Active

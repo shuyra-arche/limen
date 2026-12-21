@@ -1,11 +1,11 @@
 //! Original fixed RAM relation, retained until the Bare Unit really leaves.
-#[path = "../../../../../../basis/nest/retirement_owner.rs"]
+#[path = "../../../../../../basis/mapping/retirement_owner.rs"]
 mod retirement_owner;
 use super::*;
 use guest::execution::Resident;
 use limen_server::basis::cage::{CageStorage, ObjectProgress, ObjectSlot, Published};
-use limen_server::basis::nest::ViewStorage;
-use limen_server::basis::nest::{DeckClose, DeckPublication};
+use limen_server::basis::mapping::ViewStorage;
+use limen_server::basis::mapping::{DeckClose, DeckPublication};
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
@@ -16,14 +16,14 @@ use metal::model::ByteOffset;
 use {
     limen_server::{
         basis::{
-            cell::{
-                self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseRequest,
-                UseStorage,
+            material::{
+                self, CellObject, CellPermit, CellReturn, Rights,
                 direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit, PublishedControl},
+                grip,
             },
             unit::End,
         },
-        cross::custody::{fixed as fixed_path, internal::Source},
+        custody::{fixed as fixed_path, internal::Source},
     },
     metal::{description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus},
 };
@@ -41,20 +41,20 @@ static CELL_RETURN: CellReturn = CellReturn::new();
 static PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static DIRECT_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static NEIGHBOR_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
-static INPUT: UseReceiver = UseReceiver::new();
+static INPUT: grip::Palm = grip::Palm::new();
 static DIRECT: ByteRequest = ByteRequest::new();
 static DIRECT_CONTROL: ObjectSlot<ControlOwner> = ObjectSlot::new();
-static BYTE_INPUT: UseReceiver = UseReceiver::new();
+static BYTE_INPUT: grip::Palm = grip::Palm::new();
 type BytePermit = pend::HoldingAccess<Permit>;
-static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
 static PROCESSOR_SOURCE: Source = Source::new(&QUALIFICATION);
 
 pub(super) struct Input {
     nest: &'static NestStorage,
     object: Published<CellObject>,
     supply: &'static PendPool<CellPermit>,
-    management_supply: &'static PendPool<nest::NestId>,
-    deck_supply: &'static PendPool<nest::DeckPermit>,
+    management_supply: &'static PendPool<mapping::NestId>,
+    deck_supply: &'static PendPool<mapping::DeckPermit>,
     controls: &'static PendPool<Permit>,
     control: PublishedControl,
     firmware: core::ops::Range<usize>,
@@ -78,22 +78,22 @@ fn retain_byte(current: &mut Current) -> u64 {
 }
 
 static HOME: CageStorage = CageStorage::new();
-static CLOSE: nest::NestClose = nest::NestClose::new();
-static MANAGE: HoldingSlot<nest::NestId> = HoldingSlot::new();
-static PROJECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-static GRANT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-static RETIRE: nest::MemoRetirement = nest::MemoRetirement::new();
-static WITHDRAW: nest::ViewRetirement = nest::ViewRetirement::new();
+static CLOSE: mapping::NestClose = mapping::NestClose::new();
+static MANAGE: HoldingSlot<mapping::NestId> = HoldingSlot::new();
+static PROJECT: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
+static GRANT: HoldingSlot<mapping::DeckPermit> = HoldingSlot::new();
+static RETIRE: mapping::MemoRetirement = mapping::MemoRetirement::new();
+static WITHDRAW: mapping::ViewRetirement = mapping::ViewRetirement::new();
 struct Fixed<'control, 'scope> {
-    object: limen_server::basis::cage::Published<nest::NestOwner>,
+    object: limen_server::basis::cage::Published<mapping::NestOwner>,
     custody: fixed_path::Custody<'control, 'scope>,
     nest: &'static NestStorage,
-    owner: nest::NestId,
-    management: pend::HoldingAccess<nest::NestId>,
-    management_supply: &'static PendPool<nest::NestId>,
-    deck_supply: &'static PendPool<nest::DeckPermit>,
-    deck: nest::DeckId,
-    permit: pend::HoldingAccess<nest::DeckPermit>,
+    owner: mapping::NestId,
+    management: pend::HoldingAccess<mapping::NestId>,
+    management_supply: &'static PendPool<mapping::NestId>,
+    deck_supply: &'static PendPool<mapping::DeckPermit>,
+    deck: mapping::DeckId,
+    permit: pend::HoldingAccess<mapping::DeckPermit>,
 }
 #[inline(never)]
 fn open<'control, 'scope>(
@@ -106,7 +106,7 @@ fn open<'control, 'scope>(
         .range(ByteLength::new(PAGE))
         .unwrap();
     let home = HOME.create().unwrap();
-    let nest::NestPublication {
+    let mapping::NestPublication {
         locator,
         management,
         object,
@@ -150,7 +150,7 @@ fn open<'control, 'scope>(
         permit,
     }
 }
-fn prepare_byte(physical: pend::HoldingAccess<CellPermit>, rights: Rights) -> UseId {
+fn prepare_byte(physical: pend::HoldingAccess<CellPermit>, rights: Rights) -> grip::Id {
     let region = ByteOffset::new(BYTE - START)
         .range(ByteLength::new(1))
         .unwrap();
@@ -158,7 +158,7 @@ fn prepare_byte(physical: pend::HoldingAccess<CellPermit>, rights: Rights) -> Us
         .prepare(
             physical,
             region,
-            UseRequest::for_direct_bytes(&DIRECT, rights),
+            grip::Spec::for_direct_bytes(&DIRECT, rights),
             Fast,
         )
         .unwrap()
@@ -187,10 +187,10 @@ fn seed_byte(
         INPUT.prepare(
             physical,
             region,
-            UseRequest::for_admitted(fixed.deck, QUALIFICATION.id(), Rights::READ_WRITE),
+            grip::Spec::for_admitted(fixed.deck, QUALIFICATION.id(), Rights::READ_WRITE),
             Fast
         ),
-        Err(cell::Error::Occupied)
+        Err(material::Error::Occupied)
     );
     assert_eq!(INPUT.observe(), Ok(None));
     assert_eq!(DIRECT.advance(write, Fast), Ok(Outcome::Written));
@@ -203,8 +203,8 @@ fn map(
     fixed: &Fixed<'_, '_>,
     physical: pend::HoldingAccess<CellPermit>,
 ) -> (
-    nest::ViewId,
-    limen_server::basis::cell::UseId,
+    mapping::ViewId,
+    limen_server::basis::material::grip::Id,
     pend::BranchRevoker,
 ) {
     let Fixed {
@@ -216,7 +216,7 @@ fn map(
             permit,
             fixed.deck_supply,
             &PROJECT,
-            nest::DeckRights::only(nest::DeckOperation::Project),
+            mapping::DeckRights::only(mapping::DeckOperation::Project),
             Fast,
         )
         .unwrap();
@@ -225,7 +225,7 @@ fn map(
         .prepare(
             physical,
             region,
-            UseRequest::for_admitted(deck, QUALIFICATION.id(), Rights::READ_WRITE),
+            grip::Spec::for_admitted(deck, QUALIFICATION.id(), Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -241,8 +241,9 @@ fn map(
                 Fast,
             )
         },
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
+    assert_eq!(INPUT.observe(), Ok(Some(access)));
     let mapped_view = unsafe {
         fixed.custody.map(
             fixed.management,
@@ -256,13 +257,19 @@ fn map(
     }
     .unwrap();
     let view = mapped_view;
+    // The original fixed relation is already active before a first poll.
+    assert_eq!(INPUT.observe(), Ok(None));
+    let original = nest.observe_view(view).unwrap();
+    assert_eq!(original.access(), access);
+    assert_eq!(original.phase(), mapping::ViewPhase::Active);
+    assert_eq!(INPUT.cancel(access, Fast), Err(material::Error::Scope));
     assert_eq!(
         fixed.custody.advance_view(view, Fast),
-        Ok(nest::ViewProgress::Active)
+        Ok(mapping::ViewProgress::Active)
     );
     assert_eq!(
         fixed.custody.protect(view, 1, Rights::READ, permit, Fast),
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     assert_eq!(
         fixed
@@ -331,10 +338,10 @@ fn withdraw(
     physical: pend::BranchRevoker,
     fixed: &Fixed<'_, '_>,
     execution: &'static Resident,
-    mapped_view: nest::ViewId,
+    mapped_view: mapping::ViewId,
     unit: limen_server::basis::unit::UnitId,
-    (read, byte_permit): (UseId, BytePermit),
-) -> nest::Exclusion {
+    (read, byte_permit): (grip::Id, BytePermit),
+) -> mapping::Exclusion {
     let Fixed { nest, permit, .. } = *fixed;
     let view = mapped_view;
     let bind = || unsafe {
@@ -362,27 +369,27 @@ fn withdraw(
     );
     assert_eq!(
         fixed.custody.prepay_exclusion(view, permit, Fast),
-        Err(nest::Error::Capacity)
+        Err(mapping::Error::Capacity)
     );
     assert_eq!(
         fixed.custody.settle_exclusion(exclusion),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     let physical_sweep = physical.revoke().unwrap();
     assert!(matches!(
         enter(),
-        Err(OccupancyError::Nest(nest::Error::Shut))
+        Err(OccupancyError::Nest(mapping::Error::Shut))
     ));
     assert_ne!(
         nest.locate(fixed.owner)
             .advance_revoke(&physical_sweep, Fast),
-        Ok(nest::RevocationProgress::Settled)
+        Ok(mapping::RevocationProgress::Settled)
     );
     // The independent Context branch still owns its original registration.
     let sweep = revoke.revoke().unwrap();
     assert_eq!(
         nest.unproject_observed(view, 2, permit, &WITHDRAW, Fast),
-        Err(nest::Error::State)
+        Err(mapping::Error::State)
     );
     nest.unproject_observed(view, 1, permit, &WITHDRAW, Fast)
         .unwrap();
@@ -392,12 +399,12 @@ fn withdraw(
     assert!(enter().is_err());
     assert_eq!(
         fixed.custody.advance_view(view, Fast),
-        Ok(nest::ViewProgress::Pending)
+        Ok(mapping::ViewProgress::Pending)
     );
     assert_eq!(RETIRE.observe(mapped_view.memo()), Ok(None));
     assert_eq!(
         DIRECT.submit_prepared(&BYTE_INPUT, read, byte_permit, Operation::Read, Fast),
-        Err(cell::Error::Occupied)
+        Err(material::Error::Occupied)
     );
     assert_eq!(BYTE_INPUT.observe(), Ok(Some(read)));
     unsafe { ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
@@ -407,19 +414,19 @@ fn withdraw(
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
         fixed.custody.advance_view(view, Fast),
-        Ok(nest::ViewProgress::Removed)
+        Ok(mapping::ViewProgress::Removed)
     );
     assert!((0..32).any(|_| {
         nest.locate(fixed.owner)
             .advance_revoke(&sweep, Fast)
             .unwrap()
-            == nest::RevocationProgress::Settled
+            == mapping::RevocationProgress::Settled
     }));
     assert!((0..32).any(|_| {
         nest.locate(fixed.owner)
             .advance_revoke(&physical_sweep, Fast)
             .unwrap()
-            == nest::RevocationProgress::Settled
+            == mapping::RevocationProgress::Settled
     }));
     exclusion
 }
@@ -428,9 +435,9 @@ fn retire(
     fixed: &mut Fixed<'_, '_>,
     execution: &'static Resident,
     physical: pend::HoldingAccess<CellPermit>,
-    mapped_view: nest::ViewId,
-    access: limen_server::basis::cell::UseId,
-    exclusion: nest::Exclusion,
+    mapped_view: mapping::ViewId,
+    access: limen_server::basis::material::grip::Id,
+    exclusion: mapping::Exclusion,
 ) {
     let Fixed {
         nest,
@@ -447,7 +454,7 @@ fn retire(
         .prepare(
             physical,
             region,
-            UseRequest::for_admitted(deck, QUALIFICATION.id(), Rights::READ_WRITE),
+            grip::Spec::for_admitted(deck, QUALIFICATION.id(), Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -463,13 +470,13 @@ fn retire(
                 Fast,
             )
         },
-        Err(nest::Error::Conflict)
+        Err(mapping::Error::Conflict)
     );
     fixed.custody.settle_exclusion(exclusion).unwrap();
     assert_eq!(nest.locate(owner).exclusion_at(0), Ok(None));
     assert_eq!(
         fixed.custody.settle_exclusion(exclusion),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     let next = unsafe {
         fixed.custody.map(
@@ -486,7 +493,7 @@ fn retire(
     assert_ne!(mapped_view, next);
     assert_eq!(
         fixed.custody.advance_view(next, Fast),
-        Ok(nest::ViewProgress::Active)
+        Ok(mapping::ViewProgress::Active)
     );
     let retained = fixed.custody.prepay_exclusion(next, permit, Fast).unwrap();
     let unit = unsafe {
@@ -517,40 +524,49 @@ fn retire(
     )
     .unwrap();
     QUALIFICATION.close().unwrap();
-    assert_eq!(nest.observe_deck(deck).unwrap().phase, nest::Phase::Living);
+    assert_eq!(
+        nest.observe_deck(deck).unwrap().phase,
+        mapping::Phase::Living
+    );
     assert_eq!(
         fixed
             .custody
             .protect(next, 1, Rights::READ_WRITE, permit, Fast),
-        Err(nest::Error::Shut)
+        Err(mapping::Error::Shut)
     );
     nest.unproject(next, 1).unwrap();
     assert_eq!(
         fixed.custody.advance_view(next, Fast),
-        Ok(nest::ViewProgress::Pending)
+        Ok(mapping::ViewProgress::Pending)
     );
     nest.close_deck_authorized(permit, Fast).unwrap();
     assert_eq!(
         fixed.custody.advance_deck_retirement(Fast),
-        Ok(nest::Progress::Pending)
+        Ok(mapping::Progress::Pending)
     );
-    assert_eq!(nest.observe_deck(deck).unwrap().phase, nest::Phase::Closing);
+    assert_eq!(
+        nest.observe_deck(deck).unwrap().phase,
+        mapping::Phase::Closing
+    );
     unsafe { ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
         .unwrap();
     // Room is no longer running this Unit, but Ended must consume the Seat.
     assert_eq!(
         fixed.custody.advance_deck_retirement(Fast),
-        Ok(nest::Progress::Pending)
+        Ok(mapping::Progress::Pending)
     );
-    assert_eq!(nest.observe_deck(deck).unwrap().phase, nest::Phase::Closing);
+    assert_eq!(
+        nest.observe_deck(deck).unwrap().phase,
+        mapping::Phase::Closing
+    );
     ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
         fixed.custody.advance_view(next, Fast),
-        Ok(nest::ViewProgress::Removed)
+        Ok(mapping::ViewProgress::Removed)
     );
     fixed.custody.settle_exclusion(retained).unwrap();
-    assert_eq!(nest.retire_empty_deck(deck), Err(nest::Error::Busy));
+    assert_eq!(nest.retire_empty_deck(deck), Err(mapping::Error::Busy));
     management.release().unwrap();
     let (close_owner, metadata) = retirement_owner::detach(&fixed.object, &CLOSE);
     close_owner.shut(Fast).unwrap();
@@ -558,9 +574,9 @@ fn retire(
     for _ in 0..8 {
         if !returned {
             returned =
-                fixed.custody.advance_deck_retirement(Fast).unwrap() == nest::Progress::Retired;
+                fixed.custody.advance_deck_retirement(Fast).unwrap() == mapping::Progress::Retired;
         }
-        if nest.locate(owner).advance_retirement().unwrap() == nest::Progress::Retired {
+        if nest.locate(owner).advance_retirement().unwrap() == mapping::Progress::Retired {
             break;
         }
     }
@@ -613,8 +629,8 @@ fn retire(
 fn map_neighbor(
     fixed: &Fixed<'_, '_>,
     physical: pend::HoldingAccess<CellPermit>,
-) -> (nest::ViewId, limen_server::basis::cell::UseId) {
-    static ADMIT: UseReceiver = UseReceiver::new();
+) -> (mapping::ViewId, limen_server::basis::material::grip::Id) {
+    static ADMIT: grip::Palm = grip::Palm::new();
     let bytes = ByteOffset::new(NEIGHBOR - START)
         .range(ByteLength::new(1))
         .unwrap();
@@ -622,7 +638,7 @@ fn map_neighbor(
         .prepare(
             physical,
             bytes,
-            UseRequest::for_admitted(fixed.deck, QUALIFICATION.id(), Rights::READ),
+            grip::Spec::for_admitted(fixed.deck, QUALIFICATION.id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -642,7 +658,7 @@ fn map_neighbor(
         fixed
             .custody
             .protect(mapped_view, 1, Rights::READ_WRITE, fixed.permit, Fast),
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     assert_eq!(
         fixed
@@ -665,15 +681,15 @@ fn read_neighbor(current: &mut Current) -> u64 {
 fn settle_neighbor(
     fixed: &Fixed<'_, '_>,
     execution: &'static Resident,
-    mapped_view: nest::ViewId,
-    access: limen_server::basis::cell::UseId,
+    mapped_view: mapping::ViewId,
+    access: limen_server::basis::material::grip::Id,
 ) {
-    static RECEIPT: nest::ViewRetirement = nest::ViewRetirement::new();
+    static RECEIPT: mapping::ViewRetirement = mapping::ViewRetirement::new();
     let view = mapped_view;
     assert_eq!(fixed.nest.deck_view(fixed.deck), Ok(Some(view)));
     assert_eq!(
         fixed.custody.advance_view(view, Fast),
-        Ok(nest::ViewProgress::Active)
+        Ok(mapping::ViewProgress::Active)
     );
     let unit = unsafe {
         limen_server::cross::founding::create_with_deck_permit(
@@ -713,7 +729,7 @@ fn settle_neighbor(
     assert_eq!(RECEIPT.observe(view), Ok(None));
     assert_eq!(
         fixed.custody.advance_view(view, Fast),
-        Ok(nest::ViewProgress::Removed)
+        Ok(mapping::ViewProgress::Removed)
     );
     let original = RECEIPT.observe(view).unwrap().unwrap();
     assert_eq!(original.access(), access);
@@ -733,7 +749,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     let bytes = ByteOffset::new(BYTE - START)
         .range(ByteLength::new(1))
         .unwrap();
-    let request = UseRequest::for_admitted(fixed.deck, QUALIFICATION.id(), Rights::READ_WRITE);
+    let request = grip::Spec::for_admitted(fixed.deck, QUALIFICATION.id(), Rights::READ_WRITE);
     let (physical, physical_revoke) = input
         .object
         .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
@@ -743,7 +759,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         .issue_access(
             RootSupply::new(supply, &DIRECT_PHYSICAL),
             bytes,
-            UseRequest::for_direct_bytes(&DIRECT, Rights::READ_WRITE),
+            grip::Spec::for_direct_bytes(&DIRECT, Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -755,7 +771,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
         .issue_access(
             RootSupply::new(supply, &NEIGHBOR_PHYSICAL),
             neighbor_bytes,
-            UseRequest::for_admitted(fixed.deck, QUALIFICATION.id(), Rights::READ),
+            grip::Spec::for_admitted(fixed.deck, QUALIFICATION.id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -777,7 +793,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     );
     assert_eq!(
         DIRECT.submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast),
-        Err(cell::Error::Occupied)
+        Err(material::Error::Occupied)
     );
     let unit = run(&fixed, execution);
     let exclusion = withdraw(
@@ -796,7 +812,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     // has a retained grant after the first projection has retired.
     assert_eq!(
         DIRECT.submit_prepared(&BYTE_INPUT, read, permit, Operation::Read, Fast),
-        Err(cell::Error::Occupied)
+        Err(material::Error::Occupied)
     );
     settle_neighbor(&fixed, execution, neighbor, neighbor_access);
     cell_access::root(supply, &input.object, neighbor_physical.pend_id())
@@ -840,13 +856,13 @@ pub(super) fn check(
     tree: &Tree<'_>,
     boot: &Boot<'_>,
     supply: &'static PendPool<CellPermit>,
-    management_supply: &'static PendPool<nest::NestId>,
-    deck_supply: &'static PendPool<nest::DeckPermit>,
+    management_supply: &'static PendPool<mapping::NestId>,
+    deck_supply: &'static PendPool<mapping::DeckPermit>,
     controls: &'static PendPool<Permit>,
 ) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
-    static mut ACCESSES: UseStorage<3> = UseStorage::new();
+    static mut ACCESSES: grip::Pool<3> = grip::Pool::new();
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     let before = tree.allowance.balance().unwrap();
     let slot = unsafe {
@@ -876,9 +892,9 @@ pub(super) fn check(
     static mut VIEWS: ViewStorage<2> = ViewStorage::new();
     static mut DECKS: DeckStorage<2> = DeckStorage::new();
     static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
-    static mut EXCLUSIONS: [Option<nest::Exclusion>; 1] = [None; 1];
-    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<1> =
-        limen_server::basis::nest::LinkStorage::new();
+    static mut EXCLUSIONS: [Option<mapping::Exclusion>; 1] = [None; 1];
+    static mut ASSOCIATIONS: limen_server::basis::mapping::LinkStorage<1> =
+        limen_server::basis::mapping::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             NestStorage::new(

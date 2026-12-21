@@ -86,7 +86,7 @@ fn last_registered_use_can_settle_but_its_ordinal_cannot_return_to_the_free_pool
     holding.plan(&mut plan).unwrap();
     plan.acquire(TurnMode::Slow, |held| {
         let key = owner.locator();
-        key.unregister(held).unwrap();
+        owner.release(held);
         let mut record = holding.pend.get(held).unwrap();
         assert!(record.uses().is_empty());
         assert_eq!(record.uses().last, u64::MAX);
@@ -95,10 +95,10 @@ fn last_registered_use_can_settle_but_its_ordinal_cannot_return_to_the_free_pool
             Err(Error::OrdinalExhausted)
         ));
         assert_eq!(key.target(held), Ok(None));
-        assert_eq!(key.unregister(held), Err(Error::Receiver));
+        assert_eq!(key.check_retirement(held), Err(Error::Receiver));
     })
     .unwrap();
-    drop(owner);
+
     assert_eq!(edges.capacity().unwrap().free, available);
     let sweep = revoker.revoke().unwrap();
     assert!(matches!(

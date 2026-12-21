@@ -8,7 +8,7 @@ use guest::LocalStorage;
 use metal::model::{InternalAddress, PhysicalAddress};
 use {
     limen_server::{
-        basis::{cage::CageStorage, nest::DeckPermit},
+        basis::{cage::CageStorage, mapping::DeckPermit},
         entry::boot::{Boot, Condition, Retirement},
         utils::sync::treaty::{Supply, TurnMode::Fast},
     },

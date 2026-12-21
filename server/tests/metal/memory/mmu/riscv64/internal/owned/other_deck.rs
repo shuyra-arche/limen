@@ -9,16 +9,16 @@ use core::sync::atomic::{
 use limen_server::{
     basis::{
         cage::CageLocator,
-        nest::{DeckId, DeckPermit},
+        mapping::{DeckId, DeckPermit},
         pend::HoldingAccess,
         unit::UnitId,
     },
     cross::{
-        custody::internal::{DeckSlot, Progress as CpuProgress, Source},
         founding::create_user_local,
         occupancy::{entry, leave},
         participation,
     },
+    custody::internal::{DeckSlot, Progress as CpuProgress, Source},
     units::{
         delivery::{Domain, Provider},
         request::RouteAccess,
@@ -96,7 +96,7 @@ impl Sender<'_> {
             (0..CAPACITY * 8 + 4)
                 .any(|_| self.custody.advance_retirement().unwrap() == Progress::Retired)
         );
-        assert_eq!(nest.observe_deck(id), Err(nest::Error::Gone));
+        assert_eq!(nest.observe_deck(id), Err(mapping::Error::Gone));
         for node in self.tree.nodes.iter().flatten() {
             assert_eq!(node.store.locate(node.allocation), Ok(None));
         }

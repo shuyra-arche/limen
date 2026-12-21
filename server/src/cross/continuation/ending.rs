@@ -3,7 +3,7 @@
 use crate::cross::continuation::{UnitPool, with_unit_room};
 use crate::{
     basis::{
-        cage, nest,
+        cage, mapping,
         room::{self, Room},
         unit::{self, End, UnitId},
     },
@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::settlement_nodes;
-use crate::cross::fault::{RetirementError, settle_ending};
+use crate::cross::continuation::fault::{RetirementError, settle_ending};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -24,7 +24,7 @@ pub enum Error {
     State,
     Unit(unit::Error),
     Room(room::Error),
-    Nest(nest::Error),
+    Nest(mapping::Error),
 }
 
 impl From<TurnAcquireError> for Error {
@@ -61,8 +61,8 @@ impl From<room::Error> for Error {
     }
 }
 
-impl From<nest::Error> for Error {
-    fn from(error: nest::Error) -> Self {
+impl From<mapping::Error> for Error {
+    fn from(error: mapping::Error) -> Self {
         Self::Nest(error)
     }
 }
@@ -100,7 +100,7 @@ pub fn stop_dormant(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), E
 pub unsafe fn stop_ready_fixed(
     units: &UnitPool,
     room: &Room,
-    fixed: &crate::cross::custody::fixed::Custody<'_, '_>,
+    fixed: &crate::custody::fixed::Custody<'_, '_>,
     unit: UnitId,
 ) -> Result<(), Error> {
     room.check_scope(units.scope)?;

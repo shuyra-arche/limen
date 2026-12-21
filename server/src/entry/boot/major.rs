@@ -2,15 +2,16 @@
 //! A machine can change roots and abandon its stack between these steps.
 use super::{Boot, Departure, Payload, Supply, founding, minor, seal::Seal, startup::Startup};
 use crate::{
-    basis::{cage::CageOwner, nest::DeckPermit, pend::HoldingAccess},
-    cross::{custody::internal::Binding, participation},
+    basis::{cage::CageOwner, mapping::DeckPermit, pend::HoldingAccess},
+    cross::participation,
+    custody::internal::Binding,
     units::{
         dispatch::Dispatch,
         request::{self, FirstUser},
     },
 };
 use crate::{
-    basis::{cell::CellPermit, nest::NestClose, pend::PendPool},
+    basis::{mapping::NestClose, material::CellPermit, pend::PendPool},
     utils::allocator::treaty::RegionDescription,
 };
 use core::{marker::PhantomData, mem::MaybeUninit};
@@ -229,9 +230,9 @@ impl<P: Platform<B>, const B: usize> Successor<P, B> {
     pub unsafe fn activate(
         &mut self,
         usage: super::Resident,
-    ) -> &'static mut crate::cross::custody::internal::Custody<'static, 'static> {
+    ) -> &'static mut crate::custody::internal::Custody<'static, 'static> {
         use crate::{
-            basis::nest::Qualification, cross::custody::internal::Source,
+            basis::mapping::Qualification, custody::internal::Source,
             utils::sync::treaty::TurnMode::Fast,
         };
         static QUALIFICATION: Qualification = Qualification::new();

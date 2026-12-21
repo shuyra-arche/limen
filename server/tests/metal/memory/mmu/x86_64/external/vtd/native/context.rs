@@ -2,13 +2,13 @@
 use super::edu::{Endpoint, REQUESTER};
 use crate::external_context;
 use core::{mem::MaybeUninit, ptr};
-use limen_server::basis::nest::Qualification;
-use metal::memory::access::treaty::command::CommandControl;
+use limen_server::basis::mapping::Qualification;
+use metal::memory::access::treaty::Drain;
 use metal::memory::mmu::external::usage::controller::source::Route;
 use {
     limen_server::{
-        basis::nest::Error,
-        cross::custody::external::{RequesterControl, RequesterSlot},
+        basis::mapping::Error,
+        custody::external::{RequesterControl, RequesterSlot},
         entry::boot::Boot,
     },
     metal::boot::treaty as diagnostic,
@@ -30,9 +30,9 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
     let ecam = function.physical();
     let driver = unsafe { &mut *(&raw mut DRIVER) }.write(external_context::Endpoint(endpoint));
     let original_driver = ptr::from_mut(driver).cast::<()>();
-    use limen_server::cross::custody::external::{Provided, RootSlot};
+    use limen_server::custody::external::{Provided, RootSlot};
     static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
-    static mut ROOT: RootSlot<limen_server::basis::cell::table::CellPage, Controller<'static>> =
+    static mut ROOT: RootSlot<limen_server::basis::material::table::CellPage, Controller<'static>> =
         RootSlot::new();
     let original = unsafe { (&mut *(&raw mut NATIVE)).write(controller) };
     let controller = Provided::new(original);
@@ -62,13 +62,13 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
     source
         .recheck_topology(Route::Acpi(acpi, 0, REQUESTER))
         .unwrap();
-    unsafe { source.attach_command(driver) }
+    unsafe { source.attach_drain(driver) }
         .map_err(|(_, error)| error)
         .unwrap();
 
-    external_context::check(boot, source, format, root_slot);
+    external_context::check::<Endpoint, _>(boot, source, format, root_slot);
 
-    let returned: &mut dyn CommandControl = source.detach_command().unwrap();
+    let returned: &mut dyn Drain = source.detach_drain().unwrap();
     assert_eq!(ptr::from_mut(returned).cast::<()>(), original_driver);
     assert!(returned.drained());
     let mut returned = source.reclaim::<Provided<Controller>>().unwrap();

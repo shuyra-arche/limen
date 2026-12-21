@@ -5,12 +5,12 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, CageStorage, CopyReceive, Error as CageError},
-            cell::{CellPermit, CellStorage, UseStorage},
             copy::{
                 self, CloseProgress, Limits, MessageId, PayloadSlot, Permit, PullKey, PullOutcome,
                 PullSlot, QueueId, Rights,
             },
-            flat::{FlatRetirement, FlatStorage, SlotStorage},
+            hold::{FlatRetirement, FlatStorage, SlotStorage},
+            material::{CellPermit, CellStorage, grip},
             pend::{self, HoldingAccess, HoldingSlot, Pend, RootSupply, initial::Handle},
         },
         cross::{
@@ -38,7 +38,7 @@ static UNAVAILABLE: CageStorage = CageStorage::new();
 static REQUEST: PullSlot = PullSlot::new();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
 static mut SLOTS: SlotStorage<1> = SlotStorage::new();
-static mut ACCESSES: UseStorage<1> = UseStorage::new();
+static mut ACCESSES: grip::Pool<1> = grip::Pool::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static mut PAYLOAD: MaybeUninit<PayloadSlot> = MaybeUninit::uninit();

@@ -9,7 +9,7 @@ use limen_server::{
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         copy::{self, Limits, Permit, Queue, QueueOwner, Rights},
-        nest::DeckPermit,
+        mapping::DeckPermit,
         pend::{
             BranchRevoker, HoldingAccess, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply,
             role::{Class, Issuer, Limit, Target},
@@ -19,10 +19,10 @@ use limen_server::{
     cross::{
         admission,
         continuation::ending,
-        custody::internal::Binding,
         founding::create_user_local,
         occupancy::{entry, leave},
     },
+    custody::internal::Binding,
     units::{
         delivery::{Domain, Messages, Provider, Roles},
         request::{ReceiptRights, RouteSlot, RouteTarget},

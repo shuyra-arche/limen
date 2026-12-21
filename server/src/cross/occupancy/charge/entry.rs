@@ -11,10 +11,10 @@ use {
             unit::FundedWaitReply,
         },
         cross::{
-            custody::internal::Binding,
             occupancy::entry::Start,
             park::{DeadlineProgress, deadline::service_funded_deadlines},
         },
+        custody::internal::Binding,
         utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::{
@@ -556,7 +556,7 @@ pub unsafe fn enter_funded_peer<const N: usize>(
     terminal: Terminal,
     fund: FundId,
     sign: &Sign<'_, N, Occupancy>,
-    kernel: &mut crate::cross::custody::internal::Custody<'_, '_>,
+    kernel: &mut crate::custody::internal::Custody<'_, '_>,
     target: Binding,
     peer: &'static metal::memory::mmu::internal::Peer,
 ) -> Result<Option<Occupancy>, FundError> {
@@ -592,7 +592,7 @@ pub unsafe fn enter_funded_peer<const N: usize>(
     let attempted = unsafe { installation.install() }
         .map_err(|reason| {
             Error::from(super::super::Error::from(
-                crate::basis::nest::Error::Switch(reason),
+                crate::basis::mapping::Error::Switch(reason),
             ))
         })
         .and_then(|()| {

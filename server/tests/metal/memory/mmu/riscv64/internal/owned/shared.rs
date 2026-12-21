@@ -8,18 +8,17 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::custody::internal::{Custody, SharedPeers};
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::custody::internal::{Custody, SharedPeers};
 use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
 use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-            cell::{
-                self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseStorage,
-            },
+            cell::CellId,
+            material::{self, CellObject, CellPermit, CellReturn, Rights, grip},
             unit::End,
         },
         utils::allocator::treaty::AllocationId,
@@ -129,14 +128,14 @@ fn signal(step: Step) {
     STEP.store(step as usize, Release);
 }
 
-type Grant = pend::HoldingAccess<nest::DeckPermit>;
+type Grant = pend::HoldingAccess<mapping::DeckPermit>;
 type FundPeer = limen_server::cross::occupancy::charge::entry::verification::Target;
 static FUND_PEER_RETURN: limen_server::utils::sync::treaty::TurnLock<
     Option<QualifiedRoot<CellPage>>,
 > = limen_server::utils::sync::treaty::TurnLock::new(None);
 pub(super) struct Peer {
-    deck: nest::DeckId,
-    pub(super) binding: limen_server::cross::custody::internal::Binding,
+    deck: mapping::DeckId,
+    pub(super) binding: limen_server::custody::internal::Binding,
     pub(super) original: &'static HartPeer,
     firmware: core::ops::Range<usize>,
     pub(super) permit: Grant,
@@ -153,7 +152,7 @@ impl Peer {
 
 pub(super) fn read_only() {
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
-    unsafe { mapping::image::expect_store_fault(VA) };
+    unsafe { mapping_tests::image::expect_store_fault(VA) };
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
 }
 
@@ -299,7 +298,7 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
             &execution.dispatchers,
             execution.terminal
         ),
-        Err(OccupancyError::Nest(nest::Error::Busy))
+        Err(OccupancyError::Nest(mapping::Error::Busy))
     ));
     assert!(installation.synchronize().unwrap());
     signal(Step::BreakFenced);
@@ -342,7 +341,7 @@ pub(super) fn check(
     reserve_supply: &'static PendPool<NestReserve>,
     service_supplies: ServiceSupplies,
 ) {
-    use nest::ViewProgress::{Active, Pending, Removed};
+    use mapping::ViewProgress::{Active, Pending, Removed};
     use shared_peers::Step as PeerStep;
     super::user::appoint_boot_words(owner);
     static mut PEERS: SharedPeers<SHARE_PEERS> =
@@ -353,16 +352,16 @@ pub(super) fn check(
         .unwrap();
     assert!(matches!(
         owner.prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut []),
-        Err(nest::Error::Capacity)
+        Err(mapping::Error::Capacity)
     ));
     let mut associations = [const { None }; SHARE_ASSOCIATIONS];
-    static ACCESS: UseReceiver = UseReceiver::new();
-    static SECOND: UseReceiver = UseReceiver::new();
-    static mut ACCESSES: UseStorage<2> = UseStorage::new();
+    static ACCESS: grip::Palm = grip::Palm::new();
+    static SECOND: grip::Palm = grip::Palm::new();
+    static mut ACCESSES: grip::Pool<2> = grip::Pool::new();
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static mut PEER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
-    static PROTECT: nest::ProtectCompletion = nest::ProtectCompletion::new();
-    static RETIRE: nest::MemoRetirement = nest::MemoRetirement::new();
+    static PROTECT: mapping::ProtectCompletion = mapping::ProtectCompletion::new();
+    static RETIRE: mapping::MemoRetirement = mapping::MemoRetirement::new();
     static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     static mut STALE_OFFER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     static mut REVOKED_OFFER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
@@ -375,7 +374,7 @@ pub(super) fn check(
     };
     let physical = extent(start, start + 2 * PAGE);
     let (home, object, cell, allocation) = publish_cell(tree, slot, physical);
-    let request = cell::UseRequest::for_admitted(
+    let request = material::grip::Spec::for_admitted(
         owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -411,7 +410,7 @@ pub(super) fn check(
                 &mut *(&raw mut STALE_OFFER),
             )
         },
-        Err(nest::Error::Capacity)
+        Err(mapping::Error::Capacity)
     ));
     let discovered = owner
         .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>(&mut associations)
@@ -425,12 +424,12 @@ pub(super) fn check(
                 &mut *(&raw mut STALE_OFFER),
             )
         },
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     ));
     revoker.revoke().unwrap();
     assert_eq!(
         owner.nest().observe_view(revoked).unwrap().phase(),
-        nest::ViewPhase::Active
+        mapping::ViewPhase::Active
     );
     assert!(matches!(
         unsafe {
@@ -442,7 +441,7 @@ pub(super) fn check(
                 &mut *(&raw mut REVOKED_OFFER),
             )
         },
-        Err(nest::Error::Shut)
+        Err(mapping::Error::Shut)
     ));
     assert_eq!(unsafe { owner.advance_view(revoked, Fast) }, Ok(Removed));
     owner.nest().begin_release_span(span).unwrap();
@@ -480,11 +479,11 @@ pub(super) fn check(
                 &mut *(&raw mut DUPLICATE),
             )
         },
-        Err(nest::Error::Switch(_))
+        Err(mapping::Error::Switch(_))
     ));
     assert_eq!(
         unsafe { owner.begin_prune(addr, Fast) },
-        Err(nest::Error::Table(TableError::State))
+        Err(mapping::Error::Table(TableError::State))
     );
     let mut alternate = Tree {
         first_slot: 4 * CAPACITY,
@@ -548,7 +547,7 @@ pub(super) fn check(
     }
     assert_eq!(
         unsafe { owner.map(None, second_addr, &SECOND, second, Fast) },
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     assert_eq!(SECOND.observe(), Ok(Some(second)));
     signal(Step::CheckBreak);
@@ -577,7 +576,7 @@ pub(super) fn check(
     shared_peers::advance(1, PeerStep::Make);
     assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Active));
     let result = PROTECT.observe(ticket).unwrap().unwrap();
-    assert_eq!(result, nest::ProtectOutcome::Applied(ticket));
+    assert_eq!(result, mapping::ProtectOutcome::Applied(ticket));
     PROTECT.acknowledge(result).unwrap();
     read_only();
     signal(Step::ResumeUnit);
@@ -616,7 +615,7 @@ pub(super) fn check(
     assert!(!third.returned());
     assert_eq!(
         unsafe { owner.begin_prune(addr, Fast) },
-        Err(nest::Error::Table(TableError::State))
+        Err(mapping::Error::Table(TableError::State))
     );
     third.close();
     shared_peers::advance(0, PeerStep::Withdraw);
@@ -624,7 +623,7 @@ pub(super) fn check(
     assert!(!fourth.returned());
     assert_eq!(
         unsafe { owner.begin_prune(addr, Fast) },
-        Err(nest::Error::Table(TableError::State))
+        Err(mapping::Error::Table(TableError::State))
     );
     fourth.close();
     shared_peers::advance(1, PeerStep::Withdraw);
@@ -655,7 +654,7 @@ pub(super) fn check(
     );
     assert_eq!(
         owner.nest().observe_view(closing).unwrap().phase(),
-        nest::ViewPhase::Active
+        mapping::ViewPhase::Active
     );
     assert!(matches!(
         unsafe {
@@ -667,7 +666,7 @@ pub(super) fn check(
                 &mut *(&raw mut CLOSED_CELL_OFFER),
             )
         },
-        Err(nest::Error::Shut)
+        Err(mapping::Error::Shut)
     ));
     assert_eq!(unsafe { owner.advance_view(closing, Fast) }, Ok(Removed));
     let after = unsafe {

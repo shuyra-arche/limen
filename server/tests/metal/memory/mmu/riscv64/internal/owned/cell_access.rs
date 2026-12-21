@@ -2,9 +2,8 @@
 use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
-    cell::{
-        CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest, UseStorage,
-        derive_access, direct::ByteRequest,
+    material::{
+        CellObject, CellPermit, CellReturn, Rights, derive_access, direct::ByteRequest, grip,
     },
     pend::{PendId, PooledRecord},
 };
@@ -66,8 +65,8 @@ impl Supply {
         static SPEND: InitialSpend = InitialSpend::for_cells();
         static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
         static OWNER: ByteRequest = ByteRequest::new();
-        static PREPARATION: UseReceiver = UseReceiver::new();
-        static mut ACCESS: UseStorage<1> = UseStorage::new();
+        static PREPARATION: grip::Palm = grip::Palm::new();
+        static mut ACCESS: grip::Pool<1> = grip::Pool::new();
         static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
         static ROOT: HoldingSlot<CellPermit> = HoldingSlot::new();
         static CHILD: HoldingSlot<CellPermit> = HoldingSlot::new();
@@ -107,7 +106,7 @@ impl Supply {
 
         let full = ByteOffset::new(0).range(ByteLength::new(PAGE)).unwrap();
         let byte = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
-        let request = UseRequest::for_direct_bytes(&OWNER, Rights::READ);
+        let request = grip::Spec::for_direct_bytes(&OWNER, Rights::READ);
         let (parent, revoke) = object
             .issue_access(RootSupply::new(self.pend, &ROOT), full, request, Fast)
             .unwrap();

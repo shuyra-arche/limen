@@ -12,18 +12,16 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::cross::custody::internal::Custody;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
+use limen_server::custody::internal::Custody;
 use limen_server::{
     basis::{
-        nest::{
-            self, DeckId, DeckOperation, DeckPermit, DeckRights, NestReserve, NestStorage,
-            RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, delivery,
-        },
+        mapping::{self, DeckId, DeckOperation, DeckPermit, DeckRights, NestReserve, NestStorage},
+        pager::{RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, delivery},
         sign::WaitOutcome,
     },
-    cross::fault,
+    cross::continuation::fault,
     utils::sync::treaty::TurnLock,
 };
 use metal::model::InternalRange;
@@ -34,10 +32,10 @@ use limen_server::cross::park::NestCondition;
 use waits::{Arm, Step as WaitStep};
 
 type Permit = pend::HoldingAccess<DeckPermit>;
-static PRIMARY: UseReceiver = UseReceiver::new();
-static PEER: UseReceiver = UseReceiver::new();
-static RESTORED: UseReceiver = UseReceiver::new();
-static WIDEN: UseReceiver = UseReceiver::new();
+static PRIMARY: grip::Palm = grip::Palm::new();
+static PEER: grip::Palm = grip::Palm::new();
+static RESTORED: grip::Palm = grip::Palm::new();
+static WIDEN: grip::Palm = grip::Palm::new();
 static INSPECT: HoldingSlot<DeckPermit> = HoldingSlot::new();
 static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
 static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
@@ -50,7 +48,7 @@ struct Route {
     queue: &'static delivery::Queue,
     pull: pend::HoldingAccess<delivery::Pull>,
     deck: DeckId,
-    qualification: nest::QualificationId,
+    qualification: mapping::QualificationId,
     permit: Permit,
     span: SpanId,
     address: u64,
@@ -64,7 +62,7 @@ pub(super) struct Eviction {
         &'static PendPool<delivery::Pull>,
     ),
     push: pend::HoldingAccess<delivery::Push>,
-    second: nest::ViewId,
+    second: mapping::ViewId,
     original: RecoveryAttempt,
 }
 
@@ -76,7 +74,7 @@ pub(super) fn start(
     observer: Permit,
     peer: (DeckId, Permit),
     reserve: pend::HoldingAccess<NestReserve>,
-    window: &flat::RecoveryWindow,
+    window: &hold::RecoveryWindow,
     fill: &recovery_fill::Fill<'_>,
     held: HeldAt,
     publication: Publication,
@@ -131,7 +129,10 @@ pub(super) fn start(
     assert_eq!(notice.attempt(), original);
     nest.acknowledge_recovery(original, RecoveryDecision::Cancelled)
         .unwrap();
-    assert_eq!(owner.finish_release_span(closing), Err(nest::Error::Busy));
+    assert_eq!(
+        owner.finish_release_span(closing),
+        Err(mapping::Error::Busy)
+    );
     owner.finish_release_span(closing).unwrap();
     let previous = owner
         .reserve_recoverable_span(
@@ -147,7 +148,10 @@ pub(super) fn start(
     smp::fault_work(Step::Start(nest, peer.0, peer.1, previous, address + 8));
     owner.nest().begin_release_span(previous).unwrap();
     // The first pass detaches the Copy PUSH. The second returns the source.
-    assert_eq!(owner.finish_release_span(previous), Err(nest::Error::Busy));
+    assert_eq!(
+        owner.finish_release_span(previous),
+        Err(mapping::Error::Busy)
+    );
     owner.finish_release_span(previous).unwrap();
     let span = owner
         .reserve_recoverable_span(
@@ -182,7 +186,7 @@ pub(super) fn start(
                 &fill.select,
                 physical,
                 fill.bytes,
-                cell::UseRequest::for_admitted(deck, qualification, Rights::READ_WRITE),
+                material::grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE),
                 receiver,
                 Fast,
             )
@@ -230,7 +234,7 @@ pub(super) fn start(
     .unwrap();
     assert_eq!(
         nest.observe_view(mapped_view).unwrap().phase(),
-        nest::ViewPhase::Installing
+        mapping::ViewPhase::Installing
     );
     let decision = nest.recovery_decision(original).unwrap();
     assert!(
@@ -238,7 +242,7 @@ pub(super) fn start(
     );
     assert_eq!(
         nest.acknowledge_recovery(original, decision),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     finish();
     arm(
@@ -284,7 +288,7 @@ pub(super) fn start(
     // leaves the replacement active on the same Memo.
     assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((1, 1)));
     let current = nest.observe_view(mapped_view).unwrap();
-    assert_eq!(current.phase(), nest::ViewPhase::Active);
+    assert_eq!(current.phase(), mapping::ViewPhase::Active);
     assert_eq!(current.revision(), widened);
     assert_eq!(current.access(), access);
 
@@ -326,7 +330,7 @@ pub(super) fn start(
     assert_eq!(decision, RecoveryDecision::Cancelled);
     assert_eq!(
         nest.acknowledge_recovery(retry, decision),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     finish();
     nest.acknowledge_recovery(retry, decision).unwrap();
@@ -526,7 +530,7 @@ fn publish(
             &fill.select,
             page.grants.peer,
             fill.bytes,
-            cell::UseRequest::for_admitted(route.deck, route.qualification, Rights::READ),
+            material::grip::Spec::for_admitted(route.deck, route.qualification, Rights::READ),
             &RESTORED,
             Fast,
         )
@@ -650,7 +654,7 @@ pub(super) fn restore(
     r.nest.acknowledge_recovery(attempt, decision).unwrap();
     assert_eq!(
         internal_view::publish(r.deck, attempt, input, &RESTORED, r.permit),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
     evicted.close.shut().unwrap();
     evicted.close.close_route_at(0, Fast).unwrap();

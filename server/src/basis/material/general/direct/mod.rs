@@ -1,0 +1,394 @@
+//! Direct access to an original Cell and the local CPU byte consumer.
+use crate::basis::material::{
+    ByteRange, CellPermit, CellStorage, Error, GeneralMaterial, Rights, TurnLock, TurnMode,
+    TurnWorkspace, grip, pend, ptr,
+};
+use crate::basis::pend::{
+    CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PreparedUse, RegisteredUse,
+    Registration,
+};
+use metal::model::ByteLength;
+
+mod access;
+pub use access::Access;
+mod control;
+use crate::basis::cage::{Directory, ObjectSlot};
+pub(in crate::basis) use control::IssueSeal;
+pub use control::{Control, ControlOwner, Permit, PublishedControl};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Operation {
+    Read,
+    Write(u8),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Outcome {
+    Read(u8),
+    Written,
+    Cancelled,
+}
+
+impl Operation {
+    fn required(self) -> Rights {
+        match self {
+            Self::Read => Rights::READ,
+            Self::Write(_) => Rights::WRITE,
+        }
+    }
+}
+
+struct Pending {
+    access: grip::Access,
+    registration: RegisteredUse,
+    operation: Operation,
+}
+
+// The Cell's grip::Id names both the live access and its retained result.
+type Position = crate::utils::identity::treaty::Outcome<Pending, (grip::Id, Outcome)>;
+
+enum Step {
+    Finished(Outcome),
+    Pending(&'static CellStorage, Registration, Registration),
+}
+
+/// One prepaid request and its result, retained independently of the caller.
+pub struct ByteRequest {
+    state: TurnLock<Position>,
+    control: Control,
+}
+
+impl grip::Spec {
+    pub fn for_direct_bytes(owner: &'static ByteRequest, rights: Rights) -> Self {
+        Self::for_direct(owner, rights)
+    }
+}
+
+impl ByteRequest {
+    pub const fn new() -> Self {
+        Self {
+            state: TurnLock::new(Position::Vacant),
+            control: Control::new(),
+        }
+    }
+
+    /// # Safety
+    /// The caller owns this permanent trusted worker and its independent
+    /// result/closure duties. Publish its submission control only once.
+    pub unsafe fn publish_in(
+        &'static self,
+        directory: Directory<'_>,
+        slot: &'static ObjectSlot<ControlOwner>,
+        mode: TurnMode,
+    ) -> Result<PublishedControl, Error> {
+        unsafe { self.control.publish(directory, slot, mode) }
+    }
+
+    /// Accept a separately published physical preparation at its original
+    /// source. The preparation registers the exact physical Pend use
+    /// together with the consumer control before any byte effect.
+    pub fn submit_prepared(
+        &'static self,
+        preparation: &'static grip::Palm,
+        id: grip::Id,
+        authority: HoldingAccess<Permit>,
+        op: Operation,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let input = preparation.discover_access(id)?;
+        let slice = input.slice();
+        let required = op.required();
+        if slice.bytes.length() != ByteLength::new(1)
+            || !input.rights().covers(required)
+            || !Rights::READ_WRITE.covers(input.rights())
+        {
+            return Err(Error::Access);
+        }
+        let mut ws = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = ws.plan_with_pins(&mut pins);
+        input.plan_access(&mut plan)?;
+        plan.insert(&self.state).expect("byte request");
+        self.control.plan(&mut plan);
+        authority.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            if !self.control.open_held(held) {
+                return Err(Error::Shut);
+            }
+            let state = held.access(&self.state).expect("byte request");
+            if !matches!(state, Position::Vacant) {
+                return Err(Error::Occupied);
+            }
+            let permit = authority.resolve(held)?;
+            if !permit.admits(&self.control) {
+                return Err(Error::Scope);
+            }
+            input.check_fixed_ram(held)?;
+            let control = authority.prepare_use(held, id.consumer::<Self>())?;
+            let (access, registration) = input.accept_direct(held, self, control)?;
+            *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
+                access,
+                registration,
+                operation: op,
+            });
+            Ok(())
+        })?
+    }
+
+    /// Jointly accept the exact physical authorization and the original
+    /// consumer control. A direct byte operation needs no independently
+    /// published preparation; both durable registrations precede its effect.
+    pub fn submit(
+        &'static self,
+        physical: HoldingAccess<CellPermit>,
+        range: ByteRange,
+        authority: HoldingAccess<Permit>,
+        op: Operation,
+        mode: TurnMode,
+    ) -> Result<grip::Id, Error> {
+        let required = op.required();
+        if range.length() != ByteLength::new(1) {
+            return Err(Error::Access);
+        }
+        let request = grip::Spec::for_direct_bytes(self, required);
+        let mut discovery = TurnWorkspace::<HOLDING_TURNS>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = discovery.plan_with_pins(&mut pins);
+        physical.plan(&mut plan)?;
+        let cell = plan.acquire(mode, |held| {
+            physical.resolve(held).map(|permit| permit.cell)
+        })??;
+
+        let mut ws = TurnWorkspace::<{ 3 + 2 * HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = ws.plan_with_pins(&mut pins);
+        physical.plan(&mut plan)?;
+        authority.plan(&mut plan)?;
+        cell.slot().plan(&mut plan);
+        plan.insert(&self.state).expect("byte request");
+        self.control.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            if !self.control.open_held(held) {
+                return Err(Error::Shut);
+            }
+            let state = held.access(&self.state).expect("byte request");
+            if !matches!(state, Position::Vacant) {
+                return Err(Error::Occupied);
+            }
+            let control = authority.resolve(held)?;
+            if !control.admits(&self.control) {
+                return Err(Error::Scope);
+            }
+            let permit = physical.resolve(held)?;
+            if permit.cell.id() != cell.id() {
+                return Err(Error::Scope);
+            }
+            permit.narrow(range, request)?;
+            let mut locked = cell.slot().locked(held);
+            let slot = cell.open_general(&mut locked)?;
+            let extent =
+                crate::basis::cell::physical(cell.physical(), range).ok_or(Error::Scope)?;
+            let id = {
+                let GeneralMaterial::Retained(storage) = &slot.record()?.storage else {
+                    return Err(Error::Access);
+                };
+                if !storage
+                    .bytes_in(range)
+                    .is_some_and(|bytes| bytes.is_bare_range(extent))
+                {
+                    return Err(Error::Scope);
+                }
+                slot.grips.direct_position(cell.id())?
+            };
+            let target = id.consumer::<Self>();
+            let control_use = authority.prepare_use(held, target)?;
+            let physical_use = physical.prepare_use(held, target)?;
+            PreparedUse::check_group(held, [&control_use, &physical_use].into_iter())?;
+
+            let access = {
+                let mut locked = cell.slot().locked(held);
+                cell.state(&mut locked)
+                    .expect("preflighted Cell")
+                    .general_mut()
+                    .expect("preflighted general Cell")
+                    .grips
+                    .publish_direct(id, range, required, target)
+            };
+            let registration = control_use.publish(held);
+            let physical = physical_use.publish(held);
+            let access = grip::Access::direct(cell, access, physical);
+            *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
+                access,
+                registration,
+                operation: op,
+            });
+            Ok(id)
+        })?
+    }
+
+    pub fn shut(&self) -> Result<(), Error> {
+        self.control.shut()
+    }
+
+    /// The one-byte native effect and its receipt share the final Turn. An
+    /// interrupted observer retries by identity; completed writes never replay.
+    pub fn advance(&self, id: grip::Id, mode: TurnMode) -> Result<Outcome, Error> {
+        let info = self.state.acquire(|s| match s {
+            Position::Ready((current, result)) if *current == id => Ok(Step::Finished(*result)),
+            Position::Pending(p) if p.access.id() == id => Ok(Step::Pending(
+                p.access.slot(),
+                p.access.registration(),
+                p.registration.locator(),
+            )),
+            _ => Err(Error::Scope),
+        })??;
+        let (slot, physical, registration) = match info {
+            Step::Pending(slot, physical, edge) => (slot, physical, edge),
+            Step::Finished(result) => return Ok(result),
+        };
+        let mut ws = TurnWorkspace::<{ 3 + 2 * CHAIN_TURNS }>::new();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = ws.plan_with_pins(&mut pins);
+        plan.insert(&self.state).expect("consumer");
+        self.control.plan(&mut plan);
+        slot.plan(&mut plan);
+        let planned = registration
+            .plan_admission(&mut plan)
+            .and_then(|()| physical.plan_admission(&mut plan));
+        if let Err(error) = planned {
+            return self.state.acquire(|state| match state {
+                Position::Ready((current, result)) if *current == id => Ok(*result),
+                _ => Err(Error::Pend(error)),
+            })?;
+        }
+        plan.acquire(mode, |held| {
+            match held.access(&self.state).expect("consumer") {
+                Position::Ready((current, result)) if *current == id => return Ok(*result),
+                Position::Pending(p)
+                    if p.access.id() == id
+                        && p.registration.locator() == registration
+                        && p.access.registration() == physical => {}
+                _ => return Err(Error::Scope),
+            }
+            let live = match registration.check_admission(held) {
+                Ok(()) => true,
+                Err(pend::Error::Revoked) => false,
+                Err(e) => return Err(Error::Pend(e)),
+            };
+            let source_open = match physical.check_admission(held) {
+                Ok(()) => true,
+                Err(pend::Error::Revoked) => false,
+                Err(e) => return Err(Error::Pend(e)),
+            };
+            registration.check_retirement(held)?;
+            physical.check_retirement(held)?;
+            let consumer_open = self.control.open_held(held);
+            let (s, cell) = slot.together(held, &self.state);
+            let Some(p) = s.pending() else {
+                return Err(Error::Scope);
+            };
+            let run = live && source_open && consumer_open && p.access.admission_open(&cell)?;
+            let (range, extent, rights) = p.access.exclusive::<Self>(&cell)?;
+            if range.length() != ByteLength::new(1) || !rights.covers(p.operation.required()) {
+                return Err(Error::Access);
+            }
+            let GeneralMaterial::Retained(storage) = &cell.state.general()?.record()?.storage
+            else {
+                return Err(Error::Access);
+            };
+            let bytes = storage.bytes_in(range).ok_or(Error::Scope)?;
+            if run && !bytes.is_bare_range(extent) {
+                return Err(Error::Scope);
+            }
+            // This exact Cell is exclusive until the effect and both returns
+            // complete under the same Turn.
+            let result = match (run, p.operation) {
+                (true, Operation::Read) => Outcome::Read(unsafe { bytes.read_byte() }),
+                (true, Operation::Write(byte)) => {
+                    unsafe { bytes.write_byte(byte) };
+                    Outcome::Written
+                }
+                (false, _) => Outcome::Cancelled,
+            };
+            let position = held.access(&self.state).expect("consumer");
+            let pending = position.take_pending().expect("checked request");
+            pending.access.finish(held);
+            pending.registration.release(held);
+            *held.access(&self.state).expect("consumer") = Position::Ready((id, result));
+            Ok(result)
+        })?
+    }
+
+    /// Drive the original control branch after the submitting holding exits.
+    pub fn advance_revocation(&self, sweep: &pend::Sweep, mode: TurnMode) -> Result<bool, Error> {
+        match sweep.discover(mode)? {
+            pend::Discovery::Settled => Ok(true),
+            pend::Discovery::Progress | pend::Discovery::Scanned => Ok(false),
+            pend::Discovery::Use(edge) => {
+                let id = self.state.acquire(|state| match state {
+                    Position::Pending(p)
+                        if p.registration.locator() == edge || p.access.registration() == edge =>
+                    {
+                        Some(p.access.id())
+                    }
+                    _ => None,
+                })?;
+                if let Some(id) = id {
+                    self.advance(id, mode)?;
+                } else if edge.handoff_pending(mode)? {
+                    return Err(Error::Scope);
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    pub fn accept_closed_access(
+        &self,
+        cursor: &mut grip::Scan,
+        consumer: grip::Consumer,
+        id: grip::Id,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        if consumer != id.consumer::<Self>() {
+            return Err(Error::Scope);
+        }
+        let slot = cursor.slot();
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        slot.plan(&mut plan);
+        plan.insert(&self.state).expect("consumer");
+        plan.acquire(mode, |held| {
+            let (state, mut cell) = slot.together(held, &self.state);
+            if cursor.check_consumer(&mut cell, consumer, id)? {
+                let Position::Pending(p) = state else {
+                    return Err(Error::Scope);
+                };
+                if p.access.id() != id || !ptr::eq(p.access.slot(), slot) {
+                    return Err(Error::Scope);
+                }
+            }
+            // A permanent close cannot reopen. A maintenance round cannot
+            // reopen while this grip is live. The final Turn therefore
+            // observes closure even after this acknowledgement.
+            cursor.acknowledge(&mut cell, id);
+            Ok(())
+        })?
+    }
+
+    pub fn forget(&self, id: grip::Id) -> Result<(), Error> {
+        self.state.acquire(|s| {
+            if !matches!(s, Position::Ready((current, _)) if *current == id) {
+                return Err(Error::Scope);
+            }
+            assert!(s.forget(|_| None));
+            Ok(())
+        })?
+    }
+}
+
+impl Default for ByteRequest {
+    fn default() -> Self {
+        Self::new()
+    }
+}

@@ -6,9 +6,9 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::CareObservation,
+        care::CareObservation,
         copy::{Permit, QueueId},
-        nest::{DeckOperation, DeckPermit, view::ViewAdmission},
+        mapping::{DeckOperation, DeckPermit, view::ViewAdmission},
         pend::{HoldingAccess, PreparedUse, ShutPermit, UseTarget},
         sign::{SignPermit, WaitOutcome},
         unit::{UnitId, UnitPermit, UnitRights},

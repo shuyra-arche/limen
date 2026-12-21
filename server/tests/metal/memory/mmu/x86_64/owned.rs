@@ -9,7 +9,7 @@ use metal::memory::mmu::internal::{LocalTableError, Usage, map_leaf, read_privat
 use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 use {
     limen_server::{
-        basis::cell::table::TableError,
+        basis::material::table::TableError,
         entry::boot::{Boot, Retirement},
         utils::sync::treaty::TurnMode::Fast,
     },
@@ -162,7 +162,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(limen_server::basis::cell::table::TableError::Occupied)
+        Err(limen_server::basis::material::table::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();

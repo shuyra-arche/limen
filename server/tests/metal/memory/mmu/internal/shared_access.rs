@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
-    cell::{CellObject, CellPermit, UseRequest},
+    material::{CellObject, CellPermit, grip},
 };
 
 #[path = "../../../../basis/ordinary_ram/allocation.rs"]
@@ -27,7 +27,7 @@ pub(super) unsafe fn check(
     static RETURN: CellReturn = CellReturn::new();
     static GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
     static REPLACEMENT: HoldingSlot<CellPermit> = HoldingSlot::new();
-    static ACCESS: UseReceiver = UseReceiver::new();
+    static ACCESS: grip::Palm = grip::Palm::new();
 
     let before = allowance.balance().unwrap();
     let (material, spending, closing) =
@@ -45,7 +45,7 @@ pub(super) unsafe fn check(
 
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let request =
-        UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
+        grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
     let (grant, _) = object
         .issue_access(RootSupply::new(supply, &GRANT), bytes, request, Fast)
         .unwrap();

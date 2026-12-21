@@ -1,6 +1,6 @@
 //! Revalidate a proposed expansion while the original EDU command is draining.
-use super::{Controls, DeviceTree, RID, nest};
-use limen_server::cross::custody::external;
+use super::{Controls, DeviceTree, RID, mapping};
+use limen_server::custody::external;
 
 fn put_word(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
@@ -57,10 +57,10 @@ pub(in super::super) fn check_group_expansion(
     );
     assert_eq!(
         source.recheck_pair(&proposal, pci.id(), [RID, super::PEER_RID]),
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     assert_eq!(
         source.recheck_pair(tree, controls.host, [RID, super::PEER_RID]),
-        Err(nest::Error::Shut)
+        Err(mapping::Error::Shut)
     );
 }

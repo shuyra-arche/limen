@@ -1,13 +1,13 @@
 //! The original source worker resumes pending group retirement after caller exit.
 use super::*;
 use core::sync::atomic::Ordering;
-use limen_server::cross::custody::external;
+use limen_server::custody::external;
 
 #[inline(never)]
 pub(super) fn recover(
     nest: &NestStorage,
     owner: &mut external::Custody,
-    deck: nest::DeckId,
+    deck: mapping::DeckId,
     source: &'static external::RequesterSlot,
 ) -> metal::memory::mmu::external::usage::controller::peer::Binding {
     // The issuing holding has gone. The independent owner locates the original
@@ -54,11 +54,11 @@ pub(super) fn recover(
     );
     assert_eq!(
         nest.settle_requester_exclusion(duty, source),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     );
     assert!(matches!(
         source.reclaim_pair::<external::Provided<metal_riscv64::mmu::iommu::Controller>>(),
-        Err(nest::Error::Busy)
+        Err(mapping::Error::Busy)
     ));
     assert_eq!(
         owner.advance_view(duty.view, Fast),

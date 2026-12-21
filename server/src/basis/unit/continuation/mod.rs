@@ -50,7 +50,7 @@ impl<Binding: 'static> Units<Binding> {
 
     pub(crate) fn reserve_in(
         &mut self,
-        deck: Option<crate::basis::nest::DeckId>,
+        deck: Option<crate::basis::mapping::DeckId>,
     ) -> Result<UnitReservation, Error> {
         self.reserve_with(|supply| {
             let stack = supply.claim(deck)?;

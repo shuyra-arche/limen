@@ -1,8 +1,9 @@
 //! Own, activate, and retire the first complete EL1 upper table tree.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::basis::nest::{DeckClose, DeckPublication, Qualification};
-use limen_server::basis::nest::{DeckStorage, ViewStorage};
+use limen_server::basis::mapping::{DeckClose, DeckPublication, Qualification};
+use limen_server::basis::mapping::{DeckStorage, ViewStorage};
+use limen_server::basis::pager;
 use metal::memory::mmu::internal::{Usage, map_leaf};
 use metal_aarch64::mmu::format::Descriptors;
 
@@ -10,7 +11,7 @@ use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 use {
     limen_server::{
         basis::{
-            nest::{DeckPermit, MemoStorage, NestReserve, NestStorage, Progress, SpanStorage},
+            mapping::{DeckPermit, MemoStorage, NestReserve, NestStorage, Progress, SpanStorage},
             pend::{HoldingSlot, RootSupply},
         },
         entry::boot::{Boot, Retirement},
@@ -36,14 +37,12 @@ mod cell_supply;
 mod pend_supply;
 #[path = "../../../../basis/pend/records.rs"]
 mod records;
-use limen_server::basis::flat::FlatPermit;
+use limen_server::basis::hold::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
 static mut DECK_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
-static mut PUSH_SUPPLY: records::Storage<limen_server::basis::nest::delivery::Push> =
-    records::Storage::new();
-static mut PULL_SUPPLY: records::Storage<limen_server::basis::nest::delivery::Pull> =
-    records::Storage::new();
+static mut PUSH_SUPPLY: records::Storage<pager::delivery::Push> = records::Storage::new();
+static mut PULL_SUPPLY: records::Storage<pager::delivery::Pull> = records::Storage::new();
 
 const PAGE: u64 = 4096;
 const UPPER: u64 = 0xffff_0000_0000_0000;
@@ -189,7 +188,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(limen_server::basis::cell::table::TableError::Occupied)
+        Err(limen_server::basis::material::table::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();
@@ -271,8 +270,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert!(active.finish(Fast).is_err());
     assert_eq!(tree.allowance.balance(), Ok(charged));
 
-    static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<1> =
-        limen_server::basis::nest::LinkStorage::new();
+    static mut ASSOCIATIONS: limen_server::basis::mapping::LinkStorage<1> =
+        limen_server::basis::mapping::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             NestStorage::new(
@@ -285,24 +284,22 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             .unwrap(),
         )
     };
-    static mut REQUESTS: limen_server::basis::nest::RecoveryRequests<3> =
-        limen_server::basis::nest::RecoveryRequests::new();
+    static mut REQUESTS: pager::RecoveryRequests<3> = pager::RecoveryRequests::new();
     nest.track_recovery_requests(unsafe { &mut *(&raw mut REQUESTS) })
         .unwrap();
-    static mut RECOVERY_SOURCES: limen_server::basis::nest::RecoveryStorage<1> =
-        limen_server::basis::nest::RecoveryStorage::new();
+    static mut RECOVERY_SOURCES: pager::RecoveryStorage<1> = pager::RecoveryStorage::new();
     nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
         .unwrap();
     static PAGER: HoldingSlot<DeckPermit> = HoldingSlot::new();
     static QUALIFICATION: Qualification = Qualification::new();
-    static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
-        limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
-    static mut EFFECTS: limen_server::cross::custody::internal::Effects<1> =
-        limen_server::cross::custody::internal::Effects::new();
+    static PROCESSOR_SOURCE: limen_server::custody::internal::Source =
+        limen_server::custody::internal::Source::new(&QUALIFICATION);
+    static mut EFFECTS: limen_server::custody::internal::Effects<1> =
+        limen_server::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     use limen_server::basis::{
         cage::{CageStorage, ObjectRoots},
-        nest::{NestClose, NestDestination},
+        mapping::{NestClose, NestDestination},
     };
     static HOME: CageStorage = CageStorage::new();
     static mut ROOTS: ObjectRoots<16> = ObjectRoots::new();

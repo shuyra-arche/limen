@@ -1,7 +1,7 @@
 //! Discover the original typed Cell authorization, independently of the receiver.
 use limen_server::basis::{
     cage::Published,
-    cell::{CellObject, CellPermit},
+    material::{CellObject, CellPermit},
     pend::{PendId, PendPool, PooledRecord, RecordCursor, RecordDiscovery},
 };
 

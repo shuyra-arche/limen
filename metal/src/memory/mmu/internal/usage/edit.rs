@@ -312,6 +312,44 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         translation: &mut Translation<M>,
         mode: M::Mode,
     ) -> Result<(), LocalTableError<M::Error>> {
+        unsafe { self.install_leaf(translation, mode) }
+    }
+
+    /// Expose only the first complete register page through a non-executable
+    /// User leaf. RISC-V PBMT zero preserves the platform I/O PMAs.
+    ///
+    /// # Safety
+    /// The original owner authorizes this User to control the entire page,
+    /// qualifies its PMAs, and retains exclusive ownership of the device,
+    /// its reachable memory and independent stop until withdrawal and drain.
+    /// Exclude all other register users and remote translations. After any
+    /// attempted installation keep the translation through removal.
+    pub unsafe fn install_user_registers(
+        &mut self,
+        translation: &mut Translation<M>,
+        registers: &mut crate::memory::access::treaty::register::RegisterWindow<'_>,
+        mode: M::Mode,
+    ) -> Result<(), LocalTableError<M::Error>> {
+        use crate::memory::mmu::internal::riscv64::format::Format;
+        let window = registers.physical();
+        if self.tree.root.table.format.profile::<Format>().is_none()
+            || self.has_live_peer()
+            || translation.privilege() != Privilege::User
+            || translation.access() != LeafAccess::ReadWrite
+            || translation.physical().length().get() != PAGE_BYTES
+            || translation.physical().start() != window.start()
+            || !window.covers(translation.physical())
+        {
+            return Err(TableError::Scope.into());
+        }
+        unsafe { self.install_leaf(translation, mode) }
+    }
+
+    unsafe fn install_leaf(
+        &mut self,
+        translation: &mut Translation<M>,
+        mode: M::Mode,
+    ) -> Result<(), LocalTableError<M::Error>> {
         self.check_translation(translation)?;
         match translation.phase {
             TranslationPhase::Prepared | TranslationPhase::Installing => {}

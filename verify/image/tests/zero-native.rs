@@ -9,7 +9,7 @@ use limen_server::utils::sync::treaty::turn_capacity;
 
 #[path = "../../../server/benches/metal/machine/stack.rs"]
 mod stack;
-#[path = "../../../server/tests/basis/nest/zero_native.rs"]
+#[path = "../../../server/tests/basis/mapping/zero_native.rs"]
 mod zero_native;
 
 // The actual Nest publication, its Root, and the Context's independent

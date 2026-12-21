@@ -9,14 +9,14 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, CageStorage, ObjectRoots},
-            cell::table::CellPage,
-            nest::{
+            mapping::{
                 self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
                 MemoStorage, NestClose, NestDestination, NestStorage, SpanStorage, ViewStorage,
             },
+            material::table::CellPage,
             pend::{HoldingSlot, RootSupply},
         },
-        cross::custody::internal::{Effects, Source},
+        custody::internal::{Effects, Source},
         entry::boot::{Condition, Retirement},
         utils::sync::treaty::TurnMode::Fast,
     },
@@ -72,8 +72,8 @@ static WINDOW: window::Window<{ tables::PAGES + if RUN_UNIT || RUN_LOWER { 8 } e
 static HOME: CageStorage = CageStorage::new();
 static mut ROOTS: ObjectRoots<3> = ObjectRoots::new();
 static CLOSE: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
-static QUALIFICATION: nest::Qualification = nest::Qualification::new();
-static CLOSED: nest::Qualification = nest::Qualification::new();
+static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
+static CLOSED: mapping::Qualification = mapping::Qualification::new();
 static SOURCE: Source = Source::new(&QUALIFICATION);
 static REJECT: Source = Source::new(&CLOSED);
 static DECK_CLOSE: DeckClose = DeckClose::new();
@@ -379,7 +379,7 @@ pub(super) unsafe extern "C" fn replace(plan: *mut Plan) -> ! {
 fn publish(
     plan: &Plan,
 ) -> (
-    &'static mut limen_server::cross::custody::internal::Custody<'static, 'static>,
+    &'static mut limen_server::custody::internal::Custody<'static, 'static>,
     limen_server::basis::pend::HoldingAccess<DeckPermit>,
 ) {
     let root = plan.tree.nodes[3];
@@ -431,7 +431,7 @@ fn publish(
         .publish(destination, active, effects, &REJECT, publication(), Fast)
         .err()
         .expect("a closed new owner must return the original Native Use");
-    assert_eq!(error, nest::Error::Shut);
+    assert_eq!(error, mapping::Error::Shut);
     assert_eq!(DECK_CLOSE.original(), Ok(None));
     native::check_owned(plan.lower, plan.formal);
     let (custody, permit, _revoker, _object) = nest
@@ -440,11 +440,10 @@ fn publish(
         .unwrap();
     let observation = custody.observe_deck(custody.deck()).unwrap();
     assert_eq!(observation.root, Some(root.id));
-    assert_eq!(observation.phase, nest::Phase::Living);
+    assert_eq!(observation.phase, mapping::Phase::Living);
 
-    static mut CUSTODY: MaybeUninit<
-        limen_server::cross::custody::internal::Custody<'static, 'static>,
-    > = MaybeUninit::uninit();
+    static mut CUSTODY: MaybeUninit<limen_server::custody::internal::Custody<'static, 'static>> =
+        MaybeUninit::uninit();
     (unsafe { (&mut *(&raw mut CUSTODY)).write(custody) }, permit)
 }
 

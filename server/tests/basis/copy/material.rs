@@ -4,8 +4,8 @@ use super::pend_material::{Return, install, refund};
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
-        cell::CellPermit,
-        flat::FlatPermit,
+        hold::FlatPermit,
+        material::CellPermit,
         pend::{EdgeMaterial, Pend, PendPool, RecordCursor, RetirementProgress},
     },
     entry::boot::Boot,

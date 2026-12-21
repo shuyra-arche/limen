@@ -7,7 +7,7 @@ use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 use metal_riscv64::mmu::format::Descriptors;
 use {
     limen_server::{
-        basis::{cell::table::CellPage, pend::initial::Handle},
+        basis::{material::table::CellPage, pend::initial::Handle},
         entry::boot::{Condition, Retirement},
         utils::{
             allocator::treaty::{Allocator, Allowance, RegionDescription},
@@ -213,7 +213,7 @@ impl BootTables {
     /// The original major is on the permanent stack; the minor has yet to
     /// start. The early root's pages are independent of the image and DTB.
     pub(super) fn retire(self, custody: &mut super::private_stack::ResidentCustody) {
-        use limen_server::{basis::nest, utils::allocator::treaty::Error};
+        use limen_server::{basis::mapping, utils::allocator::treaty::Error};
         use metal::memory::mmu::treaty::SwitchError;
 
         let Self {
@@ -239,12 +239,12 @@ impl BootTables {
             ));
             assert!(matches!(
                 custody.retire_boot_predecessor(physical.end()),
-                Err(nest::Error::Switch(SwitchError::Scope))
+                Err(mapping::Error::Switch(SwitchError::Scope))
             ));
             custody.retire_boot_predecessor(physical.start()).unwrap();
             assert!(matches!(
                 custody.retire_boot_predecessor(physical.start()),
-                Err(nest::Error::Switch(SwitchError::Scope))
+                Err(mapping::Error::Switch(SwitchError::Scope))
             ));
             evidence.record(Condition::TranslationRetired);
             assert!(matches!(

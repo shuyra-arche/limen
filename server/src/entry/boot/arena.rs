@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{CellStorage, table::CellPage},
+        material::{CellStorage, table::CellPage},
         pend::{
             self,
             initial::{Handle, Initial, InitialSpend, Revoker},

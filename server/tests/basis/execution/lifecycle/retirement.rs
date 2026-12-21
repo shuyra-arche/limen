@@ -9,8 +9,8 @@ use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     limen_server::{
         basis::{
-            cell::CellPermit,
-            flat::FlatPermit,
+            hold::FlatPermit,
+            material::CellPermit,
             pend::{
                 Pend, PendPool,
                 initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},

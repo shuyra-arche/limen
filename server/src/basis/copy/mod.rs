@@ -27,8 +27,8 @@ use crate::{basis::pend, utils::sync::treaty::TurnAcquireError};
 pub enum Error {
     Acquire(TurnAcquireError),
     Cage(crate::basis::cage::Error),
-    Cell(crate::basis::cell::Error),
-    Flat(crate::basis::flat::Error),
+    Cell(crate::basis::material::Error),
+    Flat(crate::basis::hold::Error),
     Pend(pend::Error),
     Unit(crate::basis::unit::Error),
     Busy,

@@ -6,7 +6,7 @@ use metal::model::{ExternalRange, PhysicalRange};
 use metal::{
     description::treaty::devicetree::Node,
     memory::access::treaty::{
-        command::{CommandControl, Direction},
+        Direction, Drain,
         ram::{MappedRange, RetainedRange},
         register::RegisterWindow,
     },
@@ -23,17 +23,10 @@ pub enum Progress {
     Returned,
 }
 
-#[derive(Clone, Copy)]
-enum Command {
-    Unused,
-    Issued(bool),
-    Drained(bool),
-}
-
 /// One exact member of the original controlled PCI group and its one
 /// permitted command window. Retain the backing without an active CPU borrow.
 #[must_use]
-pub struct Member<D: CommandControl + 'static> {
+pub struct Member<D: Drain> {
     config: EcamBusMaster<'static>,
     driver: D,
     ram: RetainedRange<'static>,
@@ -41,7 +34,7 @@ pub struct Member<D: CommandControl + 'static> {
     direction: Direction,
     controller: PhysicalRange,
     input: u32,
-    command: Command,
+    opened: bool,
 }
 
 /// Original resources returned together after a failed admission or confirmed group stop.
@@ -51,7 +44,7 @@ pub struct Grant<D> {
     pub ram: MappedRange<'static>,
 }
 
-impl<D: CommandControl + 'static> Member<D> {
+impl<D: Drain> Member<D> {
     /// # Safety
     /// The grant owns initialized, coherent, exclusive DMA-safe RAM for the
     /// entire possible command. The fixed inbound bus range maps exactly to
@@ -66,6 +59,7 @@ impl<D: CommandControl + 'static> Member<D> {
         mut grant: Grant<D>,
         bus: ExternalRange,
         direction: Direction,
+        check: impl FnOnce(&D, ExternalRange, Direction) -> bool,
     ) -> Result<Self, (Grant<D>, Error)> {
         let checked = (|| {
             let route = host
@@ -82,9 +76,7 @@ impl<D: CommandControl + 'static> Member<D> {
                 .map_err(|_| Error::Address)?
                 .ok_or(Error::Address)?;
             if grant.ram.physical().length() != bus.length()
-                || !grant
-                    .driver
-                    .supports(bus.start().get(), bus.length().get(), direction)
+                || !check(&grant.driver, bus, direction)
             {
                 return Err(Error::Address);
             }
@@ -102,7 +94,7 @@ impl<D: CommandControl + 'static> Member<D> {
                 direction,
                 controller,
                 input,
-                command: Command::Unused,
+                opened: false,
             }),
             Err(error) => Err((grant, error)),
         }
@@ -119,7 +111,7 @@ impl<D: CommandControl + 'static> Member<D> {
 }
 
 #[must_use]
-pub struct Group<'a, D: CommandControl + 'static, const N: usize> {
+pub struct Group<'a, D: Drain, const N: usize> {
     select: Selection<'a>,
     members: [Member<D>; N],
     phase: Progress,
@@ -127,7 +119,7 @@ pub struct Group<'a, D: CommandControl + 'static, const N: usize> {
     shut_requested: bool,
 }
 
-impl<'a, D: CommandControl + 'static, const N: usize> Group<'a, D, N> {
+impl<'a, D: Drain, const N: usize> Group<'a, D, N> {
     /// # Safety
     /// The supplied nonempty set is the entire group capable of reaching
     /// this physical IOMMU. Qualify every actual function and bypass route
@@ -173,7 +165,7 @@ impl<'a, D: CommandControl + 'static, const N: usize> Group<'a, D, N> {
             return Err(Error::Mode);
         }
         for m in self.members.iter_mut() {
-            if !matches!(m.command, Command::Unused)
+            if m.opened
                 || m.config.enabled().map_err(|_| Error::Unconfirmed)?
                 || !m.driver.drained()
             {
@@ -189,14 +181,21 @@ impl<'a, D: CommandControl + 'static, const N: usize> Group<'a, D, N> {
         result
     }
 
-    /// One original command per member, scoped to both DID and complete grant.
-    /// Unknown submission keeps the original claim and cannot be replayed.
-    pub fn submit(
+    /// One opening per original input, scoped to the complete fixed grant.
+    /// An uncertain enable retains the original and cannot be replayed.
+    ///
+    /// # Safety
+    /// Use only this exact range and direction. Exclude other issuers and
+    /// preserve the independent drain. Bare has no hardware subrange filter.
+    /// The callbacks must be bounded, cannot unwind and check cannot issue.
+    pub unsafe fn with_access<R>(
         &mut self,
         input: u32,
         range: ExternalRange,
         direction: Direction,
-    ) -> Result<(), Error> {
+        check: impl FnOnce(&D, ExternalRange, Direction) -> bool,
+        open: impl FnOnce(&mut D, ExternalRange, Direction) -> R,
+    ) -> Result<R, Error> {
         if self.phase != Progress::Open {
             return Err(Error::Mode);
         }
@@ -205,28 +204,15 @@ impl<'a, D: CommandControl + 'static, const N: usize> Group<'a, D, N> {
             .iter_mut()
             .find(|m| m.input == input)
             .ok_or(Error::Address)?;
-        if !matches!(m.command, Command::Unused) {
+        if m.opened {
             return Err(Error::Busy);
         }
-        if m.bus != range
-            || m.direction != direction
-            || !m
-                .driver
-                .supports(range.start().get(), range.length().get(), direction)
-        {
+        if m.bus != range || m.direction != direction || !check(&m.driver, range, direction) {
             return Err(Error::Address);
         }
-        m.command = Command::Issued(false);
+        m.opened = true;
         unsafe { m.config.enable() }.map_err(|_| Error::Unconfirmed)?;
-        let ack = unsafe {
-            m.driver
-                .submit(range.start().get(), range.length().get(), direction)
-        };
-        m.command = Command::Issued(ack);
-        if !ack {
-            return Err(Error::Unconfirmed);
-        }
-        Ok(())
+        Ok(open(&mut m.driver, range, direction))
     }
 
     /// Observation closes further business while all previous effects retain
@@ -266,9 +252,6 @@ impl<'a, D: CommandControl + 'static, const N: usize> Group<'a, D, N> {
                         return Ok(Progress::Draining);
                     }
                     m.config.stop().map_err(|_| Error::Unconfirmed)?;
-                    if let Command::Issued(ack) = m.command {
-                        m.command = Command::Drained(ack);
-                    }
                     self.cursor += 1;
                 } else {
                     let result = self.select.issue(false);
@@ -297,17 +280,13 @@ impl<'a, D: CommandControl + 'static, const N: usize> Group<'a, D, N> {
         }
     }
 
-    /// An uncertain native acknowledgement stays distinguishable from
-    /// a successful operation even after all ports and the gate have retired.
-    pub fn completion(&self, input: u32) -> Result<Option<bool>, Error> {
-        let m = self
+    /// Only the original drain cursor can establish return of a member.
+    pub fn drained(&self, input: u32) -> Result<bool, Error> {
+        let index = self
             .members
             .iter()
-            .find(|m| m.input == input)
+            .position(|m| m.input == input)
             .ok_or(Error::Address)?;
-        Ok(match m.command {
-            Command::Drained(ack) => Some(ack),
-            _ => None,
-        })
+        Ok(self.members[index].opened && index < self.cursor)
     }
 }

@@ -1,11 +1,11 @@
 //! A Cell-backed Nest Context on the virt SMMUv3 and its original EDU stream.
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::basis::{cell::table::CellPage, nest::Qualification};
-use metal::memory::access::treaty::command::CommandControl;
+use limen_server::basis::{mapping::Qualification, material::table::CellPage};
+
 use metal::memory::mmu::external::usage::controller::source::Route;
 use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 use {
-    limen_server::{basis::nest, cross::custody::external, entry::boot::Boot},
+    limen_server::{basis::mapping, custody::external, entry::boot::Boot},
     metal::{
         boot::treaty as diagnostic, description::treaty::devicetree::Node,
         memory::access::treaty::register::RegisterWindow, pci::EcamBusMaster,
@@ -17,6 +17,7 @@ use {
 
 use crate::external_context;
 use limen_server::utils::sync::treaty::TurnMode::Fast;
+use metal::memory::access::treaty::Drain;
 use metal::memory::mmu::external::usage::TreeBinding;
 #[path = "provided.rs"]
 mod provided;
@@ -158,14 +159,14 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
         let source = admit(&tree, host, external::Provided::new(original), edu.source);
         let driver =
             unsafe { (&mut *(&raw mut DRIVER)).write(external_context::Endpoint(edu.device)) };
-        unsafe { source.attach_command(driver) }.ok().unwrap();
+        unsafe { source.attach_drain(driver) }.ok().unwrap();
         let root_pointer = (&raw mut PROVIDED_ROOT).addr();
         let mut root_store = Some(unsafe { &mut *(&raw mut PROVIDED_ROOT) });
-        let owner = external_context::check_via(
+        let owner = external_context::check_via::<pci::edu::Edu>(
             &boot,
             source,
             format,
-            Some(nest::Error::External(
+            Some(mapping::Error::External(
                 metal::memory::mmu::external::usage::Error::Provider(
                     smmu::Error::Unconfirmed as u32,
                 ),
@@ -205,10 +206,10 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
             .ok()
             .expect("original root slot");
         assert_eq!(ptr::from_ref(root_slot).addr(), root_pointer);
-        assert!(source.detach_command().unwrap().drained());
+        assert!(source.detach_drain().unwrap().drained());
         assert!(matches!(
             source.reclaim::<external::Provided<Provider<false>>>(),
-            Err(nest::Error::Scope)
+            Err(mapping::Error::Scope)
         ));
         let original = source
             .reclaim::<external::Provided<Provider<true>>>()
@@ -232,19 +233,21 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
             "PASS provided-smmuv3 wrong-provider=1 pending-effect=1 root-slot-returned=1 original-control=1\n",
         );
     } else {
-        use limen_server::cross::custody::external::{Provided, RootSlot};
+        use limen_server::custody::external::{Provided, RootSlot};
         static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
-        static mut ROOT: RootSlot<limen_server::basis::cell::table::CellPage, Controller<'static>> =
-            RootSlot::new();
+        static mut ROOT: RootSlot<
+            limen_server::basis::material::table::CellPage,
+            Controller<'static>,
+        > = RootSlot::new();
         let original = unsafe { (&mut *(&raw mut NATIVE)).write(controller) };
         let controller = Provided::new(original);
         let root_slot = unsafe { &mut *(&raw mut ROOT) };
         let source = admit(&tree, host, controller, edu.source);
         let driver =
             unsafe { (&mut *(&raw mut DRIVER)).write(external_context::Endpoint(edu.device)) };
-        unsafe { source.attach_command(driver) }.ok().unwrap();
-        external_context::check(&boot, source, format, root_slot);
-        assert!(source.detach_command().unwrap().drained());
+        unsafe { source.attach_drain(driver) }.ok().unwrap();
+        external_context::check::<pci::edu::Edu, _>(&boot, source, format, root_slot);
+        assert!(source.detach_drain().unwrap().drained());
         let original = source.reclaim::<Provided<Controller>>().unwrap();
         let controller = original.controller.into_original();
         assert_eq!(ptr::from_mut(controller).addr(), (&raw mut NATIVE).addr());
@@ -283,7 +286,7 @@ fn admit<C: metal::memory::mmu::external::usage::controller::source::SourceProvi
     }
     .err()
     .unwrap();
-    assert_eq!(e, nest::Error::Scope);
+    assert_eq!(e, mapping::Error::Scope);
     unsafe {
         (&mut *(&raw mut SLOT)).write(
             external::RequesterSlot::admit(

@@ -11,7 +11,7 @@ use core::{
 };
 use guest::LocalStorage;
 use limen_server::{
-    basis::nest::DeckPermit,
+    basis::mapping::DeckPermit,
     entry::{
         boot::{self, observer},
         hook,

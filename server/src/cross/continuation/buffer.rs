@@ -4,10 +4,10 @@ const OUTPUT_LIMIT: u64 = crate::basis::unit::RETURN_WORDS as u64 * 8;
 use {
     crate::{
         basis::{
-            nest::{LinkId, view::BufferPosition},
+            mapping::{LinkId, view::BufferPosition},
             unit::UnitId,
         },
-        cross::custody::internal::Binding,
+        custody::internal::Binding,
         utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::memory::mmu::{internal::BootWords, treaty::Context},
@@ -285,8 +285,8 @@ impl Current {
         use limen_treaty::model::NestAddress;
         use {
             crate::basis::{
-                cell::Rights,
-                nest::view::{VIEW_PINS, VIEW_TURNS},
+                mapping::view::{VIEW_PINS, VIEW_TURNS},
+                material::Rights,
             },
             metal::memory::mmu::internal::{copy_view_word, user_buffer_word},
         };

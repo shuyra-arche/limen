@@ -12,11 +12,11 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectRoots},
-            cell::table::CellPage,
-            nest::{
+            mapping::{
                 self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
                 MemoStorage, NestClose, NestDestination, NestStorage, SpanStorage, ViewStorage,
             },
+            material::table::CellPage,
             pend::{HoldingAccess, HoldingSlot, RootSupply},
             room::{Admissions, Occupancy, Participants},
             unit::{End, Stacks, UnitRecord},
@@ -24,11 +24,11 @@ use {
         cross::{
             admission,
             continuation::{Current, KernelBinding, UnitPool, ending},
-            custody::internal::{Binding, Custody, Effects, SharedPeers, Source},
             founding::create_with_deck_permit,
             occupancy::{self, leave, peer},
             participation::{self, establishment::establish_in},
         },
+        custody::internal::{Binding, Custody, Effects, SharedPeers, Source},
         utils::sync::treaty::{TurnLock, TurnMode::Fast},
     },
     metal::{
@@ -47,7 +47,7 @@ type Anchor = (&'static OwnedTable<CellPage>, TableId);
 const FRAME_WORD: u64 = 0x935f_74d2_10b3_9626;
 static mut ROOTS: ObjectRoots<3> = ObjectRoots::new();
 static CLOSE: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
-static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
 static SOURCE: Source = Source::new(&QUALIFICATION);
 static DECK_CLOSE: DeckClose = DeckClose::new();
 static HOLDING: HoldingSlot<DeckPermit> = HoldingSlot::new();
@@ -57,7 +57,7 @@ static mut MAPS: MemoStorage<1> = MemoStorage::new();
 static mut VIEWS: ViewStorage<1> = ViewStorage::new();
 static mut DECKS: DeckStorage<1> = DeckStorage::new();
 static mut LINKS: LinkStorage<2> = LinkStorage::new();
-static mut MEMBERS: nest::MemberStorage<1> = nest::MemberStorage::new();
+static mut MEMBERS: mapping::MemberStorage<1> = mapping::MemberStorage::new();
 static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static mut PAID: SharedPeers<1> = [const { metal::memory::mmu::internal::PeerSlots::new() }; 2];
 static mut PENDING: MaybeUninit<Peer> = MaybeUninit::uninit();

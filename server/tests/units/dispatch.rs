@@ -1,5 +1,5 @@
 use super::{Progress, SettlementError as Error, progress};
-use crate::basis::{cage, nest, pend, unit};
+use crate::basis::{cage, mapping, pend, unit};
 use metal::memory::mmu::treaty::SwitchError;
 
 struct Owner<'a> {
@@ -33,7 +33,7 @@ fn busy_and_waiting_leave_the_same_position_linked_and_allow_a_peer_to_finish() 
             |owner| {
                 owner.steps += 1;
                 progress(match (owner.id, owner.steps) {
-                    (7, 1) => Err(Error::Nest(nest::Error::Busy)),
+                    (7, 1) => Err(Error::Nest(mapping::Error::Busy)),
                     (7, 2) => Err(Error::Cage(cage::Error::Pending)),
                     (7, 3) => Err(Error::Ending(super::ending::Error::Busy)),
                     (7, 4) => Ok(None),
@@ -72,7 +72,7 @@ fn unconfirmed_owner_stays_linked_and_prevents_the_next_visit() {
         |owner| &mut owner.next,
         |owner| {
             owner.steps += 1;
-            progress::<()>(Err(Error::Nest(nest::Error::Switch(
+            progress::<()>(Err(Error::Nest(mapping::Error::Switch(
                 SwitchError::Unconfirmed,
             ))))
         },
@@ -80,7 +80,9 @@ fn unconfirmed_owner_stays_linked_and_prevents_the_next_visit() {
     );
     assert!(matches!(
         result,
-        Err(Error::Nest(nest::Error::Switch(SwitchError::Unconfirmed)))
+        Err(Error::Nest(mapping::Error::Switch(
+            SwitchError::Unconfirmed
+        )))
     ));
     let owner = head.unwrap();
     assert_eq!(owner.steps, 1);
@@ -102,7 +104,7 @@ fn outstanding_inspection_or_grant_is_waiting_but_a_switch_is_never_schedulable(
         SwitchError::Context,
     ] {
         assert!(matches!(
-            progress::<()>(Err(Error::Nest(nest::Error::Switch(fault)))),
+            progress::<()>(Err(Error::Nest(mapping::Error::Switch(fault)))),
             Progress::Rejected(_)
         ));
     }

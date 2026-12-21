@@ -280,8 +280,11 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
                 held.access(&self.tocks)
                     .expect("Tocks")
                     .select_member(member, target, outcome)?;
-                grant.unregister(held).expect("original linked use");
-                self.source.local(held).retire(link, member);
+                self.source
+                    .local(held)
+                    .retire(link, member)
+                    .expect("original linked use")
+                    .release(held);
                 self.source.release(held);
                 let tocks = held.access(&self.tocks).expect("Tocks");
                 tocks.release_member(member, target);

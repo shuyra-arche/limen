@@ -13,6 +13,7 @@ while IFS= read -r -d '' path; do
     done
 done < <(git ls-files --cached --deduplicate -z)
 status=0
+operations=('server/src/care.rs' 'server/src/cross/*.rs' 'server/src/custody/*.rs' 'server/src/span.rs')
 if [[ ${directories[server/src/metal]+present} || ${sources[server/src/metal]+present} ]]; then
     echo 'Server must not contain a second Metal implementation or forwarding module.' >&2
     status=1
@@ -25,21 +26,25 @@ for stem in "${!sources[@]}"; do
 done
 
 if git grep --cached -nE \
-    'limen_(server|treaty)::|crate::(basis|cross|entry)::|^[[:space:]]*(basis|cross)([[:space:]]*[,}]|::)|^[[:space:]]*use[[:space:]].*(basis|cross)::' \
+    'limen_(server|treaty)::|crate::(basis|care|cross|custody|entry|span)::|^[[:space:]]*(basis|cross)([[:space:]]*[,}]|::)|^[[:space:]]*use[[:space:]].*(basis|cross)::' \
     -- 'metal/src/*.rs' 'metal/*/src/*.rs'; then
     printf '%s\n' 'Metal must not depend on Server or Treaty.' >&2
     status=1
 fi
 if git grep --cached -nE \
-    'crate::(cross|entry|units)::|^[[:space:]]*(cross|entry|units)([[:space:]]*[,}]|::)|^[[:space:]]*use[[:space:]].*(cross|entry|units)::' \
+    'crate::(care|cross|custody|entry|span|units)::|^[[:space:]]*(cross|entry|units)([[:space:]]*[,}]|::)|^[[:space:]]*use[[:space:]].*(cross|entry|units)::' \
     -- 'server/src/basis/*.rs'; then
-    printf '%s\n' 'Basis must not depend on Cross, Entry or Units.' >&2
+    printf '%s\n' 'Basis must not depend on operation entry points, Entry or Units.' >&2
     status=1
 fi
 if git grep --cached -nE \
     'crate::(entry|units)::|^[[:space:]]*units::|^[[:space:]]*use[[:space:]].*crate::(entry|units)::' \
-    -- 'server/src/cross/*.rs'; then
-    printf '%s\n' 'Cross must not depend on Entry or service Units.' >&2
+    -- "${operations[@]}"; then
+    printf '%s\n' 'Joint operations and native custody must not depend on Entry or service Units.' >&2
+    status=1
+fi
+if git grep --cached -nE 'crate::(care|cross|span)::' -- 'server/src/custody/*.rs'; then
+    printf '%s\n' 'Native custody cannot call execution or Cage adapters.' >&2
     status=1
 fi
 # Also check direct expressions outside use declarations.
@@ -51,7 +56,7 @@ if git grep --cached -nE \
 fi
 # Read the index even when a staged import spans lines. An empty fixture
 # has no matching source lines (git grep status 1).
-if ! { git grep --cached -n -e '^' -- 'server/src/cross/*.rs' 'server/src/entry/*.rs' || [[ $? == 1 ]]; } |
+if ! { git grep --cached -n -e '^' -- 'server/src/basis/*.rs' "${operations[@]}" 'server/src/entry/*.rs' || [[ $? == 1 ]]; } |
     awk -F: -f "$tools/check-imports.awk"; then
     status=1
 fi
@@ -72,8 +77,8 @@ if git grep --cached -nE \
 fi
 if git grep --cached -nE \
     '\b(limen_image|limen_handoff|limen_firmware|target_os|target_env)\b' \
-    -- 'server/src/basis/*.rs' 'server/src/cross/*.rs'; then
-    printf '%s\n' 'Shared Basis and Cross behavior must also compile in the ordinary Host library.' >&2
+    -- 'server/src/basis/*.rs' "${operations[@]}"; then
+    printf '%s\n' 'Basis, joint operations and native custody must also compile in the ordinary Host library.' >&2
     status=1
 fi
 if git grep --cached -nE \
@@ -83,7 +88,7 @@ if git grep --cached -nE \
     status=1
 fi
 if git grep --cached -nE '\b(InternalFormat|LocalRoot|LocalTranslation)\b' \
-    -- 'metal/src/memory/mmu/treaty/mod.rs' 'server/src/basis/cell/table/*.rs'; then
+    -- 'metal/src/memory/mmu/treaty/mod.rs' 'server/src/basis/material/table/*.rs'; then
     printf '%s\n' 'MMU Treaty and Cell table material must not export native table or translation types.' >&2
     status=1
 fi

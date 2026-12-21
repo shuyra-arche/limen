@@ -27,7 +27,7 @@ use {
     crate::{
         basis::{
             cage::{self, CageId, CageTarget},
-            nest::{
+            mapping::{
                 self, DeckPermit,
                 view::{ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, UNIT_VIEW_LIMIT},
             },
@@ -38,7 +38,7 @@ use {
                 founding::{ISSUE_TURNS, UnitIssues},
             },
         },
-        cross::custody::internal::Binding,
+        custody::internal::Binding,
         utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::processor::treaty::ProcessorId,
@@ -160,7 +160,7 @@ impl Request {
     ) -> Result<(), Error> {
         let native = memory.check_admission(held)?;
         if native.processor() != self.processor.get() {
-            return Err(crate::basis::nest::Error::Scope.into());
+            return Err(crate::basis::mapping::Error::Scope.into());
         }
         views
             .expect("original Deck views")
@@ -220,7 +220,7 @@ impl Request {
         held: &mut TurnAccess<'_>,
         grant: &HoldingAccess<DeckPermit>,
     ) -> Result<(), Error> {
-        let permit = grant.resolve(held).map_err(nest::Error::Pend)?;
+        let permit = grant.resolve(held).map_err(mapping::Error::Pend)?;
         if !permit.admits_unit(self.memory.expect("delegated Deck").deck()) {
             return Err(Error::Protection);
         }
@@ -623,7 +623,7 @@ fn plan_permits(request: &Request, plan: &mut TurnPlan<'_, '_>) -> Result<(), Er
             grant.plan(plan).map_err(cage::Error::Pend)?;
         }
         if let Some(grant) = &delegated.deck {
-            grant.plan(plan).map_err(nest::Error::Pend)?;
+            grant.plan(plan).map_err(mapping::Error::Pend)?;
         }
     }
     if let Some(issues) = &request.issues {

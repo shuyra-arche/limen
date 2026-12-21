@@ -1,7 +1,7 @@
 //! Failures of forming the original Unit and its initial bindings.
 
 use crate::{
-    basis::{cage, nest, room, unit},
+    basis::{cage, mapping, room, unit},
     cross::continuation,
     utils::sync::treaty::TurnAcquireError,
 };
@@ -21,7 +21,7 @@ pub enum Error {
     Room(room::Error),
     Cage(cage::Error),
     Issue(unit::founding::IssueError),
-    Nest(nest::Error),
+    Nest(mapping::Error),
 }
 
 impl From<TurnAcquireError> for Error {
@@ -81,8 +81,8 @@ impl From<cage::Error> for Error {
     }
 }
 
-impl From<nest::Error> for Error {
-    fn from(error: nest::Error) -> Self {
+impl From<mapping::Error> for Error {
+    fn from(error: mapping::Error) -> Self {
         Self::Nest(error)
     }
 }

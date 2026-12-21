@@ -1,16 +1,12 @@
 //! QEMU EDU endpoints at the PCI functions wired by the q35 launcher.
 use core::arch::{asm, x86_64::_mm_mfence};
+use guest::command::{CommandControl, Direction};
+use metal::memory::access::treaty::Drain;
 use metal::model::{ByteLength, InternalAddress, PhysicalAddress};
 use uefi_fixture::q35;
 use {
     limen_server::entry::boot::Boot,
-    metal::{
-        memory::access::treaty::{
-            command::{CommandControl, Direction},
-            register::RegisterWindow,
-        },
-        pci::EcamBusMaster,
-    },
+    metal::{memory::access::treaty::register::RegisterWindow, pci::EcamBusMaster},
 };
 
 pub(super) const REQUESTER: u16 = 6 << 3;
@@ -126,7 +122,8 @@ unsafe impl CommandControl for Endpoint {
     unsafe fn submit(&mut self, start: u64, bytes: u64, direction: Direction) -> bool {
         unsafe { self.0.submit(start, bytes, direction) }
     }
-
+}
+unsafe impl metal::memory::access::treaty::Drain for Endpoint {
     fn drained(&mut self) -> bool {
         self.0.drained()
     }

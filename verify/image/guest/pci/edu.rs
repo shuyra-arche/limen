@@ -54,7 +54,7 @@ impl Edu {
 
 mod dma {
     use super::{BYTES, Direction as EduDirection, Edu, request};
-    use metal::memory::access::treaty::command::{CommandControl, Direction};
+    use guest::command::{CommandControl, Direction};
 
     // A single bounded EDU command. The QEMU timer completes its PCI memory
     // operation before clearing START. The fixture excludes other issuers.
@@ -74,7 +74,8 @@ mod dma {
             unsafe { request::start(&mut self.registers, self.order, start as u32, direction) };
             true
         }
-
+    }
+    unsafe impl metal::memory::access::treaty::Drain for Edu {
         fn drained(&mut self) -> bool {
             request::drained(&mut self.registers, self.order)
         }

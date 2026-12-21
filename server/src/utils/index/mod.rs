@@ -2,7 +2,6 @@
 
 pub(crate) mod list;
 pub(crate) mod slots;
-pub(crate) mod space;
 
 use core::cmp::Ordering;
 

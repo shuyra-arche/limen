@@ -1,6 +1,6 @@
 //! One stopped EDU function, one IVHD and a resident single-level table.
 
-use limen_server::basis::nest::Qualification;
+use limen_server::basis::mapping::Qualification;
 use metal::boot::treaty as boot_diagnostic;
 use metal::memory::mmu::external::usage::controller::source::Route;
 #[path = "../../../../external/binding.rs"]
@@ -9,7 +9,7 @@ mod binding;
 use super::edu::{self, Endpoint, REQUESTER};
 use core::{arch::x86_64::_mm_mfence, mem::MaybeUninit};
 use limen_server::{
-    cross::custody::external::{RequesterControl, RequesterSlot},
+    custody::external::{RequesterControl, RequesterSlot},
     entry::boot::Boot,
 };
 use metal::model::{InternalAddress, PhysicalAddress};
@@ -177,9 +177,9 @@ fn nest(
     let (function, driver) = endpoint.into_stopped(boot, REQUESTER);
     let acpi = boot.acpi().unwrap();
     let ecam = acpi.pci_ecam_function(0, REQUESTER).unwrap().unwrap();
-    use limen_server::cross::custody::external::{Provided, RootSlot};
+    use limen_server::custody::external::{Provided, RootSlot};
     static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
-    static mut ROOT: RootSlot<limen_server::basis::cell::table::CellPage, Controller<'static>> =
+    static mut ROOT: RootSlot<limen_server::basis::material::table::CellPage, Controller<'static>> =
         RootSlot::new();
     let original = unsafe { (&mut *(&raw mut NATIVE)).write(controller) };
     let controller = Provided::new(original);
@@ -193,7 +193,7 @@ fn nest(
         unsafe { RequesterSlot::admit(&QUALIFICATION, Route::Acpi(acpi, 1, REQUESTER), control) }
             .err()
             .expect("foreign segment rejected");
-    assert_eq!(error, limen_server::basis::nest::Error::Scope);
+    assert_eq!(error, limen_server::basis::mapping::Error::Scope);
     // All raw commands above have completed. This physical endpoint and IVHD
     // stay exclusively with their resident slot while the Nest is using them.
     let slot =
@@ -204,11 +204,11 @@ fn nest(
     let driver =
         unsafe { (&mut *(&raw mut DRIVER)).write(crate::external_context::Endpoint(driver)) };
     let original_driver = core::ptr::from_mut(driver).addr();
-    unsafe { slot.attach_command(driver) }
+    unsafe { slot.attach_drain(driver) }
         .map_err(|(_, error)| error)
         .unwrap();
-    crate::external_context::check(boot, slot, Format::new(1).unwrap(), root_slot);
-    let driver = slot.detach_command().unwrap();
+    crate::external_context::check::<Endpoint, _>(boot, slot, Format::new(1).unwrap(), root_slot);
+    let driver = slot.detach_drain().unwrap();
     assert_eq!(core::ptr::from_mut(driver).addr(), original_driver);
     assert!(driver.drained());
     let mut returned = slot.reclaim::<Provided<Controller>>().unwrap();

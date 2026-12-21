@@ -1,7 +1,7 @@
 //! Native Cell record and edge supply, retained by the original test fixture.
 use metal::model::PhysicalRange;
 use {
-    limen_server::{basis::cell::CellPermit, utils::allocator::treaty::Allowance},
+    limen_server::{basis::material::CellPermit, utils::allocator::treaty::Allowance},
     metal::memory::access::treaty::ram::MappedRange,
 };
 

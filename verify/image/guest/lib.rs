@@ -11,6 +11,7 @@ pub use guest_support::{Purpose, declare, platform, run, scenario};
 #[doc(hidden)]
 pub use metal_platform::qemu::machine::ImagePublication;
 
+pub mod command;
 mod input;
 pub use input::Cases;
 pub use limen_server::entry::boot::Boot;

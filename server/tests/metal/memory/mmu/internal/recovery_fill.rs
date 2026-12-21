@@ -20,10 +20,10 @@ pub(super) struct Fill<'a> {
     pub select: RecoveryHolding,
     pub bytes: ByteRange,
     pub page: PageOffset,
-    pub deck: limen_server::basis::nest::DeckId,
+    pub deck: limen_server::basis::mapping::DeckId,
     #[cfg(target_arch = "riscv64")]
-    pub peer: limen_server::basis::nest::DeckId,
-    pub qualification: limen_server::basis::nest::QualificationId,
+    pub peer: limen_server::basis::mapping::DeckId,
+    pub qualification: limen_server::basis::mapping::QualificationId,
 }
 pub(super) struct Restored {
     pub allocation: AllocationId,
@@ -32,8 +32,8 @@ pub(super) struct Restored {
     pub object: Published<CellObject>,
     pub grants: NativeGrants,
     pub publication: Publication,
-    pub restored_decision: flat::Decision,
-    pub backing_after: UseId,
+    pub restored_decision: hold::Decision,
+    pub backing_after: grip::Id,
 }
 impl Fill<'_> {
     #[inline(never)]
@@ -47,7 +47,7 @@ impl Fill<'_> {
             .reclaim(Fast)
             .unwrap();
         let request =
-            |deck| cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ_WRITE);
+            |deck| material::grip::Spec::for_admitted(deck, self.qualification, Rights::READ_WRITE);
         let (primary, _) = object
             .issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
@@ -143,17 +143,17 @@ impl Fill<'_> {
         let cell = original.cell;
         assert_eq!(original.physical, candidate_ram);
         assert_eq!(
-            flat.maintenance_phase(held, round, Fast),
+            round.phase(&flat, held, Fast),
             Ok(CarePhase::Quiescent { after: None })
         );
         assert!(matches!(
             object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
-                cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ),
+                material::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
                 Fast
             ),
-            Err(cell::Error::Shut)
+            Err(material::Error::Shut)
         ));
         assert_eq!(NATIVE_ACCESS.observe(), Ok(None));
 
@@ -184,8 +184,8 @@ impl Fill<'_> {
         object: &Published<CellObject>,
         input: Maintained,
         ticket: CareRequestId,
-        restored: [UseId; 2],
-    ) -> (Publication, flat::Decision) {
+        restored: [grip::Id; 2],
+    ) -> (Publication, hold::Decision) {
         let supply = self.cell_supply;
         let Self {
             flat,
@@ -225,7 +225,7 @@ impl Fill<'_> {
                 &select,
                 input.authority,
                 bytes,
-                cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ),
+                material::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
                 &NATIVE_ACCESS,
                 Fast
             )
@@ -249,10 +249,10 @@ impl Fill<'_> {
             object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
-                cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ),
+                material::grip::Spec::for_admitted(deck, self.qualification, Rights::READ),
                 Fast
             ),
-            Err(cell::Error::Shut)
+            Err(material::Error::Shut)
         ));
         flat.open_content(
             restore_boundary,

@@ -1,7 +1,7 @@
 //! Physical conversion of a natively used ordinary Flat Holding.
-#[path = "../../../../basis/flat/native_destination.rs"]
+#[path = "../../../../basis/hold/native_destination.rs"]
 mod flat_home;
-use limen_server::cross::custody::internal::Custody;
+use limen_server::custody::internal::Custody;
 
 use core::mem::MaybeUninit;
 
@@ -9,15 +9,15 @@ use {
     limen_server::{
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-            cell::{
-                CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, UseReceiver,
-                UseRequest, UseStorage,
+            care::CareRequest,
+            hold::{
+                self, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement, FlatRight,
+                FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage,
             },
-            flat::{
-                self, CareRequest, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement,
-                FlatRight, FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage,
+            mapping::{ViewPhase, ViewProgress},
+            material::{
+                CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, grip,
             },
-            nest::{ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
         utils::{
@@ -47,8 +47,8 @@ static CELL_HOME: CageStorage = CageStorage::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CELL_RETURN: CellReturn = CellReturn::new();
 static PHYSICAL_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
-static ACCESS: UseReceiver = UseReceiver::new();
-static mut ACCESS_STORES: [UseStorage<1>; 4] = [const { UseStorage::new() }; 4];
+static ACCESS: grip::Palm = grip::Palm::new();
+static mut ACCESS_STORES: [grip::Pool<1>; 4] = [const { grip::Pool::new() }; 4];
 static mut CELLS: [MaybeUninit<CellStorage>; 4] = [const { MaybeUninit::uninit() }; 4];
 static mut SLOTS: SlotStorage<2> = SlotStorage::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
@@ -65,13 +65,13 @@ static FIRST_SPLIT: FlatConversion = FlatConversion::new();
 static MERGED: FlatConversion = FlatConversion::new();
 static SECOND_SPLIT: FlatConversion = FlatConversion::new();
 
-#[path = "../../../../basis/flat/conversion_fixture.rs"]
+#[path = "../../../../basis/hold/conversion_fixture.rs"]
 mod fixture;
 use fixture::{Control, begin_maintenance, cell_slots, converted, quiesce};
 
 fn grant(
-    flat: &flat::Flat,
-    issuer: &flat::FlatIssuer,
+    flat: &hold::Flat,
+    issuer: &hold::FlatIssuer,
     flat_supply: &'static PendPool<FlatPermit>,
     window: PageRange,
     role: FlatRight,
@@ -112,7 +112,7 @@ unsafe fn native_private(
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let request =
-        UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
+        grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
     let (old, _) = object
         .issue_access(
             RootSupply::new(supply, &PHYSICAL_GRANT),
@@ -318,7 +318,9 @@ pub(super) unsafe fn check(
     let source = begin_maintenance(&flat, held, controls[0], &MAINTENANCE[0]);
     assert_eq!(
         flat.split(source, cut, halves, split, &FIRST_SPLIT, Fast),
-        Err(flat::Error::Cell(limen_server::basis::cell::Error::Access))
+        Err(hold::Error::Cell(
+            limen_server::basis::material::Error::Access
+        ))
     );
     assert_eq!(FIRST_SPLIT.observe(), Ok(None));
     assert_eq!(flat.inspect(start).unwrap().unwrap().held, held);
@@ -345,7 +347,7 @@ pub(super) unsafe fn check(
     assert_eq!(flat.inspect(start), Ok(Some(left)));
     assert_eq!(flat.inspect(cut), Ok(Some(right)));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-    let request = UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
+    let request = grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
     assert!(
         flat.select_shared(left.held, select, old, bytes, request, &ACCESS, Fast)
             .is_err()
@@ -407,7 +409,7 @@ pub(super) unsafe fn check(
     for ((part, witness), id) in parts.into_iter().zip(WITNESSES).zip(&mut ids) {
         assert_eq!(
             flat.advance_retirement(delete, Fast),
-            Ok(flat::RetirementProgress::LocalReturn(part.cell))
+            Ok(hold::RetirementProgress::LocalReturn(part.cell))
         );
         let mut retired = None;
         unsafe { receiver.retire(part.cell, &mut retired, Fast) }.unwrap();
@@ -435,7 +437,7 @@ pub(super) unsafe fn check(
     assert_ne!(ids[0], ids[1]);
     assert_eq!(
         flat.advance_retirement(delete, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     assert_eq!(flat.phase(), Ok(Phase::Retired));
     assert_eq!(SECOND_SPLIT.observe(), Ok(Some(final_receipt)));

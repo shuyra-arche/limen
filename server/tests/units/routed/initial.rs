@@ -11,7 +11,7 @@ use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage},
-        nest::DeckPermit,
+        mapping::DeckPermit,
         pend::{
             HoldingAccess,
             role::{Class, Issuer, Limit},
@@ -19,9 +19,9 @@ use limen_server::{
     },
     cross::{
         admission,
-        custody::internal::Binding,
         holding::{CageSource, SourceError},
     },
+    custody::internal::Binding,
     units::{
         delivery::{Domain, Opening, Provider, Roles},
         request::RouteSlot,

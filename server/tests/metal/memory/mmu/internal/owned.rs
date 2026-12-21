@@ -7,7 +7,7 @@ use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     limen_server::{
         basis::{
-            cell::{CellStorage, table::CellPage},
+            material::{CellStorage, table::CellPage},
             pend::{
                 self,
                 initial::{Initial, InitialSpend, Revoker},

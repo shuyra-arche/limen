@@ -1,7 +1,7 @@
 //! Rejection at the exact ordinary or native occupancy boundary.
 use {
     crate::{
-        basis::{nest, room, unit},
+        basis::{mapping, room, unit},
         cross::continuation,
         utils::sync::treaty::TurnAcquireError,
     },
@@ -21,7 +21,7 @@ pub enum Error {
     Unsupported,
     Unit(unit::Error),
     Room(room::Error),
-    Nest(nest::Error),
+    Nest(mapping::Error),
 }
 
 impl From<TurnAcquireError> for Error {
@@ -88,8 +88,8 @@ impl From<continuation::Error> for Error {
     }
 }
 
-impl From<nest::Error> for Error {
-    fn from(error: nest::Error) -> Self {
+impl From<mapping::Error> for Error {
+    fn from(error: mapping::Error) -> Self {
         Self::Nest(error)
     }
 }

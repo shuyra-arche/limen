@@ -8,15 +8,62 @@ artifact=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "li
     | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
 metal=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "metal")
     | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
+treaty=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "limen_treaty")
+    | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
 mapfile -t dependencies < <(jq -r '
     select(.reason == "compiler-artifact") | .filenames[] | select(endswith(".rmeta"))
     | "-Ldependency=" + sub("/[^/]+$"; "")' <<<"$build" | sort -u)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
+# Only the common value crates and the owner's local helpers are visible.
+# Each compilation omits the other two coordinate modules entirely.
+for coordinate in cell flat nest; do
+    fixture=(rustc --edition 2024 --crate-type lib --emit metadata --error-format json --target "$target" \
+        -D warnings -C panic=abort --cfg "coordinate=\"$coordinate\"" \
+        --extern "metal=$metal" --extern "limen_treaty=$treaty" \
+        "${dependencies[@]}" --out-dir "$scratch" server/tests/basis/coordinates.rs)
+    "${fixture[@]}"
+    case "$coordinate" in
+        cell) expected='["E0624"]' ;;
+        # No table accessor, no direct table or tree access, no private constructors.
+        flat) expected='["E0599", "E0616", "E0616", "E0624", "E0624"]' ;;
+        nest) expected='["E0603", "E0624"]' ;;
+    esac
+    if "${fixture[@]}" --cfg outside 2>"$scratch/coordinate.jsonl"; then
+        printf 'Unexpected access to private %s construction or storage\n' "$coordinate" >&2
+        exit 1
+    fi
+    if ! jq -es --argjson expected "$expected" '
+        [.[] | select(.level == "error" and .code != null) | .code.code]
+        | sort == $expected' "$scratch/coordinate.jsonl" >/dev/null; then
+        cat "$scratch/coordinate.jsonl" >&2
+        exit 1
+    fi
+done
+
 compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format json
     --target "$target" -D warnings -C panic=abort --extern "limen_server=$artifact" --extern "metal=$metal"
-    "${dependencies[@]}" --out-dir "$scratch" server/tests/entry/boot/contracts.rs)
+    "${dependencies[@]}" --out-dir "$scratch")
+# A capacity check and a checked private request borrow their exact
+# positions until transfer. Reject a second writer, a repeated transfer
+# or a handoff using another owner's operations.
+effects=("${compile[@]}" server/tests/custody/effect.rs)
+"${effects[@]}"
+for probe in alias:E0499 replay:E0382 wrong_path:E0599; do
+    if "${effects[@]}" --cfg "${probe%:*}" 2>"$scratch/effect.jsonl"; then
+        printf 'Unexpected native effect access for %s\n' "$probe" >&2
+        exit 1
+    fi
+    if ! jq -es --arg code "${probe#*:}" '
+        [.[] | select(.level == "error" and .code != null) | .code.code]
+        | length == 3 and all(. == $code)' "$scratch/effect.jsonl" >/dev/null; then
+        cat "$scratch/effect.jsonl" >&2
+        exit 1
+    fi
+done
+
+compile+=(server/tests/entry/boot/contracts.rs)
 "${compile[@]}"
 for contract in receiver role mapping material grant mapping-move material-move \
     return-authority return-clone return-construction pend-pool-lifetime pend-edge-lifetime pend-pool-permit pend-scope-lifetime \
@@ -51,8 +98,11 @@ done
 for group in management:E0308:5 unsealed:E0624:5 issuer-move:E0382:2 \
     evidence-authority:E0624:2 evidence-terms:E0308:3 \
     receipt-kinds:E0308:4 receipt-fields:E0616:2 receipt-access:E0624:4 \
+    care-cancel:E0061:1 care-roles:E0308:2 map-commit:E0624:4 \
+    native-boundary:E0603:4 device-fields:E0616:2 device-move:E0382:2 device-publish:E0133:1 \
     position-roles:E0308:5 position-keys:E0616:2 position-issuers:E0624:5 \
     nest-authority:E0308:3 entries:E0308:12 entry-keys:E0624:4 view-observation:E0616:3 \
+    grip-fields:E0616:2 grip-hint:E0624:1 grip-identity:E0308:2 \
     discovery:E0308:3 cursor:E0624:2 ticket:E0308:2 action:E0599:2 request:E0616:4 issuer:E0624:5 wrong-storage:E0308:13 \
     fields:E0616:7 table:E0624:2 grant:E0599:3 returned:E0308:2 republish:E0599:1 notice:E0616:3 \
     cage-custody:E0308:6 cage-custody-move:E0382:3 \

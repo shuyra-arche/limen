@@ -11,7 +11,10 @@ use crate::{
         },
         unit::{KernelProfile, Stacks, UnitRecord, Units},
     },
-    cross::{continuation::UnitPool, holding::CageSource},
+    cross::{
+        continuation::UnitPool,
+        holding::{CAGE_AUTHORITY_TURNS, CageSource, HoldingSource},
+    },
     units::delivery::{Messages, Roles, Subject},
     utils::{
         allocator::fund_pend_pool,
@@ -50,10 +53,17 @@ fn issue(
         .unwrap()
         .as_slice()[0];
     holder.receipts().forget(init).unwrap();
-    let access = CageSource::from_owner(holder)
-        .discover_holding::<RolePermit>(handle)
+    let source = HoldingSource::<RolePermit>::from((CageSource::from_owner(holder), handle))
+        .discover()
+        .unwrap();
+    let mut work = crate::utils::sync::treaty::TurnWorkspace::<CAGE_AUTHORITY_TURNS>::new();
+    let mut pins = [const { None }; crate::basis::pend::HOLDING_PINS];
+    let mut plan = work.plan_with_pins(&mut pins);
+    source.plan_authority(&mut plan).unwrap();
+    let access = plan
+        .acquire(Fast, |held| source.holding(held))
         .unwrap()
-        .0;
+        .unwrap();
     (object, access, revoker)
 }
 

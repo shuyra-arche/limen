@@ -4,11 +4,12 @@ use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
         cage::{CageStorage, CloseProgress, Published},
-        cell::{CellId, CellObject, CellReturn},
-        flat::{
+        cell::CellId,
+        hold::{
             FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, RetirementProgress, SlotOperation,
             SlotRequest, SlotResult, SlotStorage,
         },
+        material::{CellObject, CellReturn},
         pend::{HoldingSlot, PendPool, RootSupply},
     },
     utils::sync::treaty::TurnMode::Fast,
@@ -18,7 +19,7 @@ use {
     metal::model::{PageCount, PageSize},
 };
 
-#[path = "../flat/native_authority.rs"]
+#[path = "../hold/native_authority.rs"]
 mod flat_authority;
 
 // Close the actual disposition while the original physical grants remain

@@ -2228,11 +2228,14 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
         assert_eq!(registration.check_handoff(held), Ok(true));
         registration.acknowledge_handoff(held);
         assert_eq!(registration.check_handoff(held), Ok(false));
-        registration.unregister(held).unwrap();
-        assert_eq!(registration.unregister(held), Err(pend::Error::Receiver));
+        accepted.release(held);
+        assert_eq!(
+            registration.check_retirement(held),
+            Err(pend::Error::Receiver)
+        );
     })
     .unwrap();
-    drop(accepted);
+
     assert_eq!(pool.capacity().unwrap().free, 1);
     assert_eq!(sweep.advance(Fast), Ok(SweepProgress::Settled));
 
@@ -2281,7 +2284,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
 fn compact_pend_and_relationship_material_have_independent_real_supply() {
     use crate::basis::{
         cage::{CageId, CageStorage, Error as CageError, ObjectProgress, ObjectSlot},
-        cell::CellPermit,
+        material::CellPermit,
         pend::{
             self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
             RootSupply,

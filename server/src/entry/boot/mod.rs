@@ -1,4 +1,4 @@
-//! Server startup begins in [major]. The primary freezes the layout before
+//! Server startup begins in [major()]. The primary freezes the layout before
 //! the native root switch. [Successor::installed] founds the Room and Units,
 //! closes the Start writer, launches admitted peers and switches to its dispatcher stack.
 //! Only major::arrive can Seal and hand work to K. Each peer enters through

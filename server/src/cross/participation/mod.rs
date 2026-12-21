@@ -14,7 +14,7 @@ use {
 };
 use {
     crate::{
-        cross::custody::internal::Binding,
+        custody::internal::Binding,
         utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{memory::mmu::treaty::Context, processor::treaty},

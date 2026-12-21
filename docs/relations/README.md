@@ -1,4 +1,4 @@
-# Flat and Nest relationship review
+# Server relationship review
 
 A delayed caller must see the original decision, return the original material
 or fail without changing its replacement. This review asks what information
@@ -6,10 +6,13 @@ and authority each operation actually needs to meet that rule.
 
 | Start here | What to check |
 | --- | --- |
+| [Server boundaries](server.md) | Removal checks by owner, two interrupted operations and a reproducible inventory |
+| [Who can retire a use](settlement.md) | Trace an accepted Copy, replay, handoff and final return |
+| [Memory ownership](memory.md) | Local checks, handoff boundaries and retained obligations |
 | [Flat declarations](flat.md) | 157 decisions on holdings, care, conversion, content and DELETE |
 | [Nest declarations](nest.md) | 162 decisions on addresses, projection, execution, recovery and delivery |
 | [Operations across owners](operations.md) | 68 groups from issuance through native return, with code and checks |
-| [Test index](witnesses.md) | 75 host tests and 18 RV64 guest routines used by the declaration tables |
+| [Test index](witnesses.md) | 76 host tests and 18 RV64 guest routines used by the declaration tables |
 | [Rust migration](migration.md) | Source changes, checked construction and observable differences |
 | [Costs and verification](verification.md) | Target layouts, execution evidence and limits |
 
@@ -70,6 +73,12 @@ seen by a waiting observer can predate both and remains in the receipt.
 ## Scope and counts
 
 The comparison starts at [migration after #703](https://github.com/shuyra-arche/limen/tree/6ac762a37f20b9bce66c1873b52665f3a1566271).
+The counts and costs below describe the [reviewed revision](https://github.com/shuyra-arche/limen/tree/0b4438b092db0643aa754fa46833f183c6f92177).
+The [Rust migration](migration.md#coordinate-and-owner-paths) covers the
+subsequent changes to Grip, the coordinate modules and operation owners.
+[Current verification](verification.md#coordinate-and-owner-checks) and
+[earlier Grip results](verification.md#cell-access-checks) are separate. Relative source links follow the current tree.
+
 The reviewed Server source tree is `cf367a29f25c2044881e87adec7ba731c1c79be4`.
 The test tree is `7e6f02a23f641c043686d37d1cbf1a0cb75b367e`. Compare these
 with `git rev-parse HEAD:server/src HEAD:server/tests` at the reviewed revision.

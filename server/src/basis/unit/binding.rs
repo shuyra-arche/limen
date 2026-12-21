@@ -4,7 +4,7 @@ use super::{Error, Pool, UnitId, continuation::fault};
 use {
     crate::basis::{
         cage::{self, CageLocator},
-        nest::{DeckId, NestId, Seat},
+        mapping::{DeckId, NestId, Seat},
         room::FundId,
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},

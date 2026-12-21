@@ -21,7 +21,7 @@ use metal::model::{ByteLength, PhysicalRange};
 use metal_platform::qemu::machine::ProcessorMasking;
 use {
     limen_server::{
-        basis::nest::{DeckPermit, NestClose},
+        basis::mapping::{DeckPermit, NestClose},
         entry::{
             boot::{self, Condition, Departure, Occupant, Retirement},
             hook,
@@ -612,7 +612,7 @@ fn prepare_control(
     usage.unwrap()
 }
 
-type Home = limen_server::cross::custody::internal::Custody<'static, 'static>;
+type Home = limen_server::custody::internal::Custody<'static, 'static>;
 #[inline(never)]
 fn user_root(
     tree: &mut boot::Tables<4>,

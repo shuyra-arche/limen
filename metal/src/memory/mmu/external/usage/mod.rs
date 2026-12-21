@@ -6,7 +6,7 @@ use super::table::{LeafAccess, Root};
 mod binding;
 pub use binding::{Usage, UsagePhase};
 mod edit;
-pub use edit::{IdleEdit, Leaf};
+pub use edit::{CheckedPage, IdleEdit, Leaf, PreparedPage};
 pub mod controller;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

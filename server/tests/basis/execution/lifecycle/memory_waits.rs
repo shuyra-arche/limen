@@ -11,16 +11,16 @@ use {
             cage::{
                 self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
             },
-            cell::{
-                CareMode, CareObservation, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-                CellStorage, Error as CellError, UseId, UseStorage,
+            care::{
+                CareMode, CareObservation, CareOutcome, CarePhase, CareRequest, CareRequestId,
+                CareRequestState, CareResult, CareSlice, CareZero,
             },
-            flat::{
-                self, CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult,
-                CareSlice, CareZero, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight,
-                FlatStorage, HeldAt, SlotOperation, SlotRequest, SlotRequestId, SlotResult,
-                SlotStorage,
+            cell::CellId,
+            hold::{
+                self, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
+                SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage,
             },
+            material::{CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, grip},
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
             room::Occupancy,
             sign::{WaitOutcome, WaitResult},
@@ -43,7 +43,7 @@ use {
 mod allocation;
 #[path = "../../ordinary_ram/authority.rs"]
 mod cell_authority;
-#[path = "../../flat/native_authority.rs"]
+#[path = "../../hold/native_authority.rs"]
 mod flat_authority;
 
 use super::{dispatch, finish, memory::mapped};
@@ -62,7 +62,7 @@ static MAINTENANCE: CareRequest = CareRequest::new();
 static ZERO: CareZero = CareZero::new();
 static GRANTS: [HoldingSlot<FlatPermit>; 4] = [const { HoldingSlot::new() }; 4];
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
-static mut ACCESSES: UseStorage<1> = UseStorage::new();
+static mut ACCESSES: grip::Pool<1> = grip::Pool::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static mut SLOTS: SlotStorage<1> = SlotStorage::new();
 
@@ -166,12 +166,12 @@ fn depart(runtime: &Resident, leaving: Occupancy) {
 
 fn synchronize(
     flat: &Flat,
-    held: flat::HeldAt,
-    round: limen_server::basis::cell::CareId,
-    after: Option<UseId>,
+    held: hold::HeldAt,
+    round: limen_server::basis::care::CareId,
+    after: Option<grip::Id>,
 ) {
     for _ in 0..5 {
-        let phase = unsafe { flat.advance_maintenance(held, round, Fast) }.unwrap();
+        let phase = unsafe { round.advance(flat, held, Fast) }.unwrap();
         if phase == (CarePhase::Quiescent { after }) {
             return;
         }
@@ -342,7 +342,7 @@ fn close_flat(fixture: &Fixture, home: &CageOwner, supply: &'static PendPool<Fla
     original.begin_delete(delete, Fast).unwrap();
     assert_eq!(
         fixture.flat.advance_retirement(delete, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
@@ -424,7 +424,7 @@ fn check_slot(
         .unwrap();
     let receipt = ticket.receipt().unwrap().unwrap();
     assert_eq!(receipt.result, SlotResult::Held(held));
-    assert_eq!(ticket.acknowledge(receipt), Err(flat::Error::Conflict));
+    assert_eq!(ticket.acknowledge(receipt), Err(hold::Error::Conflict));
     selected(runtime);
     ticket.acknowledge(receipt).unwrap();
     depart(runtime, original);
@@ -436,7 +436,7 @@ fn check_slot(
         result(WaitOutcome::SourceShut),
     );
     cancelled.cancel().unwrap();
-    assert_eq!(SLOT.prepare(operation, Fast), Err(flat::Error::Conflict));
+    assert_eq!(SLOT.prepare(operation, Fast), Err(hold::Error::Conflict));
     selected(runtime);
     let newer = SLOT.prepare(operation, Fast).unwrap();
     assert_ne!(newer, cancelled);
@@ -460,20 +460,19 @@ fn check_maintenance(
     successor: HoldingAccess<FlatPermit>,
     supply: &'static PendPool<CellPermit>,
 ) {
-    let ticket = flat
-        .prepare_maintenance(
+    let ticket = MAINTENANCE
+        .prepare(
+            flat,
             held,
             CareMode::ReadWrite,
             current,
             successor.reference(),
-            &MAINTENANCE,
             Fast,
         )
         .unwrap();
-    flat.accept_maintenance(held, ticket, successor, Fast)
-        .unwrap();
-    let round = flat.begin_maintenance(held, ticket, current, Fast).unwrap();
-    let initial = flat.observe_quiescence(held, round, None, Fast).unwrap();
+    ticket.accept(flat, held, successor, Fast).unwrap();
+    let round = ticket.begin(flat, held, current, Fast).unwrap();
+    let initial = round.observe_quiescence(flat, held, None, Fast).unwrap();
     let original = enter(
         runtime,
         Interest::Quiescence(initial, Some(ticket)),
@@ -485,7 +484,7 @@ fn check_maintenance(
     depart(runtime, original);
     assert_eq!(flat.inspect(held.start).unwrap().unwrap().held, held);
     assert_eq!(
-        flat.maintenance_phase(held, round, Fast),
+        round.phase(flat, held, Fast),
         Ok(CarePhase::Quiescent { after: None })
     );
 
@@ -498,8 +497,9 @@ fn check_maintenance(
             Fast,
         )
         .unwrap();
-    let access = flat
-        .prepare_zero(
+    let access = ZERO
+        .prepare(
+            flat,
             CareSlice {
                 held,
                 round,
@@ -508,7 +508,6 @@ fn check_maintenance(
                 authority: physical,
                 range: bytes,
             },
-            &ZERO,
             Fast,
         )
         .unwrap();
@@ -520,8 +519,8 @@ fn check_maintenance(
             result(WaitOutcome::SourceShut),
         ),
     );
-    let after = flat
-        .observe_quiescence(held, round, Some(access), Fast)
+    let after = round
+        .observe_quiescence(flat, held, Some(access), Fast)
         .unwrap();
     let original = enter(
         runtime,
@@ -529,7 +528,7 @@ fn check_maintenance(
         result(WaitOutcome::Event),
     );
     quiet(runtime);
-    flat.cancel_zero(held, round, access, &ZERO, Fast).unwrap();
+    ZERO.cancel(flat, held, round, access, Fast).unwrap();
     quiet(runtime);
     assert_eq!(ZERO.receipt(access), Ok(Some(CareOutcome::Cancelled)));
     ZERO.acknowledge(access).unwrap();
@@ -548,13 +547,14 @@ fn check_maintenance(
         result(WaitOutcome::Event),
     );
     quiet(runtime);
-    flat.open_maintained(held, round, Some(access), ticket, current, Fast)
+    ticket
+        .open(flat, held, round, Some(access), current, Fast)
         .unwrap();
     let CareRequestState::Done(receipt) = ticket.observe().unwrap() else {
         panic!("missing original maintenance receipt");
     };
     assert_eq!(receipt.result, CareResult::Opened);
-    assert_eq!(ticket.acknowledge(receipt), Err(flat::Error::Conflict));
+    assert_eq!(ticket.acknowledge(receipt), Err(hold::Error::Conflict));
     selected(runtime);
     ticket.acknowledge(receipt).unwrap();
     depart(runtime, original);

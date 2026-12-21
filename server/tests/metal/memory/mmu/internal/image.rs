@@ -3,9 +3,9 @@ use super::*;
 use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-        cell::{CellObject, CellPermit},
+        material::{CellObject, CellPermit},
     },
-    cross::custody::internal::Custody,
+    custody::internal::Custody,
 };
 
 #[path = "../../../../basis/ordinary_ram/allocation.rs"]
@@ -71,7 +71,7 @@ pub(crate) struct Image {
     object: ObjectSlot<CellObject>,
     returning: CellReturn,
     grant: HoldingSlot<CellPermit>,
-    access: UseReceiver,
+    access: grip::Palm,
 }
 
 impl Image {
@@ -83,7 +83,7 @@ impl Image {
             object: ObjectSlot::new(),
             returning: CellReturn::new(),
             grant: HoldingSlot::new(),
-            access: UseReceiver::new(),
+            access: grip::Palm::new(),
         }
     }
 
@@ -101,7 +101,7 @@ impl Image {
         };
         let allocation = material.id();
         let (material, error) = slot.create_private(spending, material, Fast).err().unwrap();
-        assert_eq!(error, cell::Error::Scope);
+        assert_eq!(error, material::Error::Scope);
         let private = slot
             .create_private_image(spending, material, image, Fast)
             .ok()
@@ -138,8 +138,9 @@ pub(crate) unsafe fn check(
     let (home, object, cell, allocation) =
         unsafe { fixture.publish(allowance, physical, mapped, slot, image) };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-    let request =
-        |rights| cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), rights);
+    let request = |rights| {
+        material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), rights)
+    };
     assert_eq!(
         object
             .issue_access(
@@ -149,7 +150,7 @@ pub(crate) unsafe fn check(
                 Fast
             )
             .err(),
-        Some(cell::Error::Scope)
+        Some(material::Error::Scope)
     );
     let request = request(Rights::READ_EXECUTE);
     let (grant, _) = object

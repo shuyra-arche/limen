@@ -8,13 +8,13 @@ use limen_treaty::model::{NestAddress, NestRange};
 use {
     limen_server::{
         basis::{
-            nest::{
+            mapping::{
                 self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
                 MemoStorage, NestClose, NestDestination, NestStorage, SpanStorage, ViewStorage,
             },
             pend::{HoldingSlot, RootSupply},
         },
-        cross::custody::internal::{Custody, Effects, Source},
+        custody::internal::{Custody, Effects, Source},
         utils::sync::treaty::TurnMode::Fast,
     },
     metal::{
@@ -48,7 +48,7 @@ const PRIVATE: u64 = private_stack::GUARD;
 static CLOSE: NestClose = NestClose::new();
 static DECK_CLOSE: DeckClose = DeckClose::new();
 static HOLDING: HoldingSlot<DeckPermit> = HoldingSlot::new();
-static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+static QUALIFICATION: mapping::Qualification = mapping::Qualification::new();
 static SOURCE: Source = Source::new(&QUALIFICATION);
 static mut RECORDS: pend::Storage<DeckPermit> = pend::Storage::new();
 static mut EFFECTS: Effects<1> = Effects::new();

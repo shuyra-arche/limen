@@ -4,7 +4,7 @@ use core::{
     ptr::NonNull,
     sync::atomic::{AtomicBool, Ordering},
 };
-use metal::memory::access::treaty::command::{CommandControl, Direction};
+use guest::command::{CommandControl, Direction};
 use metal::model::{ByteLength, ExternalAddress, ExternalRange, PhysicalAddress};
 use {
     metal::{
@@ -37,6 +37,8 @@ unsafe impl CommandControl for Port {
         // Deliver the real second write, then withhold its acknowledgement.
         accepted && !(self.delayed && direction == Direction::WriteMemory)
     }
+}
+unsafe impl metal::memory::access::treaty::Drain for Port {
     fn drained(&mut self) -> bool {
         self.device.drained() && !(self.delayed && HOLD.load(Ordering::Acquire))
     }
@@ -73,9 +75,13 @@ fn epoch(
             ram,
         };
         let rid = [pci::RID, super::SECOND_RID][i];
-        unsafe { Member::admit(host, controller, rid, grant, ranges[i], direction) }
-            .map_err(|(_, e)| e)
-            .unwrap()
+        unsafe {
+            Member::admit(
+                host, controller, rid, grant, ranges[i], direction, supported,
+            )
+        }
+        .map_err(|(_, e)| e)
+        .unwrap()
     });
     let members = [iter.next().unwrap(), iter.next().unwrap()];
     let mut group = unsafe { Group::admit(window, DeviceOrder::native(), members) }
@@ -92,8 +98,9 @@ fn epoch(
     // One hart, one test invocation, no IRQ user. The original authority stays
     // in a resident slot when the business entry returns after both submissions.
     assert!(unsafe { (*(&raw mut OWNER)).replace(group) }.is_none());
-    start(inputs, ranges, direction);
+    let confirmed = start(inputs, ranges, direction);
     let (window, members) = finish(inputs, ranges, direction);
+    assert_eq!(confirmed, direction == Direction::ReadMemory);
     let mut i = 0;
     let endpoints = members.map(|member| {
         let Grant {
@@ -117,16 +124,41 @@ fn epoch(
 type Original = Group<'static, Port, 2>;
 static mut OWNER: Option<Original> = None;
 
-fn start(inputs: [u32; 2], ranges: [ExternalRange; 2], direction: Direction) {
+fn supported(port: &Port, range: ExternalRange, direction: Direction) -> bool {
+    port.supports(range.start().get(), range.length().get(), direction)
+}
+
+fn submit(
+    group: &mut Original,
+    input: u32,
+    range: ExternalRange,
+    direction: Direction,
+) -> Result<(), Error> {
+    let accepted = unsafe {
+        group.with_access(
+            input,
+            range,
+            direction,
+            supported,
+            |port, range, direction| {
+                port.submit(range.start().get(), range.length().get(), direction)
+            },
+        )
+    }?;
+    accepted.then_some(()).ok_or(Error::Unconfirmed)
+}
+
+fn start(inputs: [u32; 2], ranges: [ExternalRange; 2], direction: Direction) -> bool {
+    let mut confirmed = false;
     let group = unsafe { (*(&raw mut OWNER)).as_mut() }.unwrap();
     group.open().unwrap();
     assert_eq!(super::retry(|| group.advance()), Progress::Open);
     assert_eq!(
-        group.submit(inputs[0], ranges[1], direction),
+        submit(group, inputs[0], ranges[1], direction),
         Err(Error::Address)
     );
     assert_eq!(
-        group.submit(inputs[1] + 1, ranges[1], direction),
+        submit(group, inputs[1] + 1, ranges[1], direction),
         Err(Error::Address)
     );
     let other_direction = match direction {
@@ -134,26 +166,30 @@ fn start(inputs: [u32; 2], ranges: [ExternalRange; 2], direction: Direction) {
         Direction::WriteMemory => Direction::ReadMemory,
     };
     assert_eq!(
-        group.submit(inputs[0], ranges[0], other_direction),
+        submit(group, inputs[0], ranges[0], other_direction),
         Err(Error::Address)
     );
     let too_small: ExternalRange = ranges[0].start().range(ByteLength::new(1)).unwrap();
     assert_eq!(
-        group.submit(inputs[0], too_small, direction),
+        submit(group, inputs[0], too_small, direction),
         Err(Error::Address)
     );
     for i in 0..2 {
-        let result = group.submit(inputs[i], ranges[i], direction);
+        let result = submit(group, inputs[i], ranges[i], direction);
+        if i == 1 {
+            confirmed = result.is_ok();
+        }
         if i == 1 && direction == Direction::WriteMemory {
             assert_eq!(result, Err(Error::Unconfirmed));
         } else {
             result.unwrap();
         }
         assert_eq!(
-            group.submit(inputs[i], ranges[i], direction),
+            submit(group, inputs[i], ranges[i], direction),
             Err(Error::Busy)
         );
     }
+    confirmed
 }
 
 fn finish(
@@ -166,16 +202,16 @@ fn finish(
     HOLD.store(true, Ordering::Release);
     group.shut().unwrap();
     assert_eq!(
-        group.submit(inputs[1], ranges[1], direction),
+        submit(group, inputs[1], ranges[1], direction),
         Err(Error::Mode)
     );
     let deadline = ticks() + 20_000_000;
-    while group.completion(inputs[0]).unwrap() != Some(true) {
+    while !group.drained(inputs[0]).unwrap() {
         assert!(ticks() < deadline);
         assert_eq!(group.advance().unwrap(), Progress::Draining);
     }
     assert_eq!(group.advance().unwrap(), Progress::Draining);
-    assert_eq!(group.completion(inputs[1]).unwrap(), None);
+    assert!(!group.drained(inputs[1]).unwrap());
     let group = original
         .take()
         .unwrap()
@@ -187,10 +223,7 @@ fn finish(
     while super::retry(|| group.advance()) != Progress::Returned {
         assert!(ticks() < deadline);
     }
-    assert_eq!(
-        group.completion(inputs[1]).unwrap(),
-        Some(direction == Direction::ReadMemory)
-    );
+    assert!(group.drained(inputs[1]).unwrap());
     assert_eq!(group.open(), Err(Error::Mode));
     original.take().unwrap().release().ok().unwrap()
 }

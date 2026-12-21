@@ -16,7 +16,7 @@ use core::{
 
 use crate::{
     basis::{
-        nest::view::{VIEW_TURNS, ViewAdmission},
+        mapping::view::{VIEW_TURNS, ViewAdmission},
         pend::PreparedUse,
         room::{Occupancy, Room},
         sign::{DEADLINE_MEMBER, Sign, Tocks, WaitSetId},

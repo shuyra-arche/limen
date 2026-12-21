@@ -578,8 +578,8 @@ fn progress<T>(step: Result<Option<T>, SettlementError>) -> Progress<T> {
     use crate::{
         basis::{
             cage::Error as Cage,
-            cell::table::{MaterialError, TableError},
-            nest::Error as Nest,
+            mapping::Error as Nest,
+            material::table::{MaterialError, TableError},
             pend::Error as Pend,
             unit::Error as Unit,
         },

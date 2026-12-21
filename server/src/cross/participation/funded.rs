@@ -8,10 +8,10 @@ use {
         },
         cross::{
             continuation::check_dispatchers,
-            custody::internal::Binding,
             occupancy::charge::{FundError, Reason as Error, dispatcher},
             participation::qualify_attachment,
         },
+        custody::internal::Binding,
         utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{

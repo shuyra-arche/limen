@@ -3,7 +3,7 @@ use super::*;
 use core::sync::atomic::Ordering;
 use limen_server::basis::{
     cage::{ObjectProgress, ObjectSlot},
-    cell::{CellObject, CellPermit, CellReturn},
+    material::{CellObject, CellPermit, CellReturn},
 };
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
@@ -17,7 +17,7 @@ pub(super) fn check(
     slot: &'static CellStorage,
     range: PhysicalRange,
     source: &'static external::RequesterSlot,
-    admin: pend::HoldingAccess<nest::DeckPermit>,
+    admin: pend::HoldingAccess<mapping::DeckPermit>,
     pte: *const u64,
     supply: &'static PendPool<CellPermit>,
 ) {
@@ -28,8 +28,8 @@ pub(super) fn check(
     static RETURN: CellReturn = CellReturn::new();
     static CPU: HoldingSlot<CellPermit> = HoldingSlot::new();
     static DEVICE: HoldingSlot<CellPermit> = HoldingSlot::new();
-    static CPU_ACCESS: UseReceiver = UseReceiver::new();
-    static DEVICE_ACCESS: UseReceiver = UseReceiver::new();
+    static CPU_ACCESS: grip::Palm = grip::Palm::new();
+    static DEVICE_ACCESS: grip::Palm = grip::Palm::new();
 
     let before = tree.allowance.balance().unwrap();
     let (material, spending, closing) =
@@ -46,7 +46,7 @@ pub(super) fn check(
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
     let request =
-        UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
+        grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
     let (cpu, _) = object
         .issue_access(RootSupply::new(supply, &CPU), bytes, request, Fast)
         .unwrap();
@@ -66,7 +66,7 @@ pub(super) fn check(
         Ok(ViewProgress::Active)
     );
     let deck = native.deck();
-    let request = UseRequest::for_pier(deck, source.id(), Rights::READ);
+    let request = grip::Spec::for_pier(deck, source.id(), Rights::READ);
     let (physical, revoke) = object
         .issue_access(RootSupply::new(supply, &DEVICE), bytes, request, Fast)
         .unwrap();
@@ -97,11 +97,13 @@ pub(super) fn check(
     );
     device::HOLD_DRAIN.store(true, Ordering::Release);
     unsafe {
-        native.submit_command(
+        guest::command::submit::<device::Traffic>(
+            native,
             binding,
             source,
             ByteLength::new(4),
             Direction::ReadMemory,
+            external::RequesterMembers::Primary,
             Fast,
         )
     }
@@ -118,13 +120,15 @@ pub(super) fn check(
             .locate(owner.id())
             .advance_revoke(&sweep, Fast)
             .unwrap();
-        if owner.nest().observe_view(projected_view).unwrap().phase() == nest::ViewPhase::Removing {
+        if owner.nest().observe_view(projected_view).unwrap().phase()
+            == mapping::ViewPhase::Removing
+        {
             break;
         }
     }
     assert_eq!(
         owner.nest().observe_view(projected_view).unwrap().phase(),
-        nest::ViewPhase::Removing
+        mapping::ViewPhase::Removing
     );
     // A revoked physical use still owns the descriptor and the accepted
     // command until the original device proves drain and translation exit.
@@ -139,7 +143,7 @@ pub(super) fn check(
     assert_ne!(unsafe { pte.read_volatile() }, 0);
     assert_ne!(
         owner.nest().locate(owner.id()).advance_revoke(&sweep, Fast),
-        Ok(nest::RevocationProgress::Settled)
+        Ok(mapping::RevocationProgress::Settled)
     );
     assert!(
         cell_access::root(supply, &object, physical.pend_id())
@@ -159,14 +163,14 @@ pub(super) fn check(
             .locate(owner.id())
             .advance_revoke(&sweep, Fast)
             .unwrap()
-            == nest::RevocationProgress::Settled
+            == mapping::RevocationProgress::Settled
     }));
     cell_access::root(supply, &object, physical.pend_id())
         .reclaim(Fast)
         .unwrap();
     assert_eq!(
         owner.nest().observe_view(inline).unwrap().phase(),
-        nest::ViewPhase::Active
+        mapping::ViewPhase::Active
     );
     assert_eq!(
         unsafe { (ADDRESS as *const u32).read_volatile() },

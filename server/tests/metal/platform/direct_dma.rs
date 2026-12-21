@@ -4,24 +4,29 @@ use core::{
     mem::MaybeUninit,
     sync::atomic::{AtomicBool, Ordering},
 };
-use metal::memory::access::treaty::command::{CommandControl, Direction};
+use guest::command::{CommandControl, Direction};
+use limen_server::basis::{
+    material::direct::{Access, Control},
+    pend::Sweep,
+};
+use metal::{memory::access::treaty::Drain, model::ExternalRange};
 use {
     limen_server::{
         basis::{
             cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
-            cell::{
-                CellId, CellObject, CellPermit, CellReturn, CellStorage, Error, Rights,
-                UseDiscovery, UseReceiver, UseRequest, UseStorage,
-                direct::{ByteRequest, ControlOwner, Operation, Outcome as CpuOutcome, Permit},
-            },
-            flat::{
+            cell::CellId,
+            hold::{
                 Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
                 RetirementProgress, SlotOperation, SlotRequest, SlotRequestId, SlotResult,
                 SlotStorage,
             },
+            material::{
+                CellObject, CellPermit, CellReturn, CellStorage, Error, Rights,
+                direct::{ByteRequest, ControlOwner, Operation, Outcome as CpuOutcome, Permit},
+                grip,
+            },
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
-        cross::usage::{CoherentWindow, Command, Outcome, Owner},
         entry::boot::Boot,
         utils::{
             allocator::treaty::{AllocationConstruction, Config},
@@ -44,7 +49,7 @@ mod cell_supply;
 mod direct_control;
 #[path = "../../../../verify/image/guest/pci/edu_request.rs"]
 mod edu;
-#[path = "../../basis/flat/native_authority.rs"]
+#[path = "../../basis/hold/native_authority.rs"]
 mod flat_authority;
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
@@ -292,8 +297,139 @@ unsafe impl CommandControl for Driver {
         }
         !LOSE_ACK.swap(false, Ordering::AcqRel)
     }
+}
+unsafe impl metal::memory::access::treaty::Drain for Driver {
     fn drained(&mut self) -> bool {
         edu::drained(&mut self.0, order) && !HOLD.load(Ordering::Acquire)
+    }
+}
+
+// This untranslated fixture owns the entire trusted control path. No
+// register or bus address is delegated to an unconfined program.
+static GATE: Control = Control::new();
+
+struct Board {
+    hardware: Option<(EcamBusMaster<'static>, Driver)>,
+    physical: PhysicalRange,
+    bus: ExternalRange,
+    active: Option<Access>,
+    returned: Option<grip::Id>,
+}
+
+impl Board {
+    fn submit(
+        &mut self,
+        input: &'static grip::Palm,
+        id: grip::Id,
+        permit: HoldingAccess<Permit>,
+        direction: Direction,
+    ) -> Result<Option<bool>, Error> {
+        if self.returned.is_some() {
+            return Err(Error::Occupied);
+        }
+        let (function, driver) = self.hardware.as_mut().ok_or(Error::Shut)?;
+        if function.enabled().map_err(|_| Error::Access)? || !driver.drained() {
+            return Err(Error::Occupied);
+        }
+        let range = unsafe {
+            GATE.accept(
+                &mut self.active,
+                input,
+                id,
+                permit,
+                guest::command::rights(direction),
+                Fast,
+                |physical| {
+                    if !self.physical.covers(physical) {
+                        return Err(Error::Scope);
+                    }
+                    let offset = physical
+                        .start()
+                        .distance(self.physical.start())
+                        .ok_or(Error::Scope)?;
+                    let range = self
+                        .bus
+                        .start()
+                        .advance(offset)
+                        .and_then(|a| a.range(physical.length()))
+                        .ok_or(Error::Scope)?;
+                    if !driver.supports(range.start().get(), range.length().get(), direction) {
+                        return Err(Error::Access);
+                    }
+                    Ok(range)
+                },
+            )
+        }?;
+        order_request();
+        if unsafe { function.enable() }.is_err() {
+            return Ok(None);
+        }
+        Ok(Some(unsafe {
+            driver.submit(range.start().get(), range.length().get(), direction)
+        }))
+    }
+
+    fn advance(&mut self, id: grip::Id) -> Result<bool, Error> {
+        if self.returned == Some(id) {
+            return Ok(true);
+        }
+        if self.active.as_ref().map(Access::id) != Some(id) {
+            return Err(Error::Scope);
+        }
+        Self::finish(
+            self.hardware.as_mut().ok_or(Error::Shut)?,
+            &mut self.active,
+            &mut self.returned,
+        )?;
+        Ok(self.returned == Some(id))
+    }
+
+    fn finish(
+        (function, driver): &mut (EcamBusMaster<'static>, Driver),
+        active: &mut Option<Access>,
+        returned: &mut Option<grip::Id>,
+    ) -> Result<(), Error> {
+        if driver.drained() {
+            function.stop().map_err(|_| Error::Access)?;
+            order_request();
+            *returned = Some(unsafe { Access::settle(active, Fast) }?);
+        }
+        Ok(())
+    }
+
+    fn advance_revocation(&mut self, sweep: &Sweep) -> Result<bool, Error> {
+        Access::advance_revocation(&mut self.active, sweep, Fast, |active| {
+            Self::finish(
+                self.hardware.as_mut().ok_or(Error::Shut)?,
+                active,
+                &mut self.returned,
+            )
+        })
+    }
+
+    fn original(&self) -> Option<grip::Id> {
+        self.active.as_ref().map(Access::id).or(self.returned)
+    }
+
+    fn forget(&mut self, id: grip::Id) -> Result<(), Error> {
+        if self.returned != Some(id) {
+            return Err(Error::Scope);
+        }
+        self.returned = None;
+        Ok(())
+    }
+
+    fn detach(&mut self) -> Result<(EcamBusMaster<'static>, Driver), Error> {
+        let (function, driver) = self.hardware.as_mut().ok_or(Error::Shut)?;
+        if !GATE.is_shut()?
+            || self.active.is_some()
+            || self.returned.is_some()
+            || !driver.drained()
+            || function.enabled().map_err(|_| Error::Access)?
+        {
+            return Err(Error::Occupied);
+        }
+        Ok(self.hardware.take().unwrap())
     }
 }
 
@@ -304,7 +440,7 @@ struct OriginalConfig {
 }
 
 #[inline(never)]
-fn controller(boot: &Boot<'_>) -> (Owner, OriginalConfig) {
+fn controller(boot: &Boot<'_>) -> (&'static mut Board, OriginalConfig) {
     let tree = boot.device_tree_description().unwrap();
     // The controller is paid for these buffers within the original Cell.
     let owned = memory::extent(DATA + 8, DATA + 24);
@@ -336,17 +472,19 @@ fn controller(boot: &Boot<'_>) -> (Owner, OriginalConfig) {
     let source = unsafe { EcamBusMaster::admit(cfg, order) }
         .map_err(|(_, e)| e)
         .unwrap();
-    static mut DRIVER: MaybeUninit<Driver> = MaybeUninit::uninit();
-    static mut CONTROL: MaybeUninit<Command> = MaybeUninit::uninit();
-    let driver = unsafe { (&mut *(&raw mut DRIVER)).write(Driver(bar)) };
-    let path = unsafe { CoherentWindow::admit(owned, bus) }.unwrap();
-    let control = unsafe { Command::admit(source, driver, path, order_request) }
-        .map_err(|(_, _, e)| e)
-        .unwrap();
-    (
-        unsafe { (&mut *(&raw mut CONTROL)).write(control) }.owner(),
-        original,
-    )
+    static mut BOARD: MaybeUninit<Board> = MaybeUninit::uninit();
+    assert_eq!(owned.length(), bus.length());
+    let mut hardware = (source, Driver(bar));
+    assert_eq!(hardware.0.enabled(), Ok(false));
+    assert!(hardware.1.drained());
+    let board = Board {
+        hardware: Some(hardware),
+        physical: owned,
+        bus,
+        active: None,
+        returned: None,
+    };
+    (unsafe { (&mut *(&raw mut BOARD)).write(board) }, original)
 }
 
 /// Exercise the original resident RAM through four independent CPU byte
@@ -357,7 +495,7 @@ fn cpu_word(
     write: Option<u32>,
     permit: limen_server::basis::pend::HoldingAccess<Permit>,
 ) -> u32 {
-    static INPUT: UseReceiver = UseReceiver::new();
+    static INPUT: grip::Palm = grip::Palm::new();
     let mut bytes = write.unwrap_or_default().to_le_bytes();
     for (i, byte) in bytes.iter_mut().enumerate() {
         let operation = if write.is_some() {
@@ -377,7 +515,7 @@ fn cpu_word(
             .prepare(
                 physical,
                 at,
-                UseRequest::for_direct_bytes(&CPU, rights),
+                grip::Spec::for_direct_bytes(&CPU, rights),
                 Fast,
             )
             .unwrap();
@@ -398,9 +536,9 @@ pub(super) fn check(boot: &Boot<'_>) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
-    static mut ACCESSES: UseStorage<2> = UseStorage::new();
-    static INPUT: UseReceiver = UseReceiver::new();
-    static OTHER: UseReceiver = UseReceiver::new();
+    static mut ACCESSES: grip::Pool<2> = grip::Pool::new();
+    static INPUT: grip::Palm = grip::Palm::new();
+    static OTHER: grip::Palm = grip::Palm::new();
     static CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
     let ticks = u64::from(
         metal_riscv64::chrono::description::RiscvTimebase::describe(
@@ -410,9 +548,8 @@ pub(super) fn check(boot: &Boot<'_>) {
         .unwrap()
         .hertz(),
     ) * 3;
-    let (admin, config) = controller(boot);
-    let owner = admin.consumer();
-    assert_eq!(owner.bus_master_enabled(), Ok(false));
+    let (owner, config) = controller(boot);
+    assert_eq!(owner.hardware.as_mut().unwrap().0.enabled(), Ok(false));
     let extent = memory::extent(START, DATA + PAGE);
     let retired = memory::retirement(boot, extent);
     let mut scratch = [None; 1];
@@ -492,7 +629,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         .issue_access(
             RootSupply::new(supply, &CPU_PHYSICAL),
             extent,
-            UseRequest::for_direct_bytes(&CPU, Rights::READ_WRITE),
+            grip::Spec::for_direct_bytes(&CPU, Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -500,15 +637,13 @@ pub(super) fn check(boot: &Boot<'_>) {
         .issue_access(
             RootSupply::new(supply, &DMA_PHYSICAL),
             extent,
-            owner.access_request(Rights::READ_WRITE),
+            GATE.access_request(Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
     static DMA_OBJECT: ObjectSlot<ControlOwner> = ObjectSlot::new();
     static CPU_OBJECT: ObjectSlot<ControlOwner> = ObjectSlot::new();
-    let dma_control = admin
-        .publish_in(home.directory(), &DMA_OBJECT, Fast)
-        .unwrap();
+    let dma_control = unsafe { GATE.publish(home.directory(), &DMA_OBJECT, Fast) }.unwrap();
     let cpu_control = unsafe { CPU.publish_in(home.directory(), &CPU_OBJECT, Fast) }.unwrap();
     let (permit, revoke) = dma_control
         .issue(RootSupply::new(controls, &CONTROL), Fast)
@@ -518,7 +653,7 @@ pub(super) fn check(boot: &Boot<'_>) {
             .prepare(
                 dma_physical,
                 ByteOffset::new(byte).range(ByteLength::new(4)).unwrap(),
-                owner.access_request(rights),
+                GATE.access_request(rights),
                 Fast,
             )
             .unwrap()
@@ -532,14 +667,14 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert_eq!(cpu_word(cpu_physical, 16, None, cpu), 0);
     let outside = prepare(24, Rights::READ);
     assert_eq!(
-        owner.submit(&INPUT, outside, permit, Direction::ReadMemory, Fast),
+        owner.submit(&INPUT, outside, permit, Direction::ReadMemory),
         Err(Error::Scope)
     );
     assert_eq!(INPUT.observe(), Ok(Some(outside)));
     INPUT.cancel(outside, Fast).unwrap();
     let unaligned = prepare(9, Rights::READ);
     assert_eq!(
-        owner.submit(&INPUT, unaligned, permit, Direction::ReadMemory, Fast),
+        owner.submit(&INPUT, unaligned, permit, Direction::ReadMemory),
         Err(Error::Access)
     );
     INPUT.cancel(unaligned, Fast).unwrap();
@@ -548,19 +683,19 @@ pub(super) fn check(boot: &Boot<'_>) {
         .prepare(
             cpu_physical,
             ByteOffset::new(8).range(ByteLength::new(4)).unwrap(),
-            UseRequest::for_direct_bytes(&CPU, Rights::READ),
+            grip::Spec::for_direct_bytes(&CPU, Rights::READ),
             Fast,
         )
         .unwrap();
     assert_eq!(
-        owner.submit(&INPUT, other_audience, permit, Direction::ReadMemory, Fast),
+        owner.submit(&INPUT, other_audience, permit, Direction::ReadMemory),
         Err(Error::Scope)
     );
     assert_eq!(INPUT.observe(), Ok(Some(other_audience)));
     INPUT.cancel(other_audience, Fast).unwrap();
     let read = prepare(8, Rights::READ);
     assert_eq!(
-        owner.submit(&INPUT, read, permit, Direction::WriteMemory, Fast),
+        owner.submit(&INPUT, read, permit, Direction::WriteMemory),
         Err(Error::Access)
     );
     assert_eq!(COMMANDS.load(Ordering::Relaxed), 0);
@@ -571,42 +706,42 @@ pub(super) fn check(boot: &Boot<'_>) {
         .unwrap();
     let stale = branch.revoke().unwrap();
     assert!(matches!(
-        owner.submit(&INPUT, read, expired, Direction::ReadMemory, Fast),
+        owner.submit(&INPUT, read, expired, Direction::ReadMemory),
         Err(Error::Pend(limen_server::basis::pend::Error::Revoked))
     ));
     assert_eq!(INPUT.observe(), Ok(Some(read)));
     expired.release().unwrap();
-    assert!((0..32).any(|_| owner.advance_revocation(&stale, Fast).unwrap()));
+    assert!((0..32).any(|_| owner.advance_revocation(&stale).unwrap()));
 
     assert_eq!(
-        owner.submit(&INPUT, read, permit, Direction::ReadMemory, Fast),
-        Ok(Outcome::Pending)
+        owner.submit(&INPUT, read, permit, Direction::ReadMemory),
+        Ok(Some(true))
     );
-    assert_eq!(admin.forget(read), Err(Error::Scope));
-    let wait = |id| {
+    assert_eq!(owner.forget(read), Err(Error::Scope));
+    let wait = |owner: &mut Board, id| {
         complete(ticks, || {
-            let result = owner.advance(id, Fast).unwrap();
-            (result != Outcome::Pending).then_some(result)
+            let result = owner.advance(id).unwrap();
+            result.then_some(result)
         })
     };
-    assert_eq!(wait(read), Outcome::Drained);
-    assert_eq!(owner.advance(read, Fast), Ok(Outcome::Drained));
+    assert_eq!(wait(owner, read), true);
+    assert_eq!(owner.advance(read), Ok(true));
     // Until the previous receipt is acknowledged the one request slot is full.
     let copy = prepare(16, Rights::WRITE);
     assert_eq!(
-        owner.submit(&INPUT, copy, permit, Direction::WriteMemory, Fast),
+        owner.submit(&INPUT, copy, permit, Direction::WriteMemory),
         Err(Error::Occupied)
     );
     assert_eq!(INPUT.observe(), Ok(Some(copy)));
-    admin.forget(read).unwrap();
+    owner.forget(read).unwrap();
     assert_eq!(
-        owner.submit(&INPUT, copy, permit, Direction::WriteMemory, Fast),
-        Ok(Outcome::Pending)
+        owner.submit(&INPUT, copy, permit, Direction::WriteMemory),
+        Ok(Some(true))
     );
-    assert_eq!(wait(copy), Outcome::Drained);
-    assert_eq!(admin.forget(read), Err(Error::Scope));
-    assert_eq!(owner.original(), Ok(Some(copy)));
-    admin.forget(copy).unwrap();
+    assert_eq!(wait(owner, copy), true);
+    assert_eq!(owner.forget(read), Err(Error::Scope));
+    assert_eq!(owner.original(), Some(copy));
+    owner.forget(copy).unwrap();
     assert_eq!(cpu_word(cpu_physical, 16, None, cpu), WORD);
     assert_eq!(cpu_word(cpu_physical, 20, None, cpu), 0);
     cpu.release().unwrap();
@@ -620,19 +755,19 @@ pub(super) fn check(boot: &Boot<'_>) {
     let write = prepare(20, Rights::WRITE);
     closing.arm(cell);
     LOSE_ACK.store(true, Ordering::Release);
-    assert_eq!(
-        owner.submit(&INPUT, write, permit, Direction::WriteMemory, Fast),
-        Ok(Outcome::Pending)
-    );
+    let acknowledgement = owner
+        .submit(&INPUT, write, permit, Direction::WriteMemory)
+        .unwrap();
+    assert_eq!(acknowledgement, Some(false));
     HOLD.store(true, Ordering::Release);
-    assert_eq!(owner.original(), Ok(Some(write)));
-    assert_eq!(owner.bus_master_enabled(), Ok(true));
-    assert!(owner.advance(read, Fast).is_err());
+    assert_eq!(owner.original(), Some(write));
+    assert_eq!(owner.hardware.as_mut().unwrap().0.enabled(), Ok(true));
+    assert!(owner.advance(read).is_err());
     assert_eq!(
         OTHER.prepare(
             dma_physical,
             ByteOffset::new(24).range(ByteLength::new(4)).unwrap(),
-            owner.access_request(Rights::READ),
+            GATE.access_request(Rights::READ),
             Fast,
         ),
         Err(Error::Shut)
@@ -640,8 +775,8 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert_eq!(OTHER.observe(), Ok(None));
     permit.release().unwrap();
     let sweep = revoke.revoke().unwrap();
-    admin.shut().unwrap();
-    assert!(admin.detach().is_err());
+    GATE.shut().unwrap();
+    assert!(owner.detach().is_err());
     assert!(CLOSE_BEFORE_ENABLE.acquire(|slot| slot.is_none()).unwrap());
     closing.finish();
     unsafe { flat_funding.finish() };
@@ -653,19 +788,18 @@ pub(super) fn check(boot: &Boot<'_>) {
     );
     let mut cursor = CELL_RETURN.closed_accesses(cell).unwrap();
     let accepted = (0..2).find_map(|_| match cursor.advance(Fast).unwrap() {
-        UseDiscovery::More => None,
-        UseDiscovery::Found(original) => Some(original),
+        grip::Step::More => None,
+        grip::Step::Found(original) => Some(original),
         _ => panic!("original DMA registration"),
     });
     let (consumer, access) = accepted.unwrap();
     assert_eq!(access, write);
-    owner
-        .accept_closed_access(&mut cursor, consumer, access, Fast)
+    Access::accept_closed_access(owner.active.as_ref(), &mut cursor, consumer, access, Fast)
         .unwrap();
     for _ in 0..8 {
-        assert_eq!(owner.advance_revocation(&sweep, Fast), Ok(false));
+        assert_eq!(owner.advance_revocation(&sweep), Ok(false));
     }
-    assert_eq!(owner.original(), Ok(Some(write)));
+    assert_eq!(owner.original(), Some(write));
     let mut material = None;
     assert_eq!(
         unsafe { CELL_RETURN.retire(cell, &mut material, Fast) },
@@ -676,18 +810,16 @@ pub(super) fn check(boot: &Boot<'_>) {
     // real command register, and only RUN clearing can complete its transfer.
     HOLD.store(false, Ordering::Release);
     complete(ticks, || {
-        owner
-            .advance_revocation(&sweep, Fast)
-            .unwrap()
-            .then_some(())
+        owner.advance_revocation(&sweep).unwrap().then_some(())
     });
-    assert_eq!(owner.advance(write, Fast), Ok(Outcome::DrainedUncertain));
-    assert_eq!(owner.advance(write, Fast), Ok(Outcome::DrainedUncertain));
-    assert_eq!(owner.bus_master_enabled(), Ok(false));
+    assert_eq!(owner.advance(write), Ok(true));
+    assert_eq!(owner.advance(write), Ok(true));
+    assert_eq!(owner.hardware.as_mut().unwrap().0.enabled(), Ok(false));
+    assert_eq!(acknowledgement, Some(false));
     assert_eq!(COMMANDS.load(Ordering::Relaxed), 3);
     assert!((0..=2).any(|_| match cursor.advance(Fast).unwrap() {
-        UseDiscovery::End => true,
-        UseDiscovery::More => false,
+        grip::Step::End => true,
+        grip::Step::More => false,
         _ => panic!("retired DMA still appears active"),
     }));
     cell_authority::root(supply, &object, dma_physical.pend_id())
@@ -725,9 +857,9 @@ pub(super) fn check(boot: &Boot<'_>) {
     unsafe { funding.finish() };
     assert_eq!(allowance.balance(), Ok(original));
     // Retire the unconsumed result before returning the original controls.
-    assert!(admin.detach().is_err());
-    admin.forget(write).unwrap();
-    let (mut function, driver) = admin.detach().unwrap();
+    assert!(owner.detach().is_err());
+    owner.forget(write).unwrap();
+    let (mut function, mut driver) = owner.detach().unwrap();
     assert_eq!(function.physical(), config.range);
     assert_eq!(function.enabled(), Ok(false));
     assert!(driver.drained());

@@ -27,7 +27,7 @@ pub fn prepare<'a>(
 
 use crate::{
     basis::{
-        cell::{
+        material::{
             CellStorage,
             table::{self, CellPage, TableError},
         },

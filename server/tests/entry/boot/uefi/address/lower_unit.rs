@@ -10,7 +10,7 @@ use core::{
 use guest::LocalStorage;
 use {
     limen_server::{
-        basis::nest::DeckPermit,
+        basis::mapping::DeckPermit,
         utils::sync::treaty::{Supply, TurnMode::Fast},
     },
     metal::{

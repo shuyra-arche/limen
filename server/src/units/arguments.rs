@@ -3,18 +3,16 @@
 use crate::{
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
-        cell::{
-            CellId, CellObject, CellPermit, CellReturn, CellStorage, PreparedCell, Rights,
-            UseReceiver, UseRequest, UseStorage,
-        },
-        nest::{SpanId, ViewId, ViewProgress},
+        cell::CellId,
+        mapping::{SpanId, ViewId, ViewProgress},
+        material::{CellObject, CellPermit, CellReturn, CellStorage, PreparedCell, Rights, grip},
         pend::{
             BranchRevoker, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor,
             RecordDiscovery, RootSupply,
             initial::{Handle, Initial, InitialSpend, Revoker},
         },
     },
-    cross::custody::internal::Custody,
+    custody::internal::Custody,
     utils::{
         allocator::treaty::{
             AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
@@ -32,10 +30,10 @@ pub struct Storage {
     cage: CageStorage,
     object: ObjectSlot<CellObject>,
     exit: CellReturn,
-    uses: UseStorage<1>,
+    uses: grip::Pool<1>,
     slot: MaybeUninit<CellStorage>,
     holding: HoldingSlot<CellPermit>,
-    receiver: UseReceiver,
+    receiver: grip::Palm,
     issue: MaybeUninit<InitialSpend>,
     build: AllocationConstruction,
 }
@@ -45,10 +43,10 @@ impl Storage {
             cage: CageStorage::new(),
             object: ObjectSlot::new(),
             exit: CellReturn::new(),
-            uses: UseStorage::new(),
+            uses: grip::Pool::new(),
             slot: MaybeUninit::uninit(),
             holding: HoldingSlot::new(),
-            receiver: UseReceiver::new(),
+            receiver: grip::Palm::new(),
             issue: MaybeUninit::uninit(),
             build: AllocationConstruction::new(),
         }
@@ -129,7 +127,7 @@ struct Origin {
     object: &'static ObjectSlot<CellObject>,
     exit: &'static CellReturn,
     holding: &'static HoldingSlot<CellPermit>,
-    receiver: &'static UseReceiver,
+    receiver: &'static grip::Palm,
 }
 #[must_use]
 pub struct Candidate {
@@ -177,7 +175,7 @@ impl Candidate {
             ByteOffset::new(origin.range.length().get()),
         )
         .unwrap();
-        let request = UseRequest::for_admitted(
+        let request = grip::Spec::for_admitted(
             custody.deck(),
             custody.qualification().id(),
             Rights::READ_WRITE,
@@ -334,15 +332,15 @@ impl Pages {
     }
 }
 
-use crate::basis::cell::table::CellPage;
+use crate::basis::material::table::CellPage;
 use crate::utils::allocator::treaty::{CellBudget, Plot};
 use metal::memory::mmu::internal::{Translation, TranslationPhase};
 
 #[derive(Debug)]
 pub enum Failure {
     Allocation(crate::utils::allocator::treaty::Error),
-    Nest(crate::basis::nest::Error),
-    Cell(crate::basis::cell::Error),
+    Nest(crate::basis::mapping::Error),
+    Cell(crate::basis::material::Error),
     State,
 }
 
@@ -364,7 +362,7 @@ pub struct Construction {
     object: &'static ObjectSlot<CellObject>,
     exit: &'static CellReturn,
     holding: &'static HoldingSlot<CellPermit>,
-    receiver: &'static UseReceiver,
+    receiver: &'static grip::Palm,
     done: bool,
 }
 impl Storage {
@@ -402,7 +400,7 @@ impl Construction {
     /// exclusive across retries. No other native access to the Plot exists.
     #[inline(never)]
     pub unsafe fn prepare(&mut self, home: &mut Custody<'_, '_>) -> Result<Candidate, Failure> {
-        use crate::basis::nest::Error;
+        use crate::basis::mapping::Error;
         if self.done {
             return Err(Failure::State);
         }

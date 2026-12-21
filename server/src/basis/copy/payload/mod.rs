@@ -10,11 +10,11 @@ pub(in crate::basis) use delivery::PrivateSeal;
 use crate::basis::copy::Publication;
 use crate::{
     basis::{
-        cell::{CellPermit, CellStorage, InitializedCell},
-        flat::{
+        hold::{
             FlatPermit, FlatRetirement, FlatStorage,
             snapshot::{Placement, Snapshot},
         },
+        material::{CellPermit, CellStorage, InitializedCell},
         pend::{PendLocator, PendPool, initial::Handle},
     },
     utils::{
@@ -250,14 +250,14 @@ impl PayloadRef {
     }
 }
 
-impl From<crate::basis::cell::Error> for Error {
-    fn from(error: crate::basis::cell::Error) -> Self {
+impl From<crate::basis::material::Error> for Error {
+    fn from(error: crate::basis::material::Error) -> Self {
         Self::Cell(error)
     }
 }
 
-impl From<crate::basis::flat::Error> for Error {
-    fn from(error: crate::basis::flat::Error) -> Self {
+impl From<crate::basis::hold::Error> for Error {
+    fn from(error: crate::basis::hold::Error) -> Self {
         Self::Flat(error)
     }
 }

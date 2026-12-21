@@ -1,7 +1,7 @@
 //! Recoverable contents restored, accessed, preserved and returned by the native owner.
-#[path = "../../../../basis/flat/native_destination.rs"]
+#[path = "../../../../basis/hold/native_destination.rs"]
 mod flat_home;
-use limen_server::cross::custody::internal::Custody;
+use limen_server::custody::internal::Custody;
 
 use core::{mem::MaybeUninit, num::NonZeroU64};
 use {
@@ -11,20 +11,21 @@ use {
                 CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
                 consent::{ReceiveId, Receiver},
             },
-            cell::{
-                self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-                CellStorage, Rights, UseDiscovery, UseId, UseReceiver, UseStorage,
+            care::{
+                CareControl, CareCopy, CareId, CareMode, CareOutcome, CarePhase, CareReceipt,
+                CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice,
             },
-            flat::{
-                self, CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId,
-                CareRequestState, CareResult, CareSlice, ContentConfirmation, ContentEvidenceIssue,
-                ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement,
-                FlatRight, FlatStorage, HeldAt, Phase, Publication, RECOVERY_ROLE_COUNT,
-                RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotOperation, SlotRequest,
-                SlotResult, SlotStorage,
+            cell::CellId,
+            hold::{
+                self, ContentConfirmation, ContentEvidenceIssue, ContentEvidenceReceiver,
+                ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement, FlatRight, FlatStorage,
+                HeldAt, Phase, Publication, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue,
+                RecoveryReceiver, SlotOperation, SlotRequest, SlotResult, SlotStorage,
                 data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec},
             },
-            nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
+            mapping::{NestReserve, SpanId, ViewId, ViewProgress},
+            material::{self, CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
+            pager::delivery,
             pend::{
                 self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
                 initial::{Handle, Initial, InitialSpend, Revoker},
@@ -87,7 +88,7 @@ static STAGE_RETURN: FlatRetirement = FlatRetirement::new();
 static mut SLOTS: [SlotStorage<1>; 2] = [const { SlotStorage::new() }; 2];
 static mut FLATS: [MaybeUninit<FlatStorage>; 2] = [const { MaybeUninit::uninit() }; 2];
 static mut CONTENT: ContentStorage<2> = ContentStorage::new();
-static mut ACCESSES: [UseStorage<3>; 2] = [const { UseStorage::new() }; 2];
+static mut ACCESSES: [grip::Pool<3>; 2] = [const { grip::Pool::new() }; 2];
 static mut CELLS: [MaybeUninit<CellStorage>; 2] = [const { MaybeUninit::uninit() }; 2];
 static STAGE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
@@ -111,7 +112,7 @@ static RECOVERED_PEER: HoldingSlot<CellPermit> = HoldingSlot::new();
 static RECOVERED_BYTES: HoldingSlot<CellPermit> = HoldingSlot::new();
 static CANDIDATE_MAINTENANCE: CareRequest = CareRequest::new();
 static RESIDENT_MAINTENANCE: CareRequest = CareRequest::new();
-static NATIVE_ACCESS: UseReceiver = UseReceiver::new();
+static NATIVE_ACCESS: grip::Palm = grip::Palm::new();
 static COPY: CareCopy = CareCopy::new();
 static EVIDENCE: [ContentEvidenceIssue; 6] = [const { ContentEvidenceIssue::new() }; 6];
 static PROOFS: [ContentEvidenceReceiver; 6] = [const { ContentEvidenceReceiver::new() }; 6];
@@ -189,10 +190,10 @@ fn confirm(
 struct NativeView {
     span: SpanId,
     mapped_view: ViewId,
-    access: UseId,
+    access: grip::Id,
 }
 
-unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: UseId) -> NativeView {
+unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: grip::Id) -> NativeView {
     let span = owner
         .reserve_span(limen_server::basis::nest::logical_range(range(
             address,
@@ -236,11 +237,11 @@ unsafe fn drain(
     round: CareId,
     view: NativeView,
 ) {
-    let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
-    let next = |cursor: &mut cell::UseCursor| {
+    let mut cursor = round.accesses(flat, held, Fast).unwrap();
+    let next = |cursor: &mut material::grip::Scan| {
         for _ in 0..=3 {
             let result = cursor.advance(Fast);
-            if result != Ok(UseDiscovery::More) {
+            if result != Ok(grip::Step::More) {
                 return result;
             }
         }
@@ -248,7 +249,7 @@ unsafe fn drain(
     };
     assert_eq!(
         next(&mut cursor),
-        Ok(UseDiscovery::Found((
+        Ok(grip::Step::Found((
             view.mapped_view.consumer(),
             view.access
         )))
@@ -258,7 +259,7 @@ unsafe fn drain(
         .locate(owner.id())
         .accept_closed_access(&mut cursor, view.mapped_view.consumer(), view.access, Fast)
         .unwrap();
-    assert_eq!(next(&mut cursor), Ok(UseDiscovery::End));
+    assert_eq!(next(&mut cursor), Ok(grip::Step::End));
     #[cfg(target_arch = "riscv64")]
     let retained = flat.recovery_span() == Ok(Some(view.span));
     #[cfg(not(target_arch = "riscv64"))]
@@ -272,11 +273,11 @@ unsafe fn drain(
         unsafe { finish_unmap(owner, view) };
     }
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
 }
@@ -289,15 +290,12 @@ fn cancel_failed_copy(
     target: &Flat,
     mut write: Maintained,
 ) -> (Maintained, Maintained) {
-    let ids = source
-        .prepare_copy(read, target, write, &COPY, Fast)
-        .unwrap();
+    let ids = COPY.prepare(source, read, target, write, Fast).unwrap();
     assert!(
-        source
-            .accept_copy(target, ids, [write.control, read.control], &COPY, Fast)
+        COPY.accept(source, target, ids, [write.control, read.control], Fast)
             .is_err()
     );
-    source.cancel_copy(target, ids, &COPY, Fast).unwrap();
+    COPY.cancel(source, target, ids, Fast).unwrap();
     assert_eq!(COPY.receipt(ids), Ok(Some(CareOutcome::Cancelled)));
     COPY.acknowledge(ids).unwrap();
     for ((flat, held, round), id) in [
@@ -308,7 +306,7 @@ fn cancel_failed_copy(
     .zip(ids)
     {
         assert_eq!(
-            unsafe { flat.advance_maintenance(held, round, Fast) },
+            unsafe { round.advance(&flat, held, Fast) },
             Ok(CarePhase::Quiescent { after: Some(id) })
         );
     }
@@ -317,22 +315,19 @@ fn cancel_failed_copy(
     (read, write)
 }
 
-unsafe fn copy(source: &Flat, read: Maintained, target: &Flat, write: Maintained) -> [UseId; 2] {
+unsafe fn copy(source: &Flat, read: Maintained, target: &Flat, write: Maintained) -> [grip::Id; 2] {
     #[cfg(target_arch = "riscv64")]
     let (read, write) = cancel_failed_copy(source, read, target, write);
-    let ids = source
-        .prepare_copy(read, target, write, &COPY, Fast)
-        .unwrap();
-    source
-        .accept_copy(target, ids, [read.control, write.control], &COPY, Fast)
+    let ids = COPY.prepare(source, read, target, write, Fast).unwrap();
+    COPY.accept(source, target, ids, [read.control, write.control], Fast)
         .unwrap();
     unsafe { COPY.copy(ids) }.unwrap();
-    source.finish_copy(target, ids, &COPY, Fast).unwrap();
+    COPY.finish(source, target, ids, Fast).unwrap();
     assert_eq!(COPY.receipt(ids), Ok(Some(CareOutcome::Completed)));
     COPY.acknowledge(ids).unwrap();
     for ((flat, part), id) in [(source, read), (target, write)].into_iter().zip(ids) {
         assert_eq!(
-            unsafe { flat.advance_maintenance(part.held, part.round, Fast) },
+            unsafe { part.round.advance(&flat, part.held, Fast) },
             Ok(CarePhase::Quiescent { after: Some(id) })
         );
     }
@@ -477,10 +472,10 @@ unsafe fn initialize_slots() -> (
 
 struct Stage {
     flat_home: CageOwner,
-    flat_position: &'static ObjectSlot<flat::FlatObject<()>>,
-    publication: Published<flat::FlatObject<()>>,
+    flat_position: &'static ObjectSlot<hold::FlatObject<()>>,
+    publication: Published<hold::FlatObject<()>>,
     flat: Flat,
-    delete: flat::FlatDelete,
+    delete: hold::FlatDelete,
     home: CageOwner,
     cell: CellId,
     allocation: AllocationId,
@@ -563,7 +558,7 @@ unsafe fn prepare_stage(
     flat_authority::root(flat_supply, &publication, stage_hold.pend_id())
         .reclaim(Fast)
         .unwrap();
-    let request = cell::UseRequest::for_admitted(
+    let request = material::grip::Spec::for_admitted(
         owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
@@ -589,21 +584,21 @@ unsafe fn prepare_stage(
             .unwrap()
             .0
     });
-    let stage_request = stage
-        .prepare_maintenance(
+    let stage_request = STAGE_MAINTENANCE
+        .prepare(
+            &stage,
             stage_held,
             CareMode::ReadWrite,
             stage_current,
             stage_successor.reference(),
-            &STAGE_MAINTENANCE,
             Fast,
         )
         .unwrap();
-    stage
-        .accept_maintenance(stage_held, stage_request, stage_successor, Fast)
+    stage_request
+        .accept(&stage, stage_held, stage_successor, Fast)
         .unwrap();
-    let stage_round = stage
-        .begin_maintenance(stage_held, stage_request, stage_current, Fast)
+    let stage_round = stage_request
+        .begin(&stage, stage_held, stage_current, Fast)
         .unwrap();
     unsafe { drain(owner, &stage, stage_held, stage_round, stage_view) };
     stage_physical.release().unwrap();
@@ -647,8 +642,8 @@ unsafe fn prepare_stage(
 struct Recovery {
     home: CageOwner,
     flat: Flat,
-    delete: flat::FlatDelete,
-    recipients: [Receiver<FlatId, flat::RecoveryPermit>; ROLES],
+    delete: hold::FlatDelete,
+    recipients: [Receiver<FlatId, hold::RecoveryPermit>; ROLES],
     receipts: [ReceiveId; RECOVERY_ROLE_COUNT],
     roles: [RecoveryHolding; ROLES],
 }
@@ -657,14 +652,14 @@ struct Recovery {
 fn publish_recovery(
     recovery_slot: &'static FlatStorage,
     recovery_pages: PageCount,
-    supply: &'static PendPool<flat::RecoveryPermit>,
+    supply: &'static PendPool<hold::RecoveryPermit>,
 ) -> Recovery {
     let granule = PageSize::new(PAGE).unwrap();
     static RECOVERY_HOME: limen_server::basis::cage::CageStorage =
         limen_server::basis::cage::CageStorage::new();
     static mut ROOTS: limen_server::basis::cage::ObjectRoots<{ RECOVERY_ROLE_COUNT + 4 }> =
         limen_server::basis::cage::ObjectRoots::new();
-    static OBJECT: limen_server::basis::cage::ObjectSlot<flat::RecoverableObject> =
+    static OBJECT: limen_server::basis::cage::ObjectSlot<hold::RecoverableObject> =
         limen_server::basis::cage::ObjectSlot::with_roots(unsafe { &mut *(&raw mut ROOTS) });
     let home = RECOVERY_HOME.create().unwrap();
     let pending = recovery_slot
@@ -725,14 +720,14 @@ fn publish_recovery(
 #[inline(never)]
 pub(crate) unsafe fn check(
     owner: &mut Custody<'_, '_>,
-    nest: &'static limen_server::basis::nest::NestStorage,
-    pager: pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+    nest: &'static limen_server::basis::mapping::NestStorage,
+    pager: pend::HoldingAccess<limen_server::basis::mapping::DeckPermit>,
     #[cfg(target_arch = "riscv64")] observer: pend::HoldingAccess<
-        limen_server::basis::nest::DeckPermit,
+        limen_server::basis::mapping::DeckPermit,
     >,
     #[cfg(target_arch = "riscv64")] peer: (
-        limen_server::basis::nest::DeckId,
-        pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
+        limen_server::basis::mapping::DeckId,
+        pend::HoldingAccess<limen_server::basis::mapping::DeckPermit>,
     ),
     allowance: &Allowance,
     physical: PhysicalRange,
@@ -744,7 +739,7 @@ pub(crate) unsafe fn check(
     supply: &'static PendPool<CellPermit>,
     flat_supply: &'static PendPool<FlatPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-    deck_supply: &'static PendPool<limen_server::basis::nest::DeckPermit>,
+    deck_supply: &'static PendPool<limen_server::basis::mapping::DeckPermit>,
     delivery_supplies: (
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
@@ -755,7 +750,7 @@ pub(crate) unsafe fn check(
     let before = allowance.balance().unwrap();
     let funding = unsafe { issue_supply::fund(allowance, issue_material, mapped) };
     recovery_source::closures(owner, address, funding.recovery, reserve_supply);
-    use limen_server::basis::nest::Error as NestError;
+    use limen_server::basis::mapping::Error as NestError;
     static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     let domain = range(address, address + 2 * PAGE);
     let (reserve, _) = owner
@@ -829,7 +824,7 @@ pub(crate) unsafe fn check(
         candidate_hold,
         history,
     ] = roles;
-    let control = flat.recovery_maintenance_control(current, Fast).unwrap();
+    let control = limen_server::basis::care::CareControl::resident(&flat, current, Fast).unwrap();
     assert!(
         flat.recovery_window(source_range, select, source, Fast)
             .is_err()
@@ -944,7 +939,7 @@ pub(crate) unsafe fn check(
                 &select,
                 grants.primary,
                 bytes,
-                cell::UseRequest::for_admitted(
+                material::grip::Spec::for_admitted(
                     owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
@@ -980,7 +975,7 @@ pub(crate) unsafe fn check(
                 Rights::READ,
                 Fast
             ),
-            Err(NestError::Flat(flat::Error::Scope))
+            Err(NestError::Flat(hold::Error::Scope))
         );
         let bound = owner
             .reserve_recoverable_span(
@@ -1000,7 +995,7 @@ pub(crate) unsafe fn check(
                 Rights::READ,
                 Fast
             ),
-            Err(NestError::Flat(flat::Error::Capacity))
+            Err(NestError::Flat(hold::Error::Capacity))
         );
         if let Some(prior) = old_source {
             assert_ne!(prior, bound);
@@ -1061,7 +1056,9 @@ pub(crate) unsafe fn check(
                         Fast,
                     )
                 },
-                Err(limen_server::basis::nest::Error::Flat(flat::Error::Scope))
+                Err(limen_server::basis::mapping::Error::Flat(
+                    hold::Error::Scope
+                ))
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
             assert_eq!(
@@ -1178,7 +1175,7 @@ pub(crate) unsafe fn check(
                     &select,
                     grants.primary,
                     bytes,
-                    cell::UseRequest::for_admitted(
+                    material::grip::Spec::for_admitted(
                         owner.deck(),
                         owner.qualification().id(),
                         Rights::READ_WRITE,
@@ -1196,8 +1193,8 @@ pub(crate) unsafe fn check(
                     Fast,
                 )
                 .unwrap();
-            use limen_server::basis::nest::{RecoveryAddress, RecoveryDecision, RecoveryInput};
-            static ACTIVE: UseReceiver = UseReceiver::new();
+            use limen_server::basis::pager::{RecoveryAddress, RecoveryDecision, RecoveryInput};
+            static ACTIVE: grip::Palm = grip::Palm::new();
             let terms = RecoveryAddress {
                 deck: owner.deck(),
                 span: bound,
@@ -1215,7 +1212,7 @@ pub(crate) unsafe fn check(
                     &select,
                     grants.primary,
                     bytes,
-                    cell::UseRequest::for_admitted(
+                    material::grip::Spec::for_admitted(
                         terms.deck,
                         owner.qualification().id(),
                         Rights::READ,
@@ -1301,7 +1298,7 @@ pub(crate) unsafe fn check(
             assert_eq!(flat.recovery_span(), Ok(None));
             assert_eq!(
                 owner.nest().observe_span(bound).unwrap().phase,
-                limen_server::basis::nest::SpanPhase::Open
+                limen_server::basis::mapping::SpanPhase::Open
             );
             assert_eq!(
                 unsafe {
@@ -1332,7 +1329,9 @@ pub(crate) unsafe fn check(
                         Fast,
                     )
                 },
-                Err(limen_server::basis::nest::Error::Flat(flat::Error::Pend(_)))
+                Err(limen_server::basis::mapping::Error::Flat(
+                    hold::Error::Pend(_)
+                ))
             ));
             assert_eq!(
                 owner.nest().locate(owner.id()).memo_at(
@@ -1349,19 +1348,14 @@ pub(crate) unsafe fn check(
             // ordinary mapping and maintenance path with that independent Cell grant.
             unsafe { map(owner, resident_address, next) }
         };
-        let residency = flat
-            .prepare_resident_maintenance(
-                held,
-                &current,
-                settlement_maintain.reference(),
-                &RESIDENT_MAINTENANCE,
-                Fast,
-            )
+        let residency = RESIDENT_MAINTENANCE
+            .prepare_resident(&flat, held, &current, settlement_maintain.reference(), Fast)
             .unwrap();
-        flat.accept_resident_maintenance(held, residency, &settlement_maintain, Fast)
+        residency
+            .accept_resident(&flat, held, &settlement_maintain, Fast)
             .unwrap();
-        let resident_round = flat
-            .begin_resident_maintenance(held, residency, &current, Fast)
+        let resident_round = residency
+            .begin_resident(&flat, held, &current, Fast)
             .unwrap();
         #[cfg(target_arch = "riscv64")]
         if let Some(active) = eviction.as_ref() {
@@ -1452,7 +1446,7 @@ pub(crate) unsafe fn check(
             recipients[0].acknowledge(receipts[0]).unwrap();
             assert_eq!(
                 flat.inspect_content(&authority, preserve.decision, Fast),
-                Err(flat::Error::Pend(pend::Error::Receiver))
+                Err(hold::Error::Pend(pend::Error::Receiver))
             );
         }
         let preserved_decision = flat
@@ -1480,12 +1474,12 @@ pub(crate) unsafe fn check(
         maintenance: stage_round,
         after: backing.after,
     };
-    stage
-        .open_maintained(
+    stage_request
+        .open(
+            &stage,
             stage_held,
             stage_round,
             stage_boundary.after,
-            stage_request,
             stage_current,
             Fast,
         )
@@ -1504,7 +1498,7 @@ pub(crate) unsafe fn check(
         .reclaim(Fast)
         .unwrap();
     let request =
-        cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
+        material::grip::Spec::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
     let (stage_physical, _) = stage_object
         .issue_access(RootSupply::new(supply, &STAGE_NATIVE), bytes, request, Fast)
         .unwrap();
@@ -1517,7 +1511,7 @@ pub(crate) unsafe fn check(
     flat.begin_delete(delete, Fast).unwrap();
     assert_eq!(
         flat.advance_retirement(delete, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     assert_eq!(flat.phase(), Ok(Phase::Retired));
     delete
@@ -1552,7 +1546,7 @@ pub(crate) unsafe fn check(
     stage.begin_delete(stage_delete, Fast).unwrap();
     assert_eq!(
         stage.advance_retirement(stage_delete, Fast),
-        Ok(flat::RetirementProgress::OriginalReturn(stage_cell))
+        Ok(hold::RetirementProgress::OriginalReturn(stage_cell))
     );
     assert_eq!(stage_delete.receiver().observe(), Ok(None));
     unsafe {
@@ -1565,7 +1559,7 @@ pub(crate) unsafe fn check(
     };
     assert_eq!(
         stage.advance_retirement(stage_delete, Fast),
-        Ok(flat::RetirementProgress::Retired)
+        Ok(hold::RetirementProgress::Retired)
     );
     stage_delete
         .acknowledge(stage_delete.receipt().unwrap().unwrap(), Fast)

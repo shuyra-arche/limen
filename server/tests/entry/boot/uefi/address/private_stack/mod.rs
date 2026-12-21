@@ -8,14 +8,11 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, ObjectSlot, Published},
-            cell::{
-                CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
-                UseStorage,
-            },
-            nest::{NestStorage, ViewId, ViewPhase, ViewProgress},
+            mapping::{NestStorage, ViewId, ViewPhase, ViewProgress},
+            material::{CellObject, CellPermit, CellReturn, CellStorage, Rights, grip},
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
-        cross::custody::internal::Custody,
+        custody::internal::Custody,
         utils::{
             allocator::treaty::{AllocationConstruction, Allowance},
             sync::treaty::TurnMode::Fast,
@@ -47,14 +44,14 @@ mod ordinary_ram;
 pub(super) use execution::run;
 
 static mut RECORDS: pend::Storage<CellPermit> = pend::Storage::new();
-static mut USES: UseStorage<1> = UseStorage::new();
+static mut USES: grip::Pool<1> = grip::Pool::new();
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static RETURN: CellReturn = CellReturn::new();
 static SPEND: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static HOLDING: HoldingSlot<CellPermit> = HoldingSlot::new();
-static ACCESS: UseReceiver = UseReceiver::new();
+static ACCESS: grip::Palm = grip::Palm::new();
 
 pub(super) struct Mapping {
     view: ViewId,
@@ -103,7 +100,7 @@ pub(super) fn map(
     assert_eq!(payload, span(STACK, STACK + BYTES));
     assert_eq!(
         custody.missing_table(reserved, InternalAddress::new(GUARD), Fast),
-        Err(limen_server::basis::nest::Error::Scope)
+        Err(limen_server::basis::mapping::Error::Scope)
     );
     assert_eq!(custody.missing_table(reserved, address, Fast), Ok(Some(2)));
     let nodes = [0, 1, 2].map(|level| unsafe {
@@ -163,7 +160,7 @@ pub(super) fn map(
         )
     };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(BYTES)).unwrap();
-    let request = UseRequest::for_admitted(
+    let request = grip::Spec::for_admitted(
         custody.deck(),
         custody.qualification().id(),
         Rights::READ_WRITE,

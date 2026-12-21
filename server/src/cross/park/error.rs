@@ -4,7 +4,7 @@ use {
     crate::{
         basis::{
             cage::Error as CageError,
-            flat, nest, pend, room,
+            hold, mapping, pend, room,
             sign::{GrantError, TickError},
             unit,
         },
@@ -31,8 +31,8 @@ pub enum Error {
     Source(crate::cross::holding::SourceError),
     Cage(CageError),
     Copy(crate::basis::copy::Error),
-    Nest(nest::Error),
-    Flat(flat::Error),
+    Nest(mapping::Error),
+    Flat(hold::Error),
     Budget,
 }
 
@@ -102,18 +102,18 @@ impl From<CageError> for Error {
     }
 }
 
-impl From<nest::Error> for Error {
-    fn from(error: nest::Error) -> Self {
+impl From<mapping::Error> for Error {
+    fn from(error: mapping::Error) -> Self {
         Self::Nest(error)
     }
 }
 
-impl From<flat::Error> for Error {
-    fn from(error: flat::Error) -> Self {
+impl From<hold::Error> for Error {
+    fn from(error: hold::Error) -> Self {
         match error {
-            flat::Error::Acquire(error) => error.into(),
-            flat::Error::Capacity => Self::Capacity,
-            flat::Error::Gone => Self::Gone,
+            hold::Error::Acquire(error) => error.into(),
+            hold::Error::Capacity => Self::Capacity,
+            hold::Error::Gone => Self::Gone,
             other => Self::Flat(other),
         }
     }

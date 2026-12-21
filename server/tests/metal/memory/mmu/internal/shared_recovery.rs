@@ -2,11 +2,9 @@
 use super::*;
 use limen_server::basis::{
     cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-    cell::{CellObject, CellPermit, CellReturn, UseRequest},
-    nest::{
-        self, DeckPermit, NestReserve, NestStorage, RecoveryAddress, RecoveryDecision,
-        RecoveryInput,
-    },
+    mapping::{self, DeckPermit, NestReserve, NestStorage},
+    material::{CellObject, CellPermit, CellReturn, grip},
+    pager::{RecoveryAddress, RecoveryDecision, RecoveryInput},
 };
 
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
@@ -23,8 +21,8 @@ struct Resident {
     cell: CellId,
     allocation: AllocationId,
     publication: Publication,
-    decision: flat::Decision,
-    backing_after: UseId,
+    decision: hold::Decision,
+    backing_after: grip::Id,
 }
 
 #[inline(never)]
@@ -32,15 +30,15 @@ pub(super) unsafe fn check(
     nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
-    #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
+    #[cfg(target_arch = "riscv64")] peer: (mapping::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
-    window: &flat::RecoveryWindow,
+    window: &hold::RecoveryWindow,
     fill: &recovery_fill::Fill<'_>,
     release: RecoveryHolding,
     successor: RecoveryHolding,
     address: u64,
     load: &impl Fn(u64) -> u64,
-) -> UseId {
+) -> grip::Id {
     let before = fill.allowance.balance().unwrap();
     let original = unsafe { restore(fill) };
     let backing_after = original.backing_after;
@@ -127,19 +125,17 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
         authority: physical,
         range: fill.bytes,
     };
-    let accesses = fill
-        .stage
-        .prepare_copy(fill.backing, flat, input, &COPY, Fast)
+    let accesses = COPY
+        .prepare(fill.stage, fill.backing, flat, input, Fast)
         .unwrap();
-    fill.stage
-        .accept_copy(
-            flat,
-            accesses,
-            [fill.backing.control, fill.control],
-            &COPY,
-            Fast,
-        )
-        .unwrap();
+    COPY.accept(
+        fill.stage,
+        flat,
+        accesses,
+        [fill.backing.control, fill.control],
+        Fast,
+    )
+    .unwrap();
     physical.release().unwrap();
     let sweep = revoke.revoke().unwrap();
     assert!(
@@ -147,12 +143,10 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
             .reclaim(Fast)
             .is_err()
     );
-    let receiver = flat
-        .maintenance_receiver(held, round, accesses[1], Fast)
-        .unwrap();
+    let receiver = round.receiver(&flat, held, accesses[1], Fast).unwrap();
     assert_eq!(
         receiver.recover(accesses[1], Fast),
-        Err(flat::Error::Acquire(
+        Err(hold::Error::Acquire(
             limen_server::utils::sync::treaty::TurnAcquireError::Busy
         ))
     );
@@ -172,7 +166,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
         (flat, held, round, accesses[1]),
     ] {
         assert_eq!(
-            unsafe { flat.advance_maintenance(held, round, Fast) },
+            unsafe { round.advance(&flat, held, Fast) },
             Ok(CarePhase::Quiescent {
                 after: Some(access)
             })
@@ -228,9 +222,9 @@ unsafe fn exercise(
     nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
-    #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
+    #[cfg(target_arch = "riscv64")] peer: (mapping::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
-    window: &flat::RecoveryWindow,
+    window: &hold::RecoveryWindow,
     fill: &recovery_fill::Fill<'_>,
     original: &Resident,
     address: u64,
@@ -239,8 +233,8 @@ unsafe fn exercise(
     let supply = fill.cell_supply;
     static GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
     static WIDE: HoldingSlot<CellPermit> = HoldingSlot::new();
-    static INPUT: UseReceiver = UseReceiver::new();
-    static OBSERVE: UseReceiver = UseReceiver::new();
+    static INPUT: grip::Palm = grip::Palm::new();
+    static OBSERVE: grip::Palm = grip::Palm::new();
 
     let flat = fill.flat;
     let object = &original.object;
@@ -251,7 +245,7 @@ unsafe fn exercise(
     let bytes = fill.bytes;
     let qualification = owner.qualification().id();
     let deck = owner.deck();
-    let read = UseRequest::for_admitted(deck, qualification, Rights::READ);
+    let read = grip::Spec::for_admitted(deck, qualification, Rights::READ);
     let (grant, _) = object
         .issue_access(RootSupply::new(supply, &GRANT), bytes, read, Fast)
         .unwrap();
@@ -317,7 +311,7 @@ unsafe fn exercise(
     assert_eq!(bound.flat, flat.id());
     assert_eq!(bound.ceiling, Rights::READ_WRITE);
     assert_eq!(flat.recovery_span(), Ok(Some(span)));
-    assert_eq!(locator.recovery_source_at(1), Err(nest::Error::Capacity));
+    assert_eq!(locator.recovery_source_at(1), Err(mapping::Error::Capacity));
     let terms = RecoveryAddress {
         deck,
         span,
@@ -348,12 +342,12 @@ unsafe fn exercise(
     assert_eq!(nest.deck_view(deck), Ok(Some(projected_view)));
     assert_eq!(
         nest.next_deck_view(deck, Some(inline)),
-        Err(nest::Error::Gone)
+        Err(mapping::Error::Gone)
     );
-    assert_eq!(nest.observe_view(inline), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_view(inline), Err(mapping::Error::Gone));
     assert_eq!(
         nest.next_memo_view(projected_view.memo(), Some(inline)),
-        Err(nest::Error::Scope)
+        Err(mapping::Error::Scope)
     );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
@@ -379,9 +373,9 @@ unsafe fn exercise(
     {
         use super::super::super::internal_view as remote;
         static PEER_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
-        static PEER_ACCESS: UseReceiver = UseReceiver::new();
+        static PEER_ACCESS: grip::Palm = grip::Palm::new();
         let (deck, permit) = peer;
-        let read = UseRequest::for_admitted(deck, qualification, Rights::READ);
+        let read = grip::Spec::for_admitted(deck, qualification, Rights::READ);
         let (peer, revoke) = object
             .issue_access(RootSupply::new(supply, &PEER_GRANT), bytes, read, Fast)
             .unwrap();
@@ -405,7 +399,7 @@ unsafe fn exercise(
                 &PEER_ACCESS,
                 permit,
             ),
-            Err(nest::Error::Conflict)
+            Err(mapping::Error::Conflict)
         );
         assert_eq!(
             nest.recovery_decision(attempt),
@@ -418,7 +412,7 @@ unsafe fn exercise(
         assert_eq!(nest.deck_view(deck), Ok(Some(view)));
         assert_eq!(
             nest.next_deck_view(deck, Some(projected_view)),
-            Err(nest::Error::Scope)
+            Err(mapping::Error::Scope)
         );
         let memo = view.memo();
         assert_eq!(nest.next_memo_view(memo, None), Ok(Some(projected_view)));
@@ -440,11 +434,11 @@ unsafe fn exercise(
         remote::advance(view, ViewProgress::Removed);
         assert_eq!(
             nest.next_deck_view(deck, Some(view)),
-            Err(nest::Error::Gone)
+            Err(mapping::Error::Gone)
         );
         assert_eq!(
             nest.next_memo_view(memo, Some(view)),
-            Err(nest::Error::Gone)
+            Err(mapping::Error::Gone)
         );
         assert_eq!(nest.next_memo_view(memo, Some(projected_view)), Ok(None));
         assert_eq!(
@@ -471,14 +465,14 @@ unsafe fn exercise(
                     revision: 1,
                 }
             ),
-            Err(nest::Error::State)
+            Err(mapping::Error::State)
         );
         assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
         nest.acknowledge_recovery(attempt, receipt).unwrap();
     }
 
     // The accepted physical use changes only at native Protect completion.
-    let writable = UseRequest::for_admitted(deck, qualification, Rights::READ_WRITE);
+    let writable = grip::Spec::for_admitted(deck, qualification, Rights::READ_WRITE);
     let (wide, revoke) = object
         .issue_access(RootSupply::new(supply, &WIDE), bytes, writable, Fast)
         .unwrap();
@@ -524,7 +518,7 @@ unsafe fn exercise(
         },
     )
     .unwrap();
-    assert_eq!(nest.recovery_decision(first), Err(nest::Error::Gone));
+    assert_eq!(nest.recovery_decision(first), Err(mapping::Error::Gone));
     let last = nest.request_recovery(terms, pager, Fast).unwrap();
     let current = RecoveryInput {
         access: prepare(&OBSERVE, wide, writable),
@@ -547,13 +541,13 @@ unsafe fn exercise(
     ] {
         assert_eq!(
             unsafe { owner.publish_recovery(last, wrong, &OBSERVE, pager, Fast) },
-            Err(nest::Error::Conflict)
+            Err(mapping::Error::Conflict)
         );
         assert_eq!(nest.recovery_decision(last), Ok(RecoveryDecision::Waiting));
         assert_eq!(OBSERVE.observe(), Ok(Some(current.access)));
         assert_eq!(
             nest.observe_view(projected_view).unwrap().phase(),
-            nest::ViewPhase::Active
+            mapping::ViewPhase::Active
         );
     }
     assert_eq!(
@@ -573,7 +567,7 @@ unsafe fn exercise(
     assert!(!nest.recovery_ready(last, Fast).unwrap());
     assert_eq!(
         nest.observe_view(projected_view).unwrap().phase(),
-        nest::ViewPhase::Removing
+        mapping::ViewPhase::Removing
     );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
@@ -600,7 +594,7 @@ unsafe fn exercise(
                     revision: 3 - revision,
                 }
             ),
-            Err(nest::Error::State)
+            Err(mapping::Error::State)
         );
         for wrong in [
             RecoveryInput {
@@ -630,7 +624,7 @@ unsafe fn exercise(
                         revision
                     },
                 ),
-                Err(nest::Error::State)
+                Err(mapping::Error::State)
             );
             assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
         }
@@ -672,20 +666,21 @@ unsafe fn retire(
     returned.retire(Fast).unwrap();
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
-    let ticket = flat
-        .prepare_resident_maintenance(held, &fill.current, successor.reference(), &REQUEST, Fast)
+    let ticket = REQUEST
+        .prepare_resident(&flat, held, &fill.current, successor.reference(), Fast)
         .unwrap();
-    flat.accept_resident_maintenance(held, ticket, &successor, Fast)
+    ticket
+        .accept_resident(&flat, held, &successor, Fast)
         .unwrap();
-    let round = flat
-        .begin_resident_maintenance(held, ticket, &fill.current, Fast)
+    let round = ticket
+        .begin_resident(&flat, held, &fill.current, Fast)
         .unwrap();
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(&flat, held, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        unsafe { flat.advance_maintenance(held, round, Fast) },
+        unsafe { round.advance(&flat, held, Fast) },
         Ok(CarePhase::Quiescent { after: None })
     );
     let boundary = Boundary {

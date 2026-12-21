@@ -619,16 +619,18 @@ fn preparation_borrows_storage_and_publication_moves_retention_to_the_use() {
         reclaim(pool, holding.pend_id(), TurnMode::Slow),
         Err(Error::References)
     );
+    let stale = accepted.locator();
     change(pool, holding, original, |held| {
-        accepted.locator().unregister(held)
+        accepted.release(held);
+        Ok(())
     })
     .unwrap();
     reclaim(pool, holding.pend_id(), TurnMode::Slow).unwrap();
 
-    // A surviving resource token cannot reach the old Node or a replacement
+    // A surviving locator cannot reach the old Node or a replacement
     // with the same target, slot and local use ordinal.
     let (next, _) = issue(pool, original).unwrap();
-    let stale = accepted.locator();
+
     let mut workspace = TurnWorkspace::<2>::new();
     let mut pins = [None];
     let mut plan = workspace.plan_with_pins(&mut pins);
@@ -637,9 +639,10 @@ fn preparation_borrows_storage_and_publication_moves_retention_to_the_use() {
     change(pool, next, original, |held| {
         let replacement = next.prepare_use(held, target)?.publish(held);
         assert_eq!(stale.registered(held), Err(Error::Protection));
-        assert_eq!(stale.unregister(held), Err(Error::Protection));
+        assert_eq!(stale.check_retirement(held), Err(Error::Protection));
         assert!(replacement.locator().registered(held)?);
-        replacement.locator().unregister(held)
+        replacement.release(held);
+        Ok(())
     })
     .unwrap();
     next.release().unwrap();
@@ -672,11 +675,11 @@ fn same_target_uses_unregister_only_the_original_registration() {
     let first = first_owner.locator();
     let second = second_owner.locator();
     let replacement_owner = change(pool, holding, original, |held| {
-        second.unregister(held)?;
+        second_owner.release(held);
         assert_eq!(first.check_admission(held), Ok(()));
-        assert_eq!(second.unregister(held), Err(Error::Receiver));
+        assert_eq!(second.check_retirement(held), Err(Error::Receiver));
         let replacement = first.prepare_use(held, target)?.publish(held);
-        assert_eq!(second.unregister(held), Err(Error::Receiver));
+        assert_eq!(second.check_retirement(held), Err(Error::Receiver));
         assert_eq!(second.target(held), Ok(None));
         assert_eq!(first.target(held), Ok(Some(target)));
         assert_eq!(replacement.locator().target(held), Ok(Some(target)));
@@ -684,7 +687,7 @@ fn same_target_uses_unregister_only_the_original_registration() {
         Ok(replacement)
     })
     .unwrap();
-    drop(second_owner);
+
     let replacement = replacement_owner.locator();
 
     let sweep = revoker.revoke().unwrap();
@@ -711,13 +714,14 @@ fn same_target_uses_unregister_only_the_original_registration() {
         Err(Error::References)
     );
     change(pool, holding, original, |held| {
-        replacement.unregister(held)?;
+        replacement_owner.release(held);
         assert_eq!(first.check_admission(held), Err(Error::Revoked));
-        assert_eq!(replacement.unregister(held), Err(Error::Receiver));
-        first.unregister(held)
+        assert_eq!(replacement.check_retirement(held), Err(Error::Receiver));
+        first_owner.release(held);
+        Ok(())
     })
     .unwrap();
-    drop((first_owner, replacement_owner));
+
     assert!(matches!(
         sweep.discover(TurnMode::Fast),
         Ok(Discovery::Settled)
@@ -735,7 +739,8 @@ fn same_target_uses_unregister_only_the_original_registration() {
         let current = next.prepare_use(held, target)?.publish(held);
         let locator = current.locator();
         assert_eq!(locator.check_admission(held), Ok(()));
-        locator.unregister(held)
+        current.release(held);
+        Ok(())
     })
     .unwrap();
     next.release().unwrap();
@@ -774,7 +779,7 @@ fn handed_off_child_use_keeps_the_parent_edge_until_exact_unregister() {
         assert!(key != registration);
         assert_eq!(key.target(held)?, Some(target));
         assert_eq!(registration.target(held)?, Some(target));
-        key.unregister(held)?;
+        local.release(held);
         assert_eq!(key.target(held)?, None);
         assert!(
             parent.pend.get(held)?.children().lookup(1)
@@ -817,9 +822,9 @@ fn handed_off_child_use_keeps_the_parent_edge_until_exact_unregister() {
     );
 
     change(pool, child, receiver, |held| {
-        registration.unregister(held)?;
+        owner.release(held);
         assert!(!registration.registered(held)?);
-        assert_eq!(registration.unregister(held), Err(Error::Receiver));
+        assert_eq!(registration.check_retirement(held), Err(Error::Receiver));
         Ok(())
     })
     .unwrap();
@@ -840,9 +845,7 @@ fn handed_off_child_use_keeps_the_parent_edge_until_exact_unregister() {
     let mut workspace = TurnWorkspace::<2>::new();
     let mut pins = [None];
     assert_eq!(
-        owner
-            .locator()
-            .plan_retirement(&mut workspace.plan_with_pins(&mut pins)),
+        registration.plan_retirement(&mut workspace.plan_with_pins(&mut pins)),
         Err(Error::Receiver)
     );
     reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
@@ -889,11 +892,11 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
     );
     let extra = make_use(4);
     let replacement_owner = change(pool, holding, original, |held| {
-        registrations[3].unregister(held)?;
+        last_owner.release(held);
         Ok(registrations[0].prepare_use(held, extra)?.publish(held))
     })
     .unwrap();
-    drop(last_owner);
+
     let replacement = replacement_owner.locator();
     let first = registrations[0];
     assert_eq!(
@@ -916,13 +919,12 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         let mut pins = [const { None }; 1];
         let mut plan = work.plan_with_pins(&mut pins);
         obsolete.plan_retirement(&mut plan).unwrap();
-        plan.acquire(TurnMode::Fast, |held| obsolete.unregister(held))
-            .unwrap()
+        plan.acquire(TurnMode::Fast, |held| first_owner.release(held))
             .unwrap();
     })
     .join()
     .unwrap();
-    drop(first_owner);
+
     assert_eq!(
         change(pool, holding, original, |held| obsolete.check_handoff(held)),
         Ok(false)
@@ -965,13 +967,13 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         Err(Error::References)
     );
     change(pool, holding, original, |held| {
-        for registration in [registrations[1], registrations[2], replacement] {
-            registration.unregister(held)?;
+        for owner in [second_owner, third_owner, replacement_owner] {
+            owner.release(held);
         }
         Ok(())
     })
     .unwrap();
-    drop((second_owner, third_owner, replacement_owner));
+
     reclaim(pool, holding.pend_id(), TurnMode::Slow).unwrap();
     let (new_holding, new_revoker) = issue(pool, original).unwrap();
     new_revoker.revoke().unwrap();
@@ -1168,10 +1170,11 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
     change(pool, parent, original, |held| {
         assert!(candidate.check_handoff(held)?);
         candidate.acknowledge_handoff(held);
-        candidate.unregister(held)
+        independent_owner.release(held);
+        Ok(())
     })
     .unwrap();
-    drop(independent_owner);
+
     assert!(
         pool.test_record(child.pend_id())
             .unwrap()
@@ -1351,8 +1354,9 @@ fn check_group_refuses_a_missing_repeated_reversed_or_spent_prefix_without_an_ed
         assert_eq!(first.target(held), Ok(Some(target(0))));
         assert_eq!(second.target(held), Ok(Some(target(1))));
         assert_eq!(other.target(held), Ok(Some(target(1))));
-        for registration in [first, other, second] {
-            registration.unregister(held).unwrap();
+        let [b, a, c] = owners;
+        for owner in [a, b, c] {
+            owner.release(held);
         }
         // Even a completely drained index cannot reuse an earlier preparation.
         assert_eq!(
@@ -1439,7 +1443,8 @@ fn paired_uses(first_cut: usize) {
     left.release().unwrap();
     right.release().unwrap();
 
-    let check = |expected, retire| {
+    let mut owners = Some(owners);
+    let mut check = |expected, retire| {
         let mut work = TurnWorkspace::<{ 2 * CHAIN_TURNS }>::new();
         let mut pins = [const { None }; 2 * MAX_DEPTH];
         let mut plan = work.plan_with_pins(&mut pins);
@@ -1450,10 +1455,11 @@ fn paired_uses(first_cut: usize) {
             assert_eq!(keys.map(|key| key.check_admission(held)), expected);
             if retire {
                 let [first, second] = keys;
-                first.unregister(held).unwrap();
+                let [a, b] = owners.take().unwrap();
+                a.release(held);
                 assert_eq!(first.target(held), Ok(None));
                 assert_eq!(second.target(held), Ok(Some(target)));
-                second.unregister(held).unwrap();
+                b.release(held);
                 assert_eq!(second.target(held), Ok(None));
             }
         })
@@ -1475,7 +1481,7 @@ fn paired_uses(first_cut: usize) {
         ));
     }
     check([Err(Error::Revoked); 2], true);
-    drop(owners);
+
     for slot in reserved {
         slot.cancel().ok().unwrap();
     }
@@ -1486,4 +1492,147 @@ fn paired_uses(first_cut: usize) {
         .unwrap();
     first.finish();
     second.finish();
+}
+
+#[test]
+fn retained_use_outlives_the_submitter_and_failed_settlement_plan() {
+    use crate::utils::sync::treaty::TurnLock;
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
+    let slot = place();
+    let (holding, revoker) = issue(pool, slot).unwrap();
+    let initial = funding.edges.capacity().unwrap().free;
+    let target = UseTarget::new::<u8>(
+        ptr::from_ref(slot).addr(),
+        Generation::FIRST,
+        0usize,
+        Generation::FIRST,
+    );
+    let record = TurnLock::new(None::<RegisteredUse>);
+    let mut ws = TurnWorkspace::<{ MAX_DEPTH + 5 }>::new();
+    let mut pins = [const { None }; MAX_DEPTH];
+    let mut plan = ws.plan_with_pins(&mut pins);
+    holding.plan(&mut plan).unwrap();
+    plan.insert(&record).unwrap();
+    let key = plan
+        .acquire(TurnMode::Slow, |held| {
+            let owner = holding.prepare_use(held, target).unwrap().publish(held);
+            let key = owner.locator();
+            *held.access(&record).unwrap() = Some(owner);
+            key
+        })
+        .unwrap();
+    let sweep = revoker.revoke().unwrap();
+    holding.release().unwrap();
+    let Discovery::Use(found) = sweep.discover(TurnMode::Slow).unwrap() else {
+        panic!("lost use")
+    };
+    assert!(found == key);
+    let mut plan = ws.plan_with_pins(&mut pins);
+    found.plan_branch(&mut plan).unwrap();
+    plan.insert(&record).unwrap();
+    plan.acquire(TurnMode::Slow, |held| {
+        assert!(held.access(&record).unwrap().as_ref().unwrap().locator() == found);
+        assert_eq!(found.handoff_target(held), Ok(Some(target)));
+        found.acknowledge_handoff(held);
+        // The retirement Turn omitted the pool. The durable owner stays put.
+        assert!(found.check_retirement(held).is_err());
+        assert_eq!(found.target(held), Ok(Some(target)));
+    })
+    .unwrap();
+    assert!(matches!(
+        sweep.discover(TurnMode::Slow),
+        Ok(Discovery::Scanned)
+    ));
+    assert_eq!(
+        reclaim(pool, holding.pend_id(), TurnMode::Slow),
+        Err(Error::References)
+    );
+    assert_eq!(funding.edges.capacity().unwrap().free, initial - 1);
+    let mut plan = ws.plan_with_pins(&mut pins);
+    key.plan_retirement(&mut plan).unwrap();
+    plan.insert(&record).unwrap();
+    plan.acquire(TurnMode::Slow, |held| {
+        key.check_retirement(held).unwrap();
+        let owner = held.access(&record).unwrap().take().unwrap();
+        assert!(owner.locator() == key);
+        owner.release(held);
+        assert_eq!(key.target(held), Ok(None));
+    })
+    .unwrap();
+    assert_eq!(funding.edges.capacity().unwrap().free, initial);
+    assert!(matches!(
+        sweep.discover(TurnMode::Slow),
+        Ok(Discovery::Settled)
+    ));
+    reclaim(pool, holding.pend_id(), TurnMode::Slow).unwrap();
+    funding.finish();
+}
+
+#[test]
+fn retirement_checks_both_pools_before_either_edge_leaves() {
+    use crate::utils::identity::treaty::Slot as IdentitySlot;
+    local::supply::<12>();
+    let left = fund_pend_pool::<u8>();
+    let right = fund_pend_pool::<u8>();
+    let pools = [left.supply, right.supply];
+    let slots = [place(), place()];
+    let grants = [0, 1].map(|i| issue(pools[i], slots[i]).unwrap());
+    let targets = [0, 1].map(|i| {
+        UseTarget::new::<u8>(
+            ptr::from_ref(slots[i]).addr(),
+            Generation::FIRST,
+            IdentitySlot::new(i).unwrap(),
+            Generation::FIRST,
+        )
+    });
+    let owners = [0, 1].map(|i| {
+        change(pools[i], grants[i].0, slots[i], |held| {
+            Ok(grants[i].0.prepare_use(held, targets[i])?.publish(held))
+        })
+        .unwrap()
+    });
+    let keys = owners.each_ref().map(RegisteredUse::locator);
+    for (_, revoker) in &grants {
+        revoker.revoke().unwrap();
+    }
+    let mut work = TurnWorkspace::<4>::new();
+    let mut pins = [const { None }; 2];
+    let mut plan = work.plan_with_pins(&mut pins);
+    keys[0].plan_retirement(&mut plan).unwrap();
+    keys[1].plan_branch(&mut plan).unwrap();
+    plan.acquire(TurnMode::Slow, |held| {
+        assert_eq!(keys[0].retirement_target(held), Ok(Some(targets[0])));
+        assert!(matches!(
+            keys[1].retirement_target(held),
+            Err(Error::Pool(_))
+        ));
+        for i in 0..2 {
+            assert_eq!(keys[i].target(held), Ok(Some(targets[i])));
+        }
+    })
+    .unwrap();
+    let mut plan = work.plan_with_pins(&mut pins);
+    for key in keys {
+        key.plan_retirement(&mut plan).unwrap();
+    }
+    plan.acquire(TurnMode::Slow, |held| {
+        for i in 0..2 {
+            assert_eq!(keys[i].retirement_target(held), Ok(Some(targets[i])));
+        }
+        for owner in owners {
+            owner.release(held);
+        }
+        for key in keys {
+            assert_eq!(key.target(held), Ok(None));
+        }
+    })
+    .unwrap();
+    for (pool, (grant, _)) in pools.into_iter().zip(grants) {
+        grant.release().unwrap();
+        reclaim(pool, grant.pend_id(), TurnMode::Slow).unwrap();
+    }
+    left.finish();
+    right.finish();
 }

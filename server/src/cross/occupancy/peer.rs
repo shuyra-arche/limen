@@ -4,13 +4,11 @@ use super::{Error, entry::OrdinaryEntry, prepared};
 use {
     crate::{
         basis::{
-            cell::table::CellPage,
+            material::table::CellPage,
             room::{Occupancy, Room},
         },
-        cross::{
-            continuation::{UnitPool, with_unit_room},
-            custody::internal::{Binding, Custody},
-        },
+        cross::continuation::{UnitPool, with_unit_room},
+        custody::internal::{Binding, Custody},
         utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{
@@ -135,7 +133,7 @@ unsafe fn prepare_over<'local, 'scope>(
         prepared::original(unit_records, candidate.unit(), target)?;
         let installation = match kernel {
             Predecessor::Usage(usage) => {
-                unsafe { peer.bind_over(usage) }.map_err(crate::basis::nest::Error::Switch)?
+                unsafe { peer.bind_over(usage) }.map_err(crate::basis::mapping::Error::Switch)?
             }
             Predecessor::Owned(custody, home) => {
                 unsafe { custody.claim_successor(held, home, target, peer) }?

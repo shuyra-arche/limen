@@ -86,6 +86,20 @@ impl RegisteredUse {
     pub(crate) fn locator(&self) -> Registration {
         self.0
     }
+
+    /// Under the same Turn, after all distinct targets and pools passed.
+    pub(crate) fn release(self, held: &mut TurnAccess<'_>) {
+        let key = self.0;
+        key.branch
+            .check_edge_supply(held, 0)
+            .expect("planned edge pool");
+        let mut node = key.branch.get(held).expect("checked branch");
+        let removed = node
+            .uses()
+            .remove(key.ordinal)
+            .expect("checked original use");
+        removed.release(held);
+    }
 }
 
 impl PreparedUse {
@@ -212,17 +226,34 @@ impl Registration {
         self.branch.prepare_use(held, target)
     }
 
-    pub(crate) fn unregister(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    /// Check the original pool before a group gives up any of its owners.
+    /// Retirement needs no free slots and remains possible after revocation.
+    pub(crate) fn retirement_target(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Option<UseTarget>, Error> {
         self.branch.check_edge_supply(held, 0)?;
-        let mut record = self.branch.get(held)?;
-        let removed = record.uses().remove(self.ordinal).ok_or(Error::Receiver)?;
-        removed.release(held);
+        self.target(held)
+    }
+
+    pub(crate) fn check_retirement(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.retirement_target(held)?.ok_or(Error::Receiver)?;
         Ok(())
     }
 
     /// Exact retained registration, also checked by the original Cross effect owner.
     pub(crate) fn registered(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         Ok(self.target(held)?.is_some())
+    }
+
+    /// A consumer lookup can race settlement. Only the original branch
+    /// can tell a missing live target from an already returned use.
+    pub(in crate::basis) fn handoff_pending(self, mode: TurnMode) -> Result<bool, Error> {
+        let mut space = TurnWorkspace::<1>::new();
+        let mut pins = [None];
+        let mut plan = space.plan_with_pins(&mut pins);
+        self.plan_branch(&mut plan)?;
+        plan.acquire(mode, |held| self.check_handoff(held))?
     }
 
     /// Check in a joint Turn before asking the exact resource to take over.

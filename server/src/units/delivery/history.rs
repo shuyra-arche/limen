@@ -138,9 +138,16 @@ impl<const H: usize> Directory<H> {
         slot: usize,
         registration: Registration,
     ) -> Result<(), crate::basis::pend::Error> {
-        registration.unregister(held)?;
+        registration.check_retirement(held)?;
         let entry = &mut held.access(&self.0).unwrap().entries[slot];
-        entry.state = None;
+        if entry
+            .state
+            .as_ref()
+            .is_none_or(|r| r.registration.locator() != registration)
+        {
+            return Err(pend::Error::Receiver);
+        }
+        entry.state.take().unwrap().registration.release(held);
         Ok(())
     }
     /// The sole delivery root cannot derive. Sharing and transferring it
