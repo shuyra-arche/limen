@@ -33,7 +33,7 @@ Check the assertions in the linked routine as well.
 | H20 | [`history_rebuilds_both_scopes_without_a_live_slot_or_cell`](../../server/tests/basis/hold/conversion.rs#L95) | `basis/hold/conversion` |
 | H21 | [`replays_only_the_original_result_published_before_failed_discovery`](../../server/tests/basis/hold/conversion.rs#L58) | `basis/hold/conversion` |
 | H22 | [`exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner`](../../server/tests/basis/hold/recoverable.rs#L8) | `basis/hold/recoverable` |
-| H23 | [`a_short_original_root_preserves_the_entire_private_group`](../../server/tests/basis/hold/recoverable.rs#L408) | `basis/hold/recoverable` |
+| H23 | [`a_short_original_root_preserves_the_entire_private_group`](../../server/tests/basis/hold/recoverable.rs#L420) | `basis/hold/recoverable` |
 | H24 | [`decisions_preserve_original_boundaries_and_history_across_reuse`](../../server/tests/basis/hold/content.rs#L400) | `basis/hold/content` |
 | H25 | [`candidate_starts_closed_and_original_withdrawal_refunds_its_real_page`](../../server/tests/basis/hold/recoverable_integration.rs#L93) | `basis/hold/recoverable_integration` |
 | H26 | [`losing_all_content_history_authority_keeps_the_original_flat_shutting`](../../server/tests/basis/hold/recoverable_integration.rs#L98) | `basis/hold/recoverable_integration` |
@@ -86,6 +86,7 @@ Check the assertions in the linked routine as well.
 | H73 | [`the_same_pool_retains_ended_records_for_inspect_grants`](../../server/tests/basis/unit/record.rs#L280) | `basis/unit/record` |
 | H74 | [`closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation`](../../server/tests/basis/copy/mod.rs#L544) | `basis/copy` |
 | H75 | [`control_publication_is_unique_and_original_roots_retire_after_shut`](../../server/tests/basis/ordinary_ram/control_publication.rs#L13) | `basis/ordinary_ram/control_publication` |
+| H76 | [`consent_checks_the_proposed_flat_and_extent_before_first_publication`](../../server/tests/basis/hold/recoverable.rs#L495) | `basis/hold/recoverable` |
 
 ## RV64 guest
 

@@ -1,6 +1,6 @@
 //! Trusted Recoverable Flat first publication and exact independently held roles.
 
-use limen_treaty::model::PageRange;
+use limen_treaty::model::{PageOffset, PageRange};
 
 use super::super::{
     Error, Flat, FlatId, HeldAt, Phase, State, TurnAccess, TurnMode, TurnWorkspace,
@@ -32,24 +32,15 @@ pub enum RecoveryRole {
     Delete,
 }
 
-pub(super) const ROLES: [RecoveryRole; RECOVERY_ROLE_COUNT] = [
-    RecoveryRole::ContentAuthority { discard: false },
-    RecoveryRole::RecoverySource,
-    RecoveryRole::CurrentMaintain,
-    RecoveryRole::CurrentRelease,
-    RecoveryRole::SettlementMaintain,
-    RecoveryRole::SettlementRelease,
-    RecoveryRole::Select,
-    RecoveryRole::CandidateHold,
-    RecoveryRole::ContentHistory,
-    RecoveryRole::Delete,
-];
-
+/// The receiver compares these terms before the Flat exists. Competing
+/// proposals can name the same upcoming Flat with different page counts.
+/// Every founding grant starts at page zero. A narrower recovery window
+/// is selected later and keeps its own two bounds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryPermit {
-    pub(super) flat: FlatId,
-    pub(super) extent: PageRange,
-    pub(super) role: RecoveryRole,
+    flat: FlatId,
+    end: PageOffset,
+    role: RecoveryRole,
 }
 
 impl RecoveryPermit {
@@ -58,7 +49,7 @@ impl RecoveryPermit {
     }
 
     pub(super) fn role_in(self, flat: FlatId, range: PageRange) -> Result<RecoveryRole, Error> {
-        if self.flat != flat || !self.extent.covers(range) {
+        if self.flat != flat || range.end() > self.end {
             return Err(Error::Scope);
         }
         Ok(self.role)
@@ -159,6 +150,14 @@ impl Flat {
         self.layout.extent().expect("published nonempty Flat")
     }
 
+    pub(super) fn recovery_permit(&self, role: RecoveryRole) -> RecoveryPermit {
+        RecoveryPermit {
+            flat: self.id,
+            end: self.recovery_extent().end(),
+            role,
+        }
+    }
+
     /// Resolve the actual instance's recorded issue. Callers must never
     /// substitute an IssueId supplied by a request or by a claimed role.
     pub(in crate::basis) fn recovery_issue_locked(
@@ -188,20 +187,10 @@ impl Flat {
         range: PageRange,
     ) -> Result<IssueId, Error> {
         let issue = self.recovery_issue_locked(held)?;
-        let extent = self.recovery_extent();
-        if !extent.covers(range) {
+        if !self.layout.covers(range) {
             return Err(Error::Scope);
         }
-        authority.validate_permit(
-            held,
-            issue,
-            self.id,
-            RecoveryPermit {
-                flat: self.id,
-                extent,
-                role,
-            },
-        )?;
+        authority.validate_permit(held, issue, self.id, self.recovery_permit(role))?;
         Ok(issue)
     }
 

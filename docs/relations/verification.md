@@ -2,6 +2,22 @@
 
 [Method](README.md) · [Operation checks](operations.md) · [Test index](witnesses.md) · [Measured layouts](layouts.csv)
 
+## First publication of a Recoverable Flat
+
+[H76](../../server/tests/basis/hold/recoverable.rs#L495) checks proposed terms before publication.
+The same 23 focused tests passed on [b6331102](https://github.com/shuyra-arche/limen/tree/b633110294a5f7673ed29a50db70cf92709ab41c)
+with the new test and after omitting the constant zero lower bound.
+See [the owner of each recovery decision](memory.md#why-recovery-keeps-separate-records).
+
+Using the [RV64 release measurement](#storage-and-single-frames), one
+`RecoveryPermit` went from 40 to 32 bytes and the ten-grant issuer
+`Batch` from 416 to 336. Both builds emitted 2,226 stack frames.
+Of 2,225 matched by name, three changed. `Flat::release_content` grew
+from 912 to 928 bytes. `RecoveryRole::check` fell from 96 to 80 and
+`Flat::check_recovery_reference_locked` from 224 to 208. The largest
+individual frame remained 11,360 bytes in `Flat::merge`. These measurements
+leave the configured capacities and stack budgets unchanged.
+
 ## Original requests and settlement
 
 Compare [261f0184](https://github.com/shuyra-arche/limen/tree/261f0184b0511ac87c013317667cee35f40b813b)

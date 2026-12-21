@@ -213,11 +213,23 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         // or Slot, yet its permissions remain restricted to the original
         // window. None of these recipients may exercise DELETE.
         let outside = PageRange::new(PageOffset::new(1), PageOffset::new(3)).unwrap();
+        let roles = [
+            RecoveryRole::ContentAuthority { discard: false },
+            RecoveryRole::RecoverySource,
+            RecoveryRole::CurrentMaintain,
+            RecoveryRole::CurrentRelease,
+            RecoveryRole::SettlementMaintain,
+            RecoveryRole::SettlementRelease,
+            RecoveryRole::Select,
+            RecoveryRole::CandidateHold,
+            RecoveryRole::ContentHistory,
+            RecoveryRole::Delete,
+        ];
         for (i, receiver) in participants.iter().enumerate() {
             let (holder, _) = receiver.read(receipts[i]).unwrap().unwrap();
             let actual = offer.terms(i).unwrap().1.role();
-            assert_eq!(actual, ROLES[i]);
-            for required in ROLES
+            assert_eq!(actual, roles[i]);
+            for required in roles
                 .into_iter()
                 .chain([RecoveryRole::ContentAuthority { discard: true }])
             {
@@ -473,6 +485,67 @@ fn a_short_original_root_preserves_the_entire_private_group() {
             address
         );
         assert_eq!(funding.records.capacity().unwrap().free, free);
+        funding.finish();
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn consent_checks_the_proposed_flat_and_extent_before_first_publication() {
+    std::thread::spawn(|| {
+        crate::utils::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
+        let storage = || -> &'static FlatStorage {
+            Box::leak(Box::new(
+                FlatStorage::new(Box::leak(Box::new(SlotStorage::<1>::new()))).unwrap(),
+            ))
+        };
+        let slot = storage();
+        let (home, object) = FlatStorage::recovery_home::<RECOVERY_ROLE_COUNT>();
+        let prepare = |at: &'static FlatStorage, pages, discard| {
+            at.prepare_recoverable(
+                home.directory(),
+                object,
+                PageCount::new(pages),
+                PageSize::new(4096).unwrap(),
+                discard,
+                Box::leak(Box::new(ContentStorage::<1>::new())),
+            )
+            .ok()
+            .unwrap()
+        };
+        let funding = crate::utils::allocator::fund_pend_pool();
+        let issuer = Box::leak(Box::new(RecoveryIssue::new()))
+            .claim(funding.supply)
+            .unwrap();
+        let receiver = Box::leak(Box::new(RecoveryReceiver::new()))
+            .claim()
+            .unwrap();
+        let original = prepare(slot, 2, false);
+        let offer = original.offer(&issuer).unwrap();
+        let (id, permit) = offer.terms(0).unwrap();
+        let consent = |terms| receiver.consent(offer, 0, id, terms, TurnMode::Fast);
+
+        // Private proposals can agree on the next generation and disagree
+        // on the pages. No published Flat exists to supply the missing term.
+        let shorter = prepare(slot, 1, false);
+        assert_eq!(shorter.id(), id);
+        let foreign = prepare(storage(), 2, false);
+        assert_ne!(foreign.id(), id);
+        for other in [shorter, foreign, prepare(slot, 2, true)] {
+            let wrong = other.terms()[0];
+            assert!(matches!(
+                consent(wrong),
+                Err(crate::basis::pend::Error::Receiver)
+            ));
+            assert!(receiver.resume().unwrap().is_none());
+        }
+        // Terms identify the proposed grant. The offer, not the permit,
+        // identifies which private constructor may publish it.
+        assert_eq!(prepare(slot, 2, false).terms()[0], permit);
+        let accepted = consent(permit).unwrap();
+        receiver.withdraw(accepted).unwrap();
+        issuer.withdraw(offer).unwrap();
         funding.finish();
     })
     .join()

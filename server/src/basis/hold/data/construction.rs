@@ -14,7 +14,7 @@ use crate::basis::cage::{Directory, DirectoryAppointment, ObjectSlot};
 use crate::utils::identity::treaty::Use;
 
 use super::contract::{
-    DELETE_POSITION, RECOVERY_ROLE_COUNT, ROLES, RecoveryConsent, RecoveryIssuer, RecoveryOffer,
+    DELETE_POSITION, RECOVERY_ROLE_COUNT, RecoveryConsent, RecoveryIssuer, RecoveryOffer,
     RecoveryPermit, RecoveryRole, Source,
 };
 
@@ -95,20 +95,23 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
     }
 
     fn terms(&self) -> [RecoveryPermit; RECOVERY_ROLE_COUNT] {
-        let extent = self.flat.recovery_extent();
-        ROLES.map(|role| {
-            let role = match role {
-                RecoveryRole::ContentAuthority { .. } => RecoveryRole::ContentAuthority {
-                    discard: self.allow_discard,
-                },
-                role => role,
-            };
-            RecoveryPermit {
-                flat: self.flat.id,
-                extent,
-                role,
-            }
-        })
+        use RecoveryRole::*;
+
+        [
+            ContentAuthority {
+                discard: self.allow_discard,
+            },
+            RecoverySource,
+            CurrentMaintain,
+            CurrentRelease,
+            SettlementMaintain,
+            SettlementRelease,
+            Select,
+            CandidateHold,
+            ContentHistory,
+            Delete,
+        ]
+        .map(|role| self.flat.recovery_permit(role))
     }
 
     pub fn offer(&self, issuer: &RecoveryIssuer) -> Result<RecoveryOffer, Error> {

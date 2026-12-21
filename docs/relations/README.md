@@ -10,7 +10,7 @@ and authority each operation actually needs to meet that rule.
 | [Flat declarations](flat.md) | 157 decisions on holdings, care, conversion, content and DELETE |
 | [Nest declarations](nest.md) | 162 decisions on addresses, projection, execution, recovery and delivery |
 | [Operations across owners](operations.md) | 68 groups from issuance through native return, with code and checks |
-| [Test index](witnesses.md) | 75 host tests and 18 RV64 guest routines used by the declaration tables |
+| [Test index](witnesses.md) | 76 host tests and 18 RV64 guest routines used by the declaration tables |
 | [Rust migration](migration.md) | Source changes, checked construction and observable differences |
 | [Costs and verification](verification.md) | Target layouts, execution evidence and limits |
 

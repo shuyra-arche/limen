@@ -162,14 +162,6 @@ Acknowledging a confirmation receipt cannot open or release the Cell.
 
 [Pager](../../server/src/basis/mapping/pager/) shares the mapping Turn so
 that binding, admission and result publication can use private local keys.
-Its [two endpoints](../../server/src/basis/mapping/pager/binding.rs) use the
-prepaid space beside the original reservation and content issue. The
-forward entry distinguishes an ordinary reservation, a live binding and a
-withdrawn binding. The reverse entry identifies the exact Nest and Span
-generation. Withdrawal must return both original grant registrations.
-An ordinary Map remains forbidden on the withdrawn Span until that Span
-is removed and a new one issued. The [regression](../../server/tests/basis/mapping/pager/binding.rs)
-checks the same address on both sides of reissue.
 
 [Resolution](../../server/src/basis/mapping/pager/resolution.rs) consults the
 original decision before inspecting another Palm. Identical input recovers
@@ -179,6 +171,63 @@ revision and the provider confirms the installed root and active translation.
 Recording that observation leaves the second Palm intact. If only the Memo
 exists, Project must admit a separate View. Releasing a request slot cannot
 release the separate capacity charge for a recovered Memo that still has a View.
+
+### Why recovery keeps separate records
+
+Consider one missing page. An empty Flat can already have a source, an
+authorized Span and a waiting fault. Later, the handler can acknowledge
+the result while the page remains mapped. After withdrawal, the same
+address can still be reserved. Each of those observations rules out
+using one position for the whole operation.
+
+**Before the first page.** The [initial batch](../../server/src/basis/hold/data/construction.rs#L97)
+uses ordinary grouped consent and ten independently held Pend grants.
+The group makes first publication indivisible. A receiver can later
+release its grant independently. The [roles](../../server/src/basis/hold/data/contract.rs#L18)
+describe which checks that grant can satisfy.
+
+| Grants | Why the distinction matters |
+| --- | --- |
+| `ContentAuthority`, `ContentHistory` | A history reader may acknowledge an old decision without permission to confirm new content. The authority includes history. Discard still needs explicit consent. |
+| `RecoverySource`, `Select` | Binding a source requires both grants. Selection alone gives neither a binding nor a physical byte grant. |
+| `CandidateHold`, `Delete` | Placing a closed candidate requires an independent return path. The appointed retirement owner can close the Flat without gaining the right to discard its contents. |
+| `CurrentMaintain`, `SettlementMaintain` | The successor consents independently. A retiring Resident can still need maintenance for settlement after ordinary admission closes. |
+| `CurrentRelease`, `SettlementRelease` | Controlling maintenance does not authorize return. The controlled release path during retirement needs the settlement grant. A candidate also needs a prearranged withdrawal. |
+
+The [consent check](../../server/src/basis/cage/receive/consent/issuer.rs#L397)
+compares the supplied source and permit with the original offer. A
+caller can present the right source with another Flat's permit. Two
+private proposals can also name the same next Flat generation with
+different page counts. [Both substitutions must fail](../../server/tests/basis/hold/recoverable.rs#L495)
+before any published layout exists. Each permit keeps the exact Flat,
+role and exclusive page end. Page offsets are unsigned and all founding
+grants start at zero. The later [selected window](../../server/src/basis/hold/data/source.rs#L37)
+can start elsewhere and keeps both bounds.
+
+The Flat's [source](../../server/src/basis/hold/data/contract.rs#L100)
+retains the original Root for further evidence distribution and the
+issue to check the actual receiver. Knowing the issue cannot authorize
+new distribution after Root closure. The decision table survives Slot
+reuse. An empty table or an unbound source still belongs to that same
+Recoverable generation. Neither event converts the Flat to ordinary use.
+
+**One fault and two independent exits.** Pager uses the ordinary
+registrations, generation table and result types for four different facts.
+
+| Fact and owner | What would be lost by deriving it from another record |
+| --- | --- |
+| [Flat return address](../../server/src/basis/mapping/pager/binding.rs#L19) and [Bond](../../server/src/basis/mapping/pager/bond.rs#L21) | The Flat must reject a second binding and locate the original Span after revocation. The Bond holds the two actual source registrations, window, access ceiling, appointed User Deck when applicable, route and drain state. A Span key alone cannot return either registration. Settlement checks both ends before detaching them. |
+| [Span outcome](../../server/src/basis/mapping/pager/binding.rs#L97) | Once the Bond is gone, the original Span still forbids ordinary Map. Treating it as vacant would reopen that address before [reservation reissue](../../server/tests/basis/mapping/pager/binding.rs#L120). |
+| [Request and attempt](../../server/src/basis/mapping/pager/request.rs#L105) | A retry supersedes an attempt while readers still hold the request. Retry of a delivered attempt needs its original fault descriptor. A decision can be visible before its grant is returned. The saved input, View and revision allow exact replay even after the View disappears. Resuming execution still requires a live check. |
+| [Recovered Memo count](../../server/src/basis/mapping/pager/mod.rs#L32) | The request and recovered Memo limits both equal N. Their occupancy differs. At N = 1, [acknowledging the request](../../server/tests/basis/mapping/pager/recovery_attempt.rs#L173) can free the request position while another recovered Memo would still exceed the limit. Conversely, the last View can leave before the request is acknowledged. |
+
+The count is a derived index. Under the Nest Turn, [first publication and
+final removal](../../server/src/basis/mapping/memo.rs#L49) charge and return
+one unit per recovered Memo. Another projection, replay and acknowledgement
+leave it alone. This takes one comparison at admission instead of scanning
+all Memos and classifying their placements. It adds no per-request copy
+of the charge and no per-Memo flag. The original Span remains discoverable
+until the last View leaves.
 
 ### What remains in Cross
 
