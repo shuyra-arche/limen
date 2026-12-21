@@ -97,7 +97,38 @@ pub(super) static REVOKE_AT_ISSUE: TurnLock<Option<pend::BranchRevoker>> = TurnL
 
 pub(super) struct Traffic {
     registers: RegisterWindow<'static>,
+    loan: Option<metal::memory::mmu::internal::Translation<CellPage>>,
     peer: bool,
+}
+
+impl Traffic {
+    pub(super) unsafe fn lend(
+        &mut self,
+        owner: &mut Custody<'_, '_>,
+        address: u64,
+    ) -> Result<(), mapping::Error> {
+        let address = InternalAddress::new(address);
+        unsafe {
+            owner.lend_registers(&mut self.registers, address, &mut self.loan, Fast)?;
+            assert_eq!(
+                owner.lend_registers(&mut self.registers, address, &mut self.loan, Fast),
+                Err(mapping::Error::Busy)
+            );
+        }
+        assert!(!metal::memory::access::treaty::Drain::drained(self));
+        Ok(())
+    }
+
+    pub(super) fn withdraw(&mut self, owner: &mut Custody<'_, '_>) -> Result<(), mapping::Error> {
+        if self.loan.is_some() {
+            unsafe { owner.withdraw_registers(&mut self.loan, Fast) }?;
+            assert_eq!(
+                unsafe { owner.withdraw_registers(&mut self.loan, Fast) },
+                Err(mapping::Error::Gone)
+            );
+        }
+        Ok(())
+    }
 }
 
 // The QEMU EDU completes its one synchronous guest-memory transaction
@@ -125,6 +156,9 @@ unsafe impl CommandControl for Traffic {
 }
 unsafe impl metal::memory::access::treaty::Drain for Traffic {
     fn drained(&mut self) -> bool {
+        if self.loan.is_some() {
+            return false;
+        }
         let hold = if self.peer {
             &PEER_HOLD_DRAIN
         } else {
@@ -345,6 +379,7 @@ pub(super) fn with_controller(
     static mut PEER: MaybeUninit<Traffic> = MaybeUninit::uninit();
     let driver = unsafe {
         (&mut *(&raw mut PEER)).write(Traffic {
+            loan: None,
             registers,
             peer: true,
         })
@@ -374,6 +409,7 @@ pub(super) fn with_controller(
     assert_eq!(unsafe { bar.read_u32(0) }.unwrap() & 0xffff, 0xed);
     let driver = unsafe {
         (&mut *(&raw mut TRAFFIC)).write(Traffic {
+            loan: None,
             registers: bar,
             peer: false,
         })

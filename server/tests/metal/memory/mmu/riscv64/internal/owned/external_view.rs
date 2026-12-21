@@ -569,16 +569,21 @@ pub(super) fn check(
     assert_eq!(old_peer.input, 0x38);
     assert_eq!(old_peer.root, primary_route.root);
     assert_eq!(old_peer.tag, primary_route.tag);
-    let (request, saved) = user::edu_read(ADDRESS.try_into().unwrap());
+    user::check_bars_closed();
+    let (request, driver) = user::edu_read(ADDRESS.try_into().unwrap());
     // A forged IOVA, an extra flag or a write through the read-only View
     // cannot consume this association or reach either device.
     for invalid in [
         [request[0] ^ 4, request[1]],
         [request[0], request[1] | (1 << 63)],
-        [request[0].rotate_left(32), 0x0203_0000_0004],
+        [request[0], 0x102],
     ] {
         assert_eq!(
-            unsafe { submit_user(&mut native, read, source, invalid) },
+            unsafe {
+                lend_user(&mut native, owner, read, source, invalid, || -> () {
+                    panic!("invalid grant reached User")
+                })
+            },
             Err(mapping::Error::Scope)
         );
         assert_eq!(source.observe_pair(read).unwrap().pending, [false, false]);
@@ -587,7 +592,16 @@ pub(super) fn check(
         .acquire(|slot| *slot = Some(revoke))
         .unwrap();
     device::PEER_HOLD_DRAIN.store(true, Ordering::Release);
-    unsafe { submit_user(&mut native, read, source, request) }.unwrap();
+    let readback = unsafe {
+        lend_user(&mut native, owner, read, source, request, || {
+            user::run_driver(driver)
+        })
+    }
+    .unwrap()
+    .ok()
+    .unwrap();
+    let saved = user::after_read(readback);
+    user::check_bars_closed();
     assert_eq!(
         source.observe_pair(read).map(|v| v.pending),
         Ok([true, true])
@@ -807,8 +821,17 @@ pub(super) fn check(
         Err(mapping::Error::Gone)
     );
     unsafe { word.write_volatile(0) };
-    let request = user::edu_write(saved);
-    unsafe { submit_user(&mut native, next, source, request) }.unwrap();
+    let (request, driver) = user::edu_write(saved);
+    let writeback = unsafe {
+        lend_user(&mut native, owner, next, source, request, || {
+            user::run_driver(driver)
+        })
+    }
+    .unwrap()
+    .ok()
+    .unwrap();
+    user::after_write(writeback);
+    user::check_bars_closed();
     assert_eq!(
         source.observe_pair(next).map(|v| v.pending),
         Ok([false, true])
@@ -816,7 +839,7 @@ pub(super) fn check(
     returned(&mut native, next, source);
     assert_eq!(unsafe { word.read_volatile() }, TAG);
     metal::boot::treaty::write(
-        "PASS user-edu captured=2 wrong-iova=1 bad-flags=1 read-only=1 peer-write=1\n",
+        "PASS user-edu captured=2 wrong-iova=1 bad-flags=1 read-only=1 peer-write=1 user-mmio=1 revoked-stores=6\n",
     );
     owner.nest().unproject(witness, 1).unwrap();
     assert_eq!(
@@ -1214,53 +1237,61 @@ pub(super) fn check(
     );
 }
 
-// Trusted fixture boundary. Decode the original register snapshot once,
-// never fetch a mutable descriptor after checking it. The low word of a0
-// is SOURCE and the high word is DESTINATION. a1 holds COUNT, COMMAND
-// and a function mask. These words confer no binding or hardware authority.
-//
-// Safety: the fixture retains these exclusive, coherent EDU functions and
-// excludes CPU access to the projected bytes until their original drain.
-unsafe fn submit_user(
-    owner: &mut external::Custody,
+// The original binding supplies the authority. The fixture selects
+// permitted functions and access rights, without interpreting device commands.
+// Safety: this immutable, bounded User image is the sole controller of both
+// EDU pages. Its CPU has no peers and the IOMMU retains the original View.
+unsafe fn lend_user<R>(
+    native: &mut external::Custody,
+    owner: &mut Custody<'_, '_>,
     original: external::RequesterAssociation,
     source: &'static external::RequesterSlot,
-    [addresses, control]: [usize; 2],
-) -> Result<(), mapping::Error> {
-    use external::RequesterMembers::{Both, Peer, Primary};
-    let members = match control >> 40 {
-        1 => Primary,
-        2 => Peer,
-        3 => Both,
+    [address, selection]: [usize; 2],
+    run: impl FnOnce() -> R,
+) -> Result<R, mapping::Error> {
+    use external::RequesterMembers::{Both, Peer};
+    let (members, rights) = match selection {
+        3 => (Both, Rights::READ),
+        0x102 => (Peer, Rights::WRITE),
         _ => return Err(mapping::Error::Scope),
     };
-    let from = addresses as u32;
-    let to = (addresses >> 32) as u32;
-    let (address, direction) = match ((control >> 32) as u8, from, to) {
-        (1, address, 0x40000) => (address, Direction::ReadMemory),
-        (3, 0x40000, address) => (address, Direction::WriteMemory),
-        _ => return Err(mapping::Error::Scope),
-    };
-    let bytes = ByteLength::new(u64::from(control as u32));
     unsafe {
-        owner.with_access(
+        native.with_access(
             original,
             source,
-            bytes,
-            guest::command::rights(direction),
+            ByteLength::new(4),
+            rights,
             members,
             Fast,
             |port, range| {
-                range.start().get() == u64::from(address)
-                    && guest::command::supports::<device::Traffic>(port, range, direction)
+                range.start().get() == address as u64
+                    && (port as &dyn core::any::Any).is::<device::Traffic>()
             },
-            |primary, peer, range| {
-                for port in [primary, peer].into_iter().flatten() {
-                    if !guest::command::issue::<device::Traffic>(port.enable()?, range, direction) {
-                        return Err(mapping::Error::State);
+            |primary, peer, _| {
+                let mut ports = [None, None];
+                let start = (|| {
+                    for (index, port) in [primary, peer].into_iter().enumerate() {
+                        let Some(port) = port else { continue };
+                        let drain = port.enable()?;
+                        let device = (drain as &mut dyn core::any::Any)
+                            .downcast_mut::<device::Traffic>()
+                            .ok_or(mapping::Error::Scope)?;
+                        let port = ports[index].insert(device);
+                        port.lend(owner, [user::FIRST_BAR, user::SECOND_BAR][index])?;
                     }
+                    if let Some(branch) = device::REVOKE_AT_ISSUE.acquire(Option::take).unwrap() {
+                        branch.revoke().unwrap();
+                    }
+                    Ok(run())
+                })();
+                // On partial exposure or a User fault, retire every original
+                // loan before consulting any result or draining the requester.
+                let mut closed = Ok(());
+                for port in ports.into_iter().flatten() {
+                    closed = closed.and(port.withdraw(owner));
                 }
-                Ok(())
+                closed?;
+                start
             },
         )
     }?

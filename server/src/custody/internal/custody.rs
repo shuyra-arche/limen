@@ -32,6 +32,85 @@ pub struct Material<'control, 'scope> {
 pub type Custody<'control, 'scope> = super::super::Custody<Material<'control, 'scope>>;
 
 impl<'c, 's> Custody<'c, 's> {
+    /// Lend one device page to an exclusive local User. The caller owns
+    /// the original register mapping and the prepaid withdrawal position.
+    /// If an error leaves the position occupied, withdraw before reuse.
+    ///
+    /// # Safety
+    /// Bind only a qualified device and User with authority over every
+    /// register in the page and every reachable effect. Exclude other
+    /// entrants, aliases, edits and register users until withdrawal. Keep
+    /// the source and stop controls independently accessible if User exits.
+    pub unsafe fn lend_registers(
+        &mut self,
+        registers: &mut metal::memory::access::treaty::register::RegisterWindow<'_>,
+        address: metal::model::InternalAddress,
+        original: &mut Option<metal::memory::mmu::internal::Translation<CellPage>>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        use metal::{memory::mmu::treaty::LeafAccess, model::ByteLength};
+        let bytes = ByteLength::new(metal::memory::mmu::internal::PAGE_BYTES);
+        let range = crate::basis::nest::logical_range(address.range(bytes).ok_or(Error::Scope)?);
+        if original.is_some()
+            || self.payload.root.has_live_peer()
+            || self.payload.work.has_preparation()
+            || self.payload.work.is_editing()
+        {
+            return Err(Error::Busy);
+        }
+        self.check_span_reservation(range)?;
+        let binding = self.execution_binding();
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        binding.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            let current = binding.check_admission(held)?;
+            if self.payload.root.installed().map(|(_, root)| root) != Some(current) {
+                return Err(Error::Scope);
+            }
+            let state = held.access(self.locator().state()).expect("original Nest");
+            state.check_placement(self.id(), None, range)?;
+            state.allows_new_effect(range)?;
+            state.check_reservation(range)
+        })??;
+        let translation = self
+            .payload
+            .root
+            .prepare_user_translation(
+                address,
+                registers.physical().start(),
+                bytes,
+                LeafAccess::ReadWrite,
+                mode,
+            )
+            .map_err(Error::Table)?;
+        let retained = original.insert(translation);
+        unsafe {
+            self.payload
+                .root
+                .install_user_registers(retained, registers, mode)
+        }?;
+        Ok(())
+    }
+
+    /// # Safety
+    /// Supply the position from lend_registers and exclude further User
+    /// execution. Keep the register control and retry on any error.
+    /// Withdrawal excludes new CPU accesses. Earlier effects still owe drain.
+    pub unsafe fn withdraw_registers(
+        &mut self,
+        original: &mut Option<metal::memory::mmu::internal::Translation<CellPage>>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let retained = original.as_mut().ok_or(Error::Gone)?;
+        unsafe { self.payload.root.remove_translation(retained, mode) }?;
+        if retained.phase() != metal::memory::mmu::internal::TranslationPhase::Removed {
+            return Err(Error::Busy);
+        }
+        *original = None;
+        Ok(())
+    }
+
     /// Prepare a successor against this installed Deck, including after
     /// the boot predecessor has permanently departed.
     ///

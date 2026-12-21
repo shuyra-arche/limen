@@ -33,10 +33,10 @@ consumer still owns the registration and decides when its effect has ended.
 
 | Owner | Before surrender | What remains |
 | --- | --- | --- |
-| [CPU byte request](../../server/src/basis/material/general/direct/mod.rs#L234) | Recover the exclusive byte and recheck the right to execute under the same Turn | A cancelled request returns its uses without performing the byte operation |
+| [CPU byte request](../../server/src/basis/material/general/direct/mod.rs#L235) | Recover the exclusive byte and recheck the right to execute under the same Turn | A cancelled request returns its uses without performing the byte operation |
 | [View withdrawal](../../server/src/basis/mapping/view/retirement.rs#L193) | Validate all retained grants, the original physical access and any pending replacement before unlinking | The last View alone can settle its Memo |
 | [Protection](../../server/src/basis/mapping/view/revision.rs#L307) | Validate the original pair and target rights for widening | Widening installs the new access and its audience together. Narrowing keeps the original pair |
-| [Device controller](../../server/src/custody/aperture.rs#L224) | Drain and stop the original source before returning both uses | Only the issuer can report command success. Drain leaves a lost acknowledgement uncertain. |
+| [Direct consumer](../../server/src/basis/material/general/direct/access.rs#L82) | Drain and stop the original source before returning both uses | Only the issuer can report command success. Drain leaves a lost acknowledgement uncertain. |
 | Recovery request | Check the attempt, the original grant and applicable reader constraints | The publication decision survives grant surrender until acknowledgement |
 
 A [physical access](../../server/src/basis/material/grip/access.rs#L410)

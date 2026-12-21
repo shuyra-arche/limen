@@ -77,6 +77,9 @@ unsafe extern "C" {
     static limen_user_edu: u8;
     static limen_user_edu_read: u8;
     static limen_user_edu_write: u8;
+    static limen_user_edu_sent: u8;
+    static limen_user_edu_done: u8;
+    static limen_user_edu_probe: u8;
     static limen_user_witness_first: u8;
     static limen_user_witness_second: u8;
     static limen_user_witness_fetch: u8;
@@ -727,30 +730,63 @@ limen_published_plic_wait_second_end:
     bne gp, t0, .Lbad_unit
     li a3, 0x781
     j .Lexit_unit
-    // The User names its IOVA, EDU buffer, byte count, command and
-    // members. First read on both functions. After resumption write back
-    // from the second function alone. No MMIO page is mapped to User.
+    // Request the two read grants. Only this User knows the EDU register
+    // protocol. Each return to the supervisor ends the current CPU loan.
     .globl limen_user_edu
 limen_user_edu:
     mv s0, a0
-    li t0, 0x40000
-    slli t1, t0, 32
-    or a0, s0, t1
-    li a1, 0x030100000004
+    li a1, 3
     .globl limen_user_edu_read
 limen_user_edu_read:
     ecall
-    slli a0, s0, 32
-    li t0, 0x40000
-    or a0, a0, t0
-    li a1, 0x020300000004
+    li t0, {first_bar}
+    li t1, {second_bar}
+    li t2, 0x40000
+    li t3, 4
+    li t4, 1
+    sw s0, 0x80(t0)
+    sw t2, 0x88(t0)
+    sw t3, 0x90(t0)
+    sw s0, 0x80(t1)
+    sw t2, 0x88(t1)
+    sw t3, 0x90(t1)
+    fence iorw, iorw
+    sw t4, 0x98(t0)
+    fence iorw, iorw
+    sw t4, 0x98(t1)
+    fence iorw, iorw
+    .globl limen_user_edu_sent
+limen_user_edu_sent:
+    ecall
+    // Request just the peer for writeback, after the original drain.
+    mv a0, s0
+    li a1, 0x102
     .globl limen_user_edu_write
 limen_user_edu_write:
+    ecall
+    li t1, {second_bar}
+    li t2, 0x40000
+    li t3, 4
+    li t4, 3
+    sw t2, 0x80(t1)
+    sw s0, 0x88(t1)
+    sw t3, 0x90(t1)
+    fence iorw, iorw
+    sw t4, 0x98(t1)
+    fence iorw, iorw
+    .globl limen_user_edu_done
+limen_user_edu_done:
+    ecall
+    .globl limen_user_edu_probe
+limen_user_edu_probe:
+    sw zero, 0x90(a0)
     ecall
     .option pop
     .balign 4096
     .popsection
 "#,
+    first_bar = const FIRST_BAR,
+    second_bar = const SECOND_BAR,
     already_published = const limen_treaty::reply::Transport::AlreadyPublished as u64,
     busy = const limen_treaty::reply::Transport::Busy as u64,
     expired = const limen_treaty::reply::Transport::Expired as u64,
@@ -1344,26 +1380,54 @@ pub(super) fn check_live_translation(active: &mut Usage<'_, '_, CellPage>, root:
     write("PASS live User translation admits only the actual readonly page until removal\n");
 }
 
-/// This fixture's private two-register protocol uses an actual User trap.
-/// Only the suspended User owns the second half of the transfer.
+// Two empty slots in the exclusive low User leaf table.
+pub(super) const FIRST_BAR: u64 = DYNAMIC;
+pub(super) const SECOND_BAR: u64 = 0x4000_b000;
+
+pub(super) fn check_bars_closed() {
+    let entry = user_address(&raw const limen_user_edu_probe);
+    for address in [FIRST_BAR, SECOND_BAR] {
+        let report = enter(Context::current().unwrap(), entry, address as usize).report();
+        assert_eq!(
+            (report.cause, report.pc, report.address),
+            (15, entry, address as usize + 0x90)
+        );
+    }
+}
+
 pub(super) fn edu_read(address: u32) -> ([usize; 2], UserContinuation) {
     let entry = user_address(&raw const limen_user_edu);
     let capture = enter(Context::current().unwrap(), entry, address as usize);
+    request(capture, &raw const limen_user_edu_read)
+}
+
+pub(super) fn edu_write(saved: UserContinuation) -> ([usize; 2], UserContinuation) {
+    let capture = unsafe { TRAP.enter_user(saved) }.ok().unwrap();
+    request(capture, &raw const limen_user_edu_write)
+}
+
+fn request(capture: UserCapture, pc: *const u8) -> ([usize; 2], UserContinuation) {
     let report = capture.report();
-    assert_eq!(
-        (report.cause, report.pc),
-        (8, user_address(&raw const limen_user_edu_read))
-    );
+    assert_eq!((report.cause, report.pc), (8, user_address(pc)));
     (report.arguments, capture.after_call().ok().unwrap())
 }
 
-pub(super) fn edu_write(saved: UserContinuation) -> [usize; 2] {
-    let report = unsafe { TRAP.enter_user(saved) }.ok().unwrap().report();
+// Return the capture to the lender even on a fault. Revoke the pages
+// before inspecting the result or using either supervisor mapping again.
+pub(super) unsafe fn run_driver(saved: UserContinuation) -> Result<UserCapture, UserError> {
+    unsafe { TRAP.enter_user(saved) }
+}
+
+pub(super) fn after_read(capture: UserCapture) -> UserContinuation {
+    request(capture, &raw const limen_user_edu_sent).1
+}
+
+pub(super) fn after_write(capture: UserCapture) {
+    let report = capture.report();
     assert_eq!(
         (report.cause, report.pc),
-        (8, user_address(&raw const limen_user_edu_write))
+        (8, user_address(&raw const limen_user_edu_done))
     );
-    report.arguments
 }
 
 pub(super) fn check_recovered_read(address: u64, value: Option<u64>) {

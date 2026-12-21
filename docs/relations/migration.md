@@ -21,7 +21,7 @@ walkthrough](memory.md) explains which value survives each handoff.
 | Maintenance names in Cell and Flat | `basis::care` for requests, control, receipts, rounds, `CareSlice`, `CareZero` and `CareCopy`. |
 | `basis::nest` | Keep `logical_address` and `logical_range` here. Use `basis::mapping` for owners, Span, Memo, Deck, View and native qualification. |
 | Recovery types and `nest::delivery` | `basis::pager` and `basis::pager::delivery`. The latter exports `Error` for the former `DeliveryError`. |
-| `cross::custody` and `cross::usage` | `custody` and `custody::aperture`. Keep the original native owner until drain and stop. |
+| `cross::custody` and `cross::usage` | `custody` for translations. A fixed consumer retains its `basis::material::direct::Access` locally. |
 | `cross::fault` | `cross::continuation::fault` for Unit suspension and termination. Fault requests and their delivery belong to `basis::pager`. |
 | `cross::maintenance` and `cross::span` | `care::Error` and `span::{Error, ReserveDelivery}`. The typed holding still comes from `cross::holding`. |
 
@@ -109,12 +109,15 @@ and Pend's own registration types in their existing roles.
 
 ### Device access
 
-Rebuild all trusted adapters. The [fixed window](../../server/src/custody/aperture.rs#L168)
-now takes a bounded preflight and issuer. An outer error leaves the prepared
-access untouched. Both success variants require retirement. `Ok(None)`
-means PCI enable was uncertain and the issuer did not run. `Ok(Some(r))`
-delivers the issuer's result immediately. Only `advance` can establish
-`Progress::Drained`. Preserve any uncertainty in the issuer across that return.
+The fixed PCI owner has left Server. An independent trusted consumer
+publishes a permanent `direct::Control`, prepares for that exact audience
+and supplies an empty position to [accept](../../server/src/basis/material/general/direct/access.rs#L27).
+The preflight converts the physical extent using the original platform
+path. Reject before any native effect. Once accepted, preserve the pair
+even if enable or submission fails. After independent stop, ordering and
+drain, call [settle](../../server/src/basis/material/general/direct/access.rs#L82).
+A failed retirement leaves both registrations in the original position.
+The consumer retains any result and acknowledgement policy.
 
 For a [projected View](../../server/src/custody/external/access.rs#L92),
 install the original `Drain` through `attach_drain`. Select the members
@@ -127,10 +130,13 @@ pass the device check at admission and opening. Keep the acknowledgement
 with the caller. `Group::drained` observes the original stop cursor.
 An uncertain enable consumes that member's opening.
 
-These are unsafe native interfaces. A trusted adapter must confine the
-issuer to the admitted bytes and rights. The callbacks run synchronously
-outside the Turn. They are never user pointers. The [EDU example](memory.md#device-access)
-uses a private guest protocol without changing Treaty.
+The [RV64 example](memory.md#device-access) delegates a whole register
+page to its dedicated User through [lend_registers](../../server/src/custody/internal/custody.rs#L44).
+Supply a separate permanent native translation position per loan. If the
+position is occupied after any attempt, [withdraw](../../server/src/custody/internal/custody.rs#L100)
+before touching the registers again. The original owner must exclude
+other entrants and retain the device through withdrawal and drain.
+These trusted native calls introduce no Treaty operation or DMA ABI.
 
 ## Pass the original identity
 

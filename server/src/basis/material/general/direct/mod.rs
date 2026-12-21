@@ -1,4 +1,4 @@
-//! A trusted CPU byte request through the Cell's retained RAM relationship.
+//! Direct access to an original Cell and the local CPU byte consumer.
 use crate::basis::material::{
     ByteRange, CellPermit, CellStorage, Error, GeneralMaterial, Rights, TurnLock, TurnMode,
     TurnWorkspace, grip, pend, ptr,
@@ -9,11 +9,12 @@ use crate::basis::pend::{
 };
 use metal::model::ByteLength;
 
+mod access;
+pub use access::Access;
 mod control;
 use crate::basis::cage::{Directory, ObjectSlot};
-pub(crate) use control::Control;
 pub(in crate::basis) use control::IssueSeal;
-pub use control::{ControlOwner, Permit, PublishedControl};
+pub use control::{Control, ControlOwner, Permit, PublishedControl};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operation {

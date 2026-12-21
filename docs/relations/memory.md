@@ -103,9 +103,9 @@ checks the exact consumer and returns both registrations in the same Turn.
 The [exclusive lookup](../../server/src/basis/material/grip/access.rs#L301)
 checks both generations, the owner and the mode. One remaining shared use
 cannot satisfy this check. The original Mark fixes the byte interval.
-Exclusive use forbids narrowing. The [CPU](../../server/src/basis/material/general/direct/mod.rs#L234)
+Exclusive use forbids narrowing. The [CPU](../../server/src/basis/material/general/direct/mod.rs#L235)
 recovers the interval and rights before touching one byte. The
-[fixed window](../../server/src/custody/aperture.rs#L224) waits for device and
+[fixed bus owner](../../server/tests/metal/platform/direct_dma.rs#L387) waits for device and
 fabric drain, stops the source and orders memory before returning both
 registrations. Neither consumer keeps a second copy of the physical terms.
 
@@ -118,27 +118,34 @@ returning either use. The consumer decides how many uses end.
 
 ### Device access
 
-The [RV64 User](../../server/tests/metal/memory/mmu/riscv64/internal/owned/user.rs#L1349)
-packs an EDU read into two registers and traps. After the original read
-drains, the same continuation requests a write from the peer alone.
-The [trusted fixture](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L1224)
-checks the entire snapshot, including the device buffer, count, operation,
-member mask and IOVA against the retained leaf. The caller supplies no
-authority through those words. The original Link, View and grants determine
-whether the selected sources can open. A changed IOVA, unknown flag or
-write on a read-only View must leave the association available.
+The [RV64 driver](../../server/tests/metal/memory/mmu/riscv64/internal/owned/user.rs#L736)
+runs in U mode. It requests access to two functions, writes the EDU
+source, destination, byte count and start registers, and yields. After
+the original reads drain, the same program requests the peer alone and
+writes the data back. Device commands never cross the privilege boundary.
 
-The issuer controls the order of register writes and the meaning of an
-acknowledgement. Each enabled source owes its own [drain and stop](../../server/src/custody/external/link.rs#L539).
-A failed enable may already have taken effect. A selected port that never
-reached enable has no such duty. The owner retains the tree and bytes
-through every outstanding drain even when the issuer disappears.
+The [fixture](../../server/tests/metal/memory/mmu/riscv64/internal/owned/external_view.rs#L1244)
+interprets the two granted choices and checks the IOVA against the
+retained View. A different address, an unknown selection or a write
+through a read-only View leaves both ports untouched. Each enabled
+source owes an independent drain, including after partial enable.
 
-This is an isolated test of User request construction and trusted issue.
-The guest never maps a raw PCI doorbell into User. Neither an untranslated
-window nor Bare confines arbitrary bus traffic. A production User service
-still needs a delegated route, a way to exclude new issues on revocation,
-and a platform proof of quiescence independent of User.
+For this exclusive RV64 root each [register loan](../../server/src/custody/internal/custody.rs#L44)
+uses a single non-executable page with device PMAs. Keep its original
+translation through any partial effect. After every User exit, including
+a fault, withdraw all lent pages before consulting the device.
+[Store probes](../../server/tests/metal/memory/mmu/riscv64/internal/owned/user.rs#L1387)
+must fault before the first loan and after both withdrawals. Only the
+[drain owner](../../server/src/custody/external/link.rs#L539) can establish
+that earlier traffic has settled and the source has stopped.
+
+The controlled program is trusted with every register on each lent
+page. The IOMMU protects the mapped memory at page granularity.
+The four-byte transfer length is a driver property. The guest uses
+a private handoff on its exclusive root. General delegation to arbitrary
+programs would require separate authority and preemption guarantees.
+Neither Bare nor an untranslated bus confines arbitrary traffic, so
+those fixtures retain their entire trusted control path.
 
 ### Map and Project
 

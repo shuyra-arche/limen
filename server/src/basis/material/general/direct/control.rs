@@ -20,7 +20,7 @@ enum Admission {
 }
 
 /// Embedded in the original worker; never reused for another consumer.
-pub(crate) struct Control(TurnLock<Admission>);
+pub struct Control(TurnLock<Admission>);
 
 /// The sole shared publication's admission duty. Native execution and
 /// settlement remain with the independently retained original worker.
@@ -41,7 +41,7 @@ impl Permit {
 }
 
 impl Control {
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self(TurnLock::new(Admission::Private))
     }
 
@@ -57,12 +57,24 @@ impl Control {
             == Admission::Open
     }
 
-    pub(crate) fn is_shut(&self) -> Result<bool, Error> {
+    pub fn is_shut(&self) -> Result<bool, Error> {
         Ok(self.0.acquire(|state| *state == Admission::Shut)?)
     }
 
-    pub(crate) fn shut(&self) -> Result<(), Error> {
+    pub fn shut(&self) -> Result<(), Error> {
         Ok(self.0.acquire(|state| *state = Admission::Shut)?)
+    }
+
+    /// # Safety
+    /// Bind this gate permanently to one trusted consumer. Keep its original
+    /// access storage reachable through closure and independent retirement.
+    pub unsafe fn publish(
+        &'static self,
+        directory: Directory<'_>,
+        slot: &'static ObjectSlot<ControlOwner>,
+        mode: TurnMode,
+    ) -> Result<PublishedControl, Error> {
+        self.publish_in(directory, slot, mode)
     }
 
     /// Only the actual worker's trusted construction or native Owner calls

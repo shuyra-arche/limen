@@ -1,5 +1,4 @@
 //! Joint native custody at the actual owner boundary.
-pub mod aperture;
 pub(crate) mod effect;
 pub mod external;
 pub mod fixed;
