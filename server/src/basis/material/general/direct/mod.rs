@@ -1,7 +1,7 @@
 //! A trusted CPU byte request through the Cell's retained RAM relationship.
 use crate::basis::material::{
-    ByteRange, CellPermit, CellStorage, Error, GeneralMaterial, PhysicalRange, Rights, TurnLock,
-    TurnMode, TurnWorkspace, grip, pend, ptr,
+    ByteRange, CellPermit, CellStorage, Error, GeneralMaterial, Rights, TurnLock, TurnMode,
+    TurnWorkspace, grip, pend, ptr,
 };
 use crate::basis::pend::{
     CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PreparedUse, RegisteredUse,
@@ -28,12 +28,18 @@ pub enum Outcome {
     Cancelled,
 }
 
+impl Operation {
+    fn required(self) -> Rights {
+        match self {
+            Self::Read => Rights::READ,
+            Self::Write(_) => Rights::WRITE,
+        }
+    }
+}
+
 struct Pending {
     access: grip::Access,
     registration: RegisteredUse,
-    range: ByteRange,
-    extent: PhysicalRange,
-    rights: Rights,
     operation: Option<Operation>,
 }
 
@@ -90,10 +96,7 @@ impl ByteRequest {
     ) -> Result<(), Error> {
         let input = preparation.discover_access(id)?;
         let slice = input.slice();
-        let required = match op {
-            Operation::Read => Rights::READ,
-            Operation::Write(_) => Rights::WRITE,
-        };
+        let required = op.required();
         if slice.bytes.length() != ByteLength::new(1)
             || !input.rights().covers(required)
             || !Rights::READ_WRITE.covers(input.rights())
@@ -119,27 +122,12 @@ impl ByteRequest {
             if !permit.admits(&self.control) {
                 return Err(Error::Scope);
             }
-            let state = held.access(&input.slot().0).expect("Cell");
-            let record = state.general()?.record()?;
-            let GeneralMaterial::Retained(storage) = &record.storage else {
-                return Err(Error::Access);
-            };
-            if !storage
-                .bytes_in(slice.bytes)
-                .is_some_and(|bytes| bytes.is_bare_range(input.physical()))
-            {
-                return Err(Error::Scope);
-            }
-            let target = id.consumer::<Self>();
-            let use_edge = authority.prepare_use(held, target)?;
-            let access = input.accept_direct(held, target, self, &use_edge)?;
-            let registration = use_edge.publish(held);
+            input.check_fixed_ram(held)?;
+            let control = authority.prepare_use(held, id.consumer::<Self>())?;
+            let (access, registration) = input.accept_direct(held, self, control)?;
             *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
                 access,
                 registration,
-                range: slice.bytes,
-                extent: input.physical(),
-                rights: input.rights(),
                 operation: Some(op),
             });
             Ok(())
@@ -157,10 +145,7 @@ impl ByteRequest {
         op: Operation,
         mode: TurnMode,
     ) -> Result<grip::Id, Error> {
-        let required = match op {
-            Operation::Read => Rights::READ,
-            Operation::Write(_) => Rights::WRITE,
-        };
+        let required = op.required();
         if range.length() != ByteLength::new(1) {
             return Err(Error::Access);
         }
@@ -198,15 +183,10 @@ impl ByteRequest {
                 return Err(Error::Scope);
             }
             permit.narrow(range, request)?;
-            let audience = request.audience.expect("direct byte audience");
             let mut locked = cell.slot().locked(held);
             let slot = cell.open_general(&mut locked)?;
-            let extent = cell
-                .physical()
-                .start()
-                .advance(ByteLength::new(range.start().get()))
-                .and_then(|start| start.range(range.length()))
-                .ok_or(Error::Scope)?;
+            let extent =
+                crate::basis::cell::physical(cell.physical(), range).ok_or(Error::Scope)?;
             let id = {
                 let GeneralMaterial::Retained(storage) = &slot.record()?.storage else {
                     return Err(Error::Access);
@@ -235,13 +215,10 @@ impl ByteRequest {
             };
             let registration = control_use.publish(held);
             let physical = physical_use.publish(held);
-            let access = grip::Access::direct(cell, access, audience, physical);
+            let access = grip::Access::direct(cell, access, physical);
             *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
                 access,
                 registration,
-                range,
-                extent,
-                rights: required,
                 operation: Some(op),
             });
             Ok(id)
@@ -305,23 +282,27 @@ impl ByteRequest {
             registration.check_retirement(held)?;
             physical.check_retirement(held)?;
             let consumer_open = self.control.open_held(held);
-            let (s, mut cell) = slot.together(held, &self.state);
+            let (s, cell) = slot.together(held, &self.state);
             let Some(p) = s.pending() else {
                 return Err(Error::Scope);
             };
             let run = live && source_open && consumer_open && p.access.admission_open(&cell)?;
-            let storage = &cell.state.general()?.record()?.storage;
-            let GeneralMaterial::Retained(storage) = storage else {
+            let (range, extent, rights) = p.access.exclusive::<Self>(&cell)?;
+            if range.length() != ByteLength::new(1)
+                || p.operation.is_some_and(|op| !rights.covers(op.required()))
+            {
+                return Err(Error::Access);
+            }
+            let GeneralMaterial::Retained(storage) = &cell.state.general()?.record()?.storage
+            else {
                 return Err(Error::Access);
             };
-            let bytes = storage.bytes_in(p.range).ok_or(Error::Scope)?;
-            if run && p.operation.is_some() && !bytes.is_bare_range(p.extent) {
+            let bytes = storage.bytes_in(range).ok_or(Error::Scope)?;
+            if run && p.operation.is_some() && !bytes.is_bare_range(extent) {
                 return Err(Error::Scope);
             }
-            // This registration reserves the complete original Cell against
-            // other hardware/software uses. The constructor initialized RAM.
-            p.access
-                .check_finish(&mut cell, id.consumer::<Self>(), p.extent, p.rights)?;
+            // This exact Cell is exclusive until the effect and both returns
+            // complete under the same Turn.
             let result = match p.operation.filter(|_| run) {
                 Some(Operation::Read) => Outcome::Read(unsafe { bytes.read_byte() }),
                 Some(Operation::Write(byte)) => {

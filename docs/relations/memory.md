@@ -68,13 +68,13 @@ The holding supplies the byte range and rights. [Admission](../../server/src/bas
 checks the live Cell generation and lends its open storage for the same Turn.
 A pending preparation can still be cancelled.
 
-The [Hint](../../server/src/basis/material/grip/access.rs#L125) verifies the
+The [Hint](../../server/src/basis/material/grip/access.rs#L129) verifies the
 audience pair against the original preparation. This check moves no Grip.
-[Acceptance](../../server/src/basis/material/grip/access.rs#L188) checks the
-physical use with the other grants, including earlier uses of the same pool. The [book](../../server/src/basis/material/grip/book.rs#L239)
+[Acceptance](../../server/src/basis/material/grip/access.rs#L193) checks the
+physical use with the other grants, including earlier uses of the same pool. The [book](../../server/src/basis/material/grip/book.rs#L246)
 checks the exact Palm, source, range, rights and exclusivity before changing
 the endpoint. The consumer keeps the original Grip until
-[settlement](../../server/src/basis/material/grip/access.rs#L440).
+[settlement](../../server/src/basis/material/grip/access.rs#L410).
 
 [Closing admission](../../server/src/basis/material/general/mod.rs#L86) leaves
 existing registrations intact. The [scan](../../server/src/basis/material/grip/scan.rs#L133)
@@ -82,8 +82,39 @@ cancels a pending Palm or finds the consumer responsible for an accepted use.
 [Physical retirement](../../server/src/basis/material/general/mod.rs#L101) waits
 for both ordinary and maintenance uses to drain. A failed attempt leaves the
 [return position](../../server/src/basis/material/general/disposition.rs#L228)
-intact. The [two-Palm test](../../server/tests/basis/material/mod.rs#L900)
+intact. The [two-Palm test](../../server/tests/basis/material/mod.rs#L901)
 checks this after each attempt and follows the original allocation through refund.
+
+### What survives acceptance
+
+An [Access](../../server/src/basis/material/grip/access.rs#L245) owns exactly
+the Grip and its physical Pend registration. Follow a byte through the
+following independent checks.
+
+| Question | Where to look | Counterexample |
+| --- | --- | --- |
+| What keeps these bytes alive? | The original Cell generation and its [accepted Mark](../../server/src/basis/material/grip/book.rs#L236) | A closed Cell must still return the same bytes after the last access ends. |
+| Who can start work? | The admission gate, grant chains and the actual consumer | A revoked control can cancel an unexecuted CPU write while the access still exists. |
+| Which address reaches the bytes? | The CPU's retained mapping, the controller's bus window or the installed View | A valid physical range can fall outside the device window. |
+| When can this use leave? | The owner of the outstanding effect | A device can lose its submission acknowledgement while still writing. Even after drain the result remains uncertain. |
+
+[Direct acceptance](../../server/src/basis/material/grip/access.rs#L63)
+checks the exact consumer and returns both registrations in the same Turn.
+The [exclusive lookup](../../server/src/basis/material/grip/access.rs#L301)
+checks both generations, the owner and the mode. One remaining shared use
+cannot satisfy this check. The original Mark fixes the byte interval.
+Exclusive use forbids narrowing. The [CPU](../../server/src/basis/material/general/direct/mod.rs#L234)
+recovers the interval and rights before touching one byte. The
+[controller](../../server/src/custody/dma.rs#L247) waits for device and
+fabric drain, stops the source and orders memory before returning both
+registrations. Neither consumer keeps a second copy of the physical terms.
+
+A [View](../../server/src/basis/mapping/view/mod.rs#L246) needs both audience
+selections on later admissions. A widening keeps the old access and its
+selections effective until [native completion](../../server/src/basis/mapping/view/revision.rs#L361).
+The replacement brings its own access and selections. Narrowing keeps the
+original selections. Withdrawal checks all retained revisions before
+returning either use. The consumer decides how many uses end.
 
 ### Map and Project
 
@@ -131,7 +162,7 @@ installation or protection errors require withdrawal.
   the actual extent and rights. [Applying](../../server/src/basis/mapping/view/revision.rs#L361)
   a narrowing keeps the original Grip. Widening replaces it and returns the
   old registration. Interrupted protection retains every access that might
-  still be effective. Both outcomes check the [successor and receiver](../../server/src/basis/mapping/view/mod.rs#L319).
+  still be effective. Both outcomes check the [successor and receiver](../../server/src/basis/mapping/view/mod.rs#L321).
 - [Removal](../../server/src/custody/internal/view/advance.rs#L184) requires
   the original translation to be removed. Only successful logical settlement
   lets the provider [free its position](../../server/src/custody/effect.rs#L303).

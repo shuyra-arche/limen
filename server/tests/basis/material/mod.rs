@@ -366,7 +366,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         candidate.plan_access(&mut plan).unwrap();
         plan.acquire(TurnMode::Fast, |held| {
             let owner = current.consumer::<ByteRequest>();
-            let accepted = candidate
+            let (accepted, _) = candidate
                 .accept(held, owner, candidate.audience, &[])
                 .unwrap();
             assert_eq!(accepted.id(), current);
@@ -591,6 +591,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         let direct = store.direct_position(cell).unwrap();
         assert_ne!(direct, grip::Id(next.in_scope(cell)));
         let adopted = store.publish_direct(direct, range, rights, consumer());
+
         assert_eq!(store.cancel(adopted, &FIRST), Err(Error::Scope));
         assert_eq!(store.direct_position(cell), Err(Error::Occupied));
         store.settle(adopted);
@@ -978,8 +979,8 @@ fn two_physical_uses_survive_handoff_until_each_access_returns() {
         write.plan_access(&mut plan).unwrap();
         let (a, b) = plan
             .acquire(TurnMode::Slow, |held| {
-                let a = read.accept(held, owner, read.audience, &[]).unwrap();
-                let b = write.accept(held, owner, write.audience, &[]).unwrap();
+                let (a, _) = read.accept(held, owner, read.audience, &[]).unwrap();
+                let (b, _) = write.accept(held, owner, write.audience, &[]).unwrap();
                 (a, b)
             })
             .unwrap();
@@ -1057,4 +1058,183 @@ fn two_physical_uses_survive_handoff_until_each_access_returns() {
     })
     .join()
     .unwrap();
+}
+
+#[test]
+fn accepted_slice_survives_revocation_without_authorizing_another_consumer() {
+    crate::utils::sync::local::supply::<16>();
+    let allowance = cell_allowance();
+    let before = allowance.balance().unwrap();
+    let slot = ordinary_slot();
+    let fixture = Fixture::publish(slot, &allowance);
+    let funding = fund_pend_pool();
+    let (root, source, revoker) = fixture.revocable_grant(funding.supply);
+    let range = ByteRange::new(ByteOffset::new(4095), ByteOffset::new(4096)).unwrap();
+    let palm = Box::leak(Box::new(grip::Palm::new()));
+    let id = palm
+        .prepare(
+            source,
+            range,
+            grip::Spec::for_direct_bytes(fixture.consumer, Rights::READ_WRITE),
+            TurnMode::Fast,
+        )
+        .unwrap();
+    let owner = id.consumer::<ByteRequest>();
+    let hint = palm.discover_access(id).unwrap();
+    let last = hint.physical();
+    assert_eq!(last.end(), fixture.physical.end());
+    assert_eq!(last.length().get(), 1);
+    let mut space = TurnWorkspace::<16>::new();
+    let mut pins = [const { None }; pend::HOLDING_PINS];
+    let mut plan = space.plan_with_pins(&mut pins);
+    hint.plan_access(&mut plan).unwrap();
+    let (access, _) = plan
+        .acquire(TurnMode::Slow, |held| {
+            hint.accept(held, owner, hint.audience, &[])
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(palm.observe(), Ok(None));
+    let original = access.registration();
+    let sweep = revoker.revoke().unwrap();
+    source.release().unwrap();
+    assert_eq!(root.reclaim(TurnMode::Fast), Err(pend::Error::References));
+    let mut plan = space.plan_with_pins(&mut pins);
+    original.plan_retirement(&mut plan).unwrap();
+    slot.plan(&mut plan);
+    plan.acquire(TurnMode::Slow, |held| {
+        assert_eq!(original.retirement_target(held), Ok(Some(owner)));
+        let mut cell = slot.locked(held);
+        // A sole shared registration still cannot act as an exclusive user.
+        assert_eq!(access.exclusive::<ByteRequest>(&cell), Err(Error::Access));
+        assert_eq!(
+            access.check_finish(&mut cell, id.consumer::<grip::Palm>(), last, Rights::READ),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            access.check_finish(&mut cell, owner, fixture.physical, Rights::READ),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            access.original_extent(&mut cell, owner, range, Rights::READ_WRITE),
+            Ok(last)
+        );
+        access.narrow(&mut cell, owner, last).unwrap();
+        assert_eq!(
+            access.original_extent(&mut cell, owner, range, Rights::READ_WRITE),
+            Err(Error::Access)
+        );
+        assert_eq!(
+            access.original_extent(&mut cell, owner, range, Rights::READ),
+            Ok(last)
+        );
+        access.finish(held);
+        assert_eq!(original.target(held), Ok(None));
+    })
+    .unwrap();
+    assert!(matches!(
+        sweep.discover(TurnMode::Slow),
+        Ok(pend::Discovery::Settled)
+    ));
+    root.reclaim(TurnMode::Slow).unwrap();
+    fixture.finish(&[]);
+    funding.finish();
+    assert_eq!(allowance.balance(), Ok(before));
+}
+
+#[test]
+fn exclusive_access_keeps_both_original_edges_until_the_consumer_returns() {
+    use TurnMode::Slow;
+    crate::utils::sync::local::supply::<16>();
+    let allowance = cell_allowance();
+    let before = allowance.balance().unwrap();
+    let slot = ordinary_slot();
+    let fixture = Fixture::publish(slot, &allowance);
+    let funding = fund_pend_pool();
+    let physical = fixture.grant(funding.supply);
+    let controls = fund_pend_pool();
+    let endpoint = Box::leak(Box::new(ObjectSlot::new()));
+    let worker = fixture.consumer;
+    // This test owns the permanent worker and closes its only publication.
+    let published = unsafe { worker.publish_in(fixture.home.directory(), endpoint, Slow) }.unwrap();
+    let (control, _) = published
+        .issue(
+            RootSupply::new(controls.supply, Box::leak(Box::new(HoldingSlot::new()))),
+            Slow,
+        )
+        .unwrap();
+    let range = ByteRange::new(ByteOffset::new(11), ByteOffset::new(12)).unwrap();
+    let palm = Box::leak(Box::new(grip::Palm::new()));
+    let id = palm
+        .prepare(
+            physical.1,
+            range,
+            grip::Spec::for_direct_bytes(worker, Rights::READ_WRITE),
+            Slow,
+        )
+        .unwrap();
+    let hint = palm.discover_access(id).unwrap();
+    let owner = id.consumer::<ByteRequest>();
+    let mut workspace = TurnWorkspace::<16>::new();
+    let mut pins = [const { None }; 2 * pend::HOLDING_PINS];
+    let mut plan = workspace.plan_with_pins(&mut pins);
+    hint.plan_access(&mut plan).unwrap();
+    control.plan(&mut plan).unwrap();
+    let (access, grant) = plan
+        .acquire(Slow, |held| {
+            let other = control
+                .prepare_use(held, id.consumer::<grip::Palm>())
+                .unwrap();
+            assert!(matches!(
+                hint.accept_direct(held, worker, other),
+                Err(Error::Scope)
+            ));
+            let exact = control.prepare_use(held, owner).unwrap();
+            hint.accept_direct(held, worker, exact).unwrap()
+        })
+        .unwrap();
+    assert_eq!(palm.observe(), Ok(None));
+    worker.shut().unwrap();
+    control.release().unwrap();
+    let root = controls.root(published.publication(), control.pend_id());
+    assert_eq!(root.reclaim(Slow), Err(pend::Error::References));
+    let mut plan = workspace.plan_with_pins(&mut pins);
+    slot.plan(&mut plan);
+    let edges = [grant.locator(), access.registration()];
+    for edge in edges {
+        edge.plan_retirement(&mut plan).unwrap();
+    }
+    plan.acquire(Slow, |held| {
+        for edge in edges {
+            assert_eq!(edge.retirement_target(held), Ok(Some(owner)));
+        }
+        let mut cell = slot.locked(held);
+        assert_eq!(access.exclusive::<grip::Palm>(&cell), Err(Error::Scope));
+        assert_eq!(
+            access.narrow(&mut cell, owner, hint.physical()),
+            Err(Error::Access)
+        );
+        assert_eq!(
+            access.exclusive::<ByteRequest>(&cell),
+            Ok((range, hint.physical(), Rights::READ_WRITE))
+        );
+        // This test has issued no native operation.
+        access.finish(held);
+        grant.release(held);
+        for edge in edges {
+            assert_eq!(edge.target(held), Ok(None));
+        }
+    })
+    .unwrap();
+    root.reclaim(Slow).unwrap();
+    let object = published.publication();
+    object.revoke(Slow).unwrap();
+    assert!((0..16).any(|_| object.advance(Slow).unwrap() == ObjectProgress::Detached));
+    let returned = endpoint.returned().unwrap().unwrap();
+    returned.take().unwrap().shut().unwrap();
+    returned.retire(Slow).unwrap();
+    controls.finish();
+    fixture.finish(&[physical]);
+    funding.finish();
+    assert_eq!(allowance.balance(), Ok(before));
 }

@@ -121,7 +121,14 @@ impl Book {
         }
     }
 
+    pub(super) fn is_exclusive(&self) -> bool {
+        self.exclusive
+    }
+
     pub(super) fn narrow(&mut self, key: Key<()>) -> Result<(), Error> {
+        if self.exclusive {
+            return Err(Error::Access);
+        }
         let record = self.entries.get_mut(key).ok_or(Error::Scope)?;
         if !matches!(record.rights, Rights::READ_WRITE | Rights::READ_EXECUTE) {
             return Err(Error::Access);

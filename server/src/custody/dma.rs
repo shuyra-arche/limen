@@ -72,8 +72,6 @@ pub enum Outcome {
 
 struct Active {
     access: grip::Access,
-    extent: PhysicalRange,
-    rights: Rights,
     grant: RegisteredUse,
     confirmed: bool,
 }
@@ -220,14 +218,11 @@ impl Command {
             if !authority.resolve(held)?.admits(&self.control) {
                 return Err(Error::Scope);
             }
-            let target = id.consumer::<Self>();
-            let registration = authority.prepare_use(held, target)?;
-            let access = input.accept_direct(held, target, self, &registration)?;
+            let control = authority.prepare_use(held, id.consumer::<Self>())?;
+            let (access, grant) = input.accept_direct(held, self, control)?;
             state.position = Position::Pending(Active {
                 access,
-                extent,
-                rights,
-                grant: registration.publish(held),
+                grant,
                 confirmed: false,
             });
             Ok::<_, Error>(())
@@ -279,15 +274,17 @@ impl Command {
         physical.plan_retirement(&mut plan)?;
         slot.plan(&mut plan);
         plan.acquire(mode, |held| {
-            if grant.retirement_target(held)?.is_none()
-                || physical.retirement_target(held)?.is_none()
+            let consumer = id.consumer::<Self>();
+            if grant.retirement_target(held)? != Some(consumer)
+                || physical.retirement_target(held)? != Some(consumer)
             {
                 return Err(Error::Scope);
             }
-            let mut cell = slot.locked(held);
+            let cell = slot.locked(held);
             let work = state.position.pending().expect("checked DMA work");
-            work.access
-                .check_finish(&mut cell, id.consumer::<Self>(), work.extent, work.rights)?;
+            // The original device and fabric are quiescent. No address
+            // translation or renewed permission is needed for this return.
+            work.access.exclusive::<Self>(&cell)?;
             let pending = state.position.take_pending().expect("checked DMA work");
             pending.access.finish(held);
             pending.grant.release(held);

@@ -514,7 +514,7 @@ impl View {
             .map(|original| original.prepare_use(held, id.target()))
             .transpose()
             .map_err(Error::Pend)?;
-        let access = input
+        let (access, audience) = input
             .accept(
                 held,
                 id.consumer(),
@@ -536,6 +536,7 @@ impl View {
         Ok(Self {
             rights: input.rights(),
             access,
+            audience,
             revision: 1,
             deck_grant,
             span_grant,

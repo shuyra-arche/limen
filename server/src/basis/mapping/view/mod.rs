@@ -247,6 +247,8 @@ pub struct View {
     revision: u64,
     rights: Rights,
     access: grip::Access,
+    // The issuing and projected selections both belong to this revision.
+    audience: grip::Audience<2>,
     stage: ViewStage<Protection>,
     retirement: Option<&'static ViewRetirement>,
     // The Deck permit and the original Span each contribute their own
@@ -583,8 +585,8 @@ impl State {
     pub(crate) fn view_pier(&mut self, id: ViewId) -> Result<PierId, Error> {
         self.refresh_view(id)?
             .view
-            .access
-            .pier(id.deck())
+            .audience
+            .selected_pier(id.deck())
             .ok_or(Error::Gone)
     }
 
@@ -699,7 +701,7 @@ impl State {
         let range = original.range();
         if !original
             .view
-            .access
+            .audience
             .admits_pier(id.deck(), source, reservation)
         {
             return Err(Error::Scope);

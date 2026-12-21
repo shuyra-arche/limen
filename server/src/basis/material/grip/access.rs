@@ -63,17 +63,21 @@ impl Hint {
     pub(crate) fn accept_direct<T: 'static>(
         &self,
         held: &mut TurnAccess<'_>,
-        consumer: Consumer,
         owner: &'static T,
-        control: &PreparedUse,
-    ) -> Result<Access, Error> {
-        self.accept_for(
+        control: PreparedUse,
+    ) -> Result<(Access, RegisteredUse), Error> {
+        let consumer = self.id.consumer::<T>();
+        if control.target() != consumer {
+            return Err(Error::Scope);
+        }
+        let (access, _) = self.accept_for(
             held,
             consumer,
             Audience::Direct(ConsumerKey::of(owner)),
             true,
-            &[Some(control)],
-        )
+            &[Some(&control)],
+        )?;
+        Ok((access, control.publish(held)))
     }
 
     pub(crate) fn check_fixed_ram(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -185,13 +189,14 @@ impl Hint {
     /// Accept an ordinary physical use after the consumer checks its
     /// destination. Include any outer uses still prepared in this Turn
     /// because independent branches can draw from the same edge supply.
+    /// Return the checked selections to the consumer that enforces them.
     pub(crate) fn accept(
         &self,
         held: &mut TurnAccess<'_>,
         owner: Consumer,
         target: Audience,
         earlier: &[Option<&PreparedUse>],
-    ) -> Result<Access, Error> {
+    ) -> Result<(Access, Audience<2>), Error> {
         self.accept_for(held, owner, target, false, earlier)
     }
 
@@ -202,7 +207,7 @@ impl Hint {
         target: Audience,
         exclusive: bool,
         earlier: &[Option<&PreparedUse>],
-    ) -> Result<Access, Error> {
+    ) -> Result<(Access, Audience<2>), Error> {
         let physical = self.source.prepare_use(held, owner)?;
         // The physical edge commits before these outer roles. They must
         // name distinct branches so their per-index ordinals cannot alias.
@@ -224,21 +229,21 @@ impl Hint {
         let audience = self.resolve_preparation(held, target, Some((owner, exclusive)))?;
         let receiver = held.access(&self.receiver.0).expect("original receiver");
         let (grip, _) = receiver.take().expect("validated prepared access");
-        Ok(Access {
-            grip,
+        Ok((
+            Access {
+                grip,
+                physical: physical.publish(held),
+            },
             audience,
-            physical: physical.publish(held),
-        })
+        ))
     }
 }
 
-/// A consumer owns the original Grip together with the actual Pend edge
-/// and the intersection of its two audience selections until settlement.
+/// The original physical registration and its Pend edge return together.
+/// Only the consumer knows when its last physical effect has ended.
 #[must_use]
 pub(crate) struct Access {
-    // Both selections stay immutable in the same admitted scope.
     grip: Grip,
-    audience: Audience<2>,
     physical: RegisteredUse,
 }
 
@@ -246,7 +251,6 @@ impl Access {
     pub(in crate::basis::material) fn direct(
         cell: CellLocator,
         key: Key<()>,
-        audience: Audience,
         physical: RegisteredUse,
     ) -> Self {
         Self {
@@ -255,7 +259,6 @@ impl Access {
                 generation: cell.id().generation,
                 key,
             },
-            audience: audience.pair(audience).expect("exact direct consumer"),
             physical,
         }
     }
@@ -264,52 +267,6 @@ impl Access {
     /// A consumer must settle it only after the actual effect has ended.
     pub(crate) fn registration(&self) -> Registration {
         self.physical.locator()
-    }
-
-    pub(crate) fn audiences(&self) -> [Audience; 2] {
-        self.audience.members()
-    }
-
-    pub(crate) fn matches_scope(
-        &self,
-        deck: crate::basis::mapping::DeckId,
-        qualification: crate::basis::mapping::QualificationId,
-    ) -> bool {
-        self.audience.matches_scope(deck, qualification)
-    }
-
-    pub(crate) fn admits_unit(
-        &self,
-        deck: crate::basis::mapping::DeckId,
-        qualification: crate::basis::mapping::QualificationId,
-        unit: crate::basis::unit::UnitId,
-    ) -> bool {
-        self.audiences()
-            .into_iter()
-            .all(|audience| audience.allows_unit(deck, qualification, unit))
-    }
-
-    pub(crate) fn pier(
-        &self,
-        deck: crate::basis::mapping::identity::DeckId,
-    ) -> Option<crate::basis::mapping::identity::PierId> {
-        self.audiences()[1].pier(deck)
-    }
-
-    pub(crate) fn admits_pier(
-        &self,
-        deck: crate::basis::mapping::identity::DeckId,
-        source: crate::basis::mapping::identity::PierId,
-        reservation: Option<crate::basis::mapping::identity::LinkId>,
-    ) -> bool {
-        let member = match reservation {
-            Some(id) if id.deck == deck && id.source == source => Audience::reserved_source(id),
-            Some(_) => return false,
-            None => Audience::selected_source(deck, source),
-        };
-        self.audiences()
-            .into_iter()
-            .all(|audience| audience.covers(member))
     }
 
     pub(crate) fn id(&self) -> Id {
@@ -329,14 +286,27 @@ impl Access {
 impl Access {
     fn original<'a>(
         &self,
-        held: &'a mut CellTurn<'_>,
+        held: &'a CellTurn<'_>,
         owner: Consumer,
     ) -> Result<(&'a Mark, PhysicalRange), Error> {
         let key = self.grip.position(held)?;
-        let slot = held.state.general_mut()?;
+        let slot = held.state.general()?;
         let extent = slot.record()?.plot.physical();
         let record = slot.grips.accepted(key, owner)?;
         Ok((record, physical(extent, record.range).ok_or(Error::Scope)?))
+    }
+
+    /// Direct consumers use the sole retained Mark. Its range is immutable
+    /// and a View cannot narrow it while the exclusive gate is held.
+    pub(crate) fn exclusive<T: 'static>(
+        &self,
+        held: &CellTurn<'_>,
+    ) -> Result<(ByteRange, PhysicalRange, Rights), Error> {
+        if !held.state.general()?.grips.is_exclusive() {
+            return Err(Error::Access);
+        }
+        let (mark, extent) = self.original(held, self.id().consumer::<T>())?;
+        Ok((mark.range, extent, mark.rights))
     }
 
     fn original_locked<'a>(

@@ -467,7 +467,7 @@ at [`0b4438b0`](https://github.com/shuyra-arche/limen/tree/0b4438b092db0643aa754
 The storage and stack comparisons in the later sections cover the earlier
 Flat and Nest review. Keep its CSV and test counts with that revision.
 
-- Run the [receiver reuse test](../../server/tests/basis/material/mod.rs#L801)
+- Run the [receiver reuse test](../../server/tests/basis/material/mod.rs#L802)
   with the original holding still live. Reusing the same Palm, byte range
   and source must invalidate the old Hint and cancel request.
 - Run the [RV64 byte request](../../server/tests/metal/memory/mmu/riscv64/internal/owned/direct_bytes.rs#L176)
@@ -484,8 +484,8 @@ The Debug `boot` guest printed 162 layout rows on RV64, 174 on x86_64 and
 and four pool capacities, every reported size and alignment matched its
 baseline on the same target. A one-entry pool uses 104 bytes and the Palm
 uses 88 bytes. In the RV64 Release compiler output, the Grip alone uses
-24 bytes. Its audience remains with the owner. The whole consumer access
-still occupies 136 bytes.
+24 bytes. Its audience remains with the owner. At that checkpoint the consumer access
+occupied 136 bytes. See [physical access storage](#physical-access-storage) for the subsequent change.
 
 Using the Release object method below, the largest RV64 static frame
 remained 11,360 bytes and nine frames reached 4,096 bytes on each side.
@@ -596,3 +596,37 @@ Use [native handoff checks](#native-handoff-checks) for the latest run.
   fault and settlement exercises, see the [test guide](../../server/tests/README.md).
   A Linux counter observation, a host test and a QEMU guest answer different
   questions. Physical-board coverage remains open.
+
+## Physical access storage
+
+Compare `ddaa448` with the change that moved audience selections to View.
+Build each checkout in its own target directory with the pinned toolchain.
+
+```sh
+cargo rustc --locked -p limen-server --lib --release --target riscv64gc-unknown-none-elf -- \
+  -Zprint-type-sizes -Zemit-stack-sizes --emit=obj
+```
+
+| RV64 Release, bytes | Before | After |
+| --- | ---: | ---: |
+| Physical Access | 136 | 56 |
+| ByteRequest | 232 | 120 |
+| DMA Command | 320 | 224 |
+| View | 440 | 440 |
+| Pending View protection | 152 | 152 |
+
+The rows include nested values and cannot be summed. The two audiences
+stay with their View revision. The CPU request and DMA command recover
+exclusive terms from the original Cell. Both use the existing Turn and pins.
+
+| RV64 static frame, bytes | Before | After |
+| --- | ---: | ---: |
+| `Hint::accept_for` | 624 | 688 |
+| `ByteRequest::submit_prepared` | 1,056 | 1,008 |
+| `ByteRequest::advance` | 1,168 | 1,040 |
+| `dma::Command::submit` | 1,088 | 1,040 |
+| `dma::Command::advance` | 464 | 464 |
+
+Both objects have nine frames of at least 4 KiB and a largest frame of
+11,360 bytes. These are individual static frames. Total stack use depends
+on the call path, interrupts and stack switches.

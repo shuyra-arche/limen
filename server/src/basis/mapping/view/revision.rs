@@ -233,7 +233,7 @@ impl NestLocator<'static> {
                     || original.view.effect_slot() != Some(local)
                     || !original
                         .view
-                        .access
+                        .audience
                         .matches_scope(id.deck(), qualification.id())
                 {
                     return Err(Error::Scope);
@@ -266,10 +266,10 @@ impl NestLocator<'static> {
                     if !pair.matches_scope(id.deck(), qualification.id()) {
                         return Err(Error::Scope);
                     }
-                    let adopted = replacement
+                    let (adopted, audience) = replacement
                         .accept(held, id.consumer(), audience, &[])
                         .map_err(Error::Cell)?;
-                    Some((rights, adopted))
+                    Some((rights, adopted, audience))
                 }
             };
             // The first ownership transfer follows all rejectable checks.
@@ -388,7 +388,10 @@ impl View {
             }
         }
         let replacement = self.stage.complete_protection().replacement;
-        let retired = replacement.map(|(_, access)| core::mem::replace(&mut self.access, access));
+        let retired = replacement.map(|(_, access, audience)| {
+            self.audience = audience;
+            core::mem::replace(&mut self.access, access)
+        });
         self.revision = next;
         self.rights = rights;
         Ok(retired)
@@ -400,12 +403,12 @@ impl View {
 // The original revision is immutable until the target is consumed.
 pub(super) struct Protection {
     pub(super) completion: Option<&'static ProtectCompletion>,
-    replacement: Option<(Rights, grip::Access)>,
+    replacement: Option<(Rights, grip::Access, grip::Audience<2>)>,
 }
 
 impl Protection {
     pub(super) fn position(&self, current: grip::Id) -> Option<(Rights, Key<()>)> {
-        self.replacement.as_ref().map(|(rights, access)| {
+        self.replacement.as_ref().map(|(rights, access, _)| {
             let position = current
                 .cell()
                 .position(access.id())
@@ -417,14 +420,18 @@ impl Protection {
     pub(super) fn rights(&self) -> Rights {
         self.replacement
             .as_ref()
-            .map_or(Rights::READ, |(rights, _)| *rights)
+            .map_or(Rights::READ, |(rights, _, _)| *rights)
+    }
+
+    pub(super) fn audience(&self) -> Option<grip::Audience<2>> {
+        self.replacement.as_ref().map(|(_, _, audience)| *audience)
     }
 
     pub(super) fn into_replacement(self) -> Option<grip::Access> {
-        self.replacement.map(|(_, access)| access)
+        self.replacement.map(|(_, access, _)| access)
     }
 
     pub(super) fn replacement(&self) -> Option<&grip::Access> {
-        self.replacement.as_ref().map(|(_, access)| access)
+        self.replacement.as_ref().map(|(_, access, _)| access)
     }
 }

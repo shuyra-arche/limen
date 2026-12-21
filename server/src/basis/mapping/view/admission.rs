@@ -169,7 +169,7 @@ impl ViewAdmission {
         self.with_refreshed_view(binding, held, qualification, |edit, _| {
             if !edit
                 .view
-                .access
+                .audience
                 .admits_pier(self.id.deck(), source, reservation)
             {
                 return Err(Error::Scope);
@@ -266,12 +266,14 @@ impl ViewAdmission {
             return Err(Error::Busy);
         }
         let matches_scope =
-            |access: &grip::Access| access.matches_scope(id.deck(), qualification.id());
-        if !matches_scope(&edit.view.access)
+            |audience: grip::Audience<2>| audience.matches_scope(id.deck(), qualification.id());
+        if !matches_scope(edit.view.audience)
             || edit
                 .view
-                .replacement()
-                .is_some_and(|access| !matches_scope(access))
+                .stage
+                .target()
+                .and_then(|target| target.audience())
+                .is_some_and(|next| !matches_scope(next))
         {
             return Err(Error::Scope);
         }
@@ -413,7 +415,7 @@ impl<const N: usize> DeckViews<N> {
                     if edit.view.phase() != ViewPhase::Active {
                         return Err(Error::Shut);
                     }
-                    Ok(edit.view.access.audiences())
+                    Ok(edit.view.audience.members())
                 },
             )?;
             let state = held.access(binding.state()).expect("original Nest");
@@ -495,7 +497,7 @@ impl<const N: usize> DeckViews<N> {
                 }
                 if !record
                     .view
-                    .access
+                    .audience
                     .admits_unit(binding, self.qualification.id(), unit)
                 {
                     return Err(Error::Scope);

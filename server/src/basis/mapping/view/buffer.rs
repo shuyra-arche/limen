@@ -57,7 +57,7 @@ impl ViewAdmission {
                 || !view.rights().covers(rights)
                 || !Rights::READ_WRITE.covers(view.rights())
                 || !view
-                    .access
+                    .audience
                     .admits_unit(binding, self.qualification().id(), unit)
                 || expected.is_some_and(|original| original != position)
             {

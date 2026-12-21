@@ -215,7 +215,38 @@ impl<const N: usize> Audience<N> {
 }
 
 impl Audience<2> {
-    pub(in crate::basis::material) fn members(self) -> [Audience; 2] {
+    pub(in crate::basis) fn admits_unit(
+        &self,
+        deck: DeckId,
+        qualification: QualificationId,
+        unit: UnitId,
+    ) -> bool {
+        self.members()
+            .into_iter()
+            .all(|audience| audience.allows_unit(deck, qualification, unit))
+    }
+
+    pub(in crate::basis) fn selected_pier(&self, deck: DeckId) -> Option<PierId> {
+        self.members()[1].pier(deck)
+    }
+
+    pub(in crate::basis) fn admits_pier(
+        &self,
+        deck: DeckId,
+        source: PierId,
+        reservation: Option<LinkId>,
+    ) -> bool {
+        let member = match reservation {
+            Some(id) if id.deck == deck && id.source == source => Audience::reserved_source(id),
+            Some(_) => return false,
+            None => Audience::selected_source(deck, source),
+        };
+        self.members()
+            .into_iter()
+            .all(|audience| audience.covers(member))
+    }
+
+    pub(in crate::basis) fn members(self) -> [Audience; 2] {
         match self {
             Self::Deck(scope) => scope
                 .selections

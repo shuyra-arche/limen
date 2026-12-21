@@ -33,12 +33,13 @@ consumer still owns the registration and decides when its effect has ended.
 
 | Owner | Before surrender | What remains |
 | --- | --- | --- |
+| [CPU byte request](../../server/src/basis/material/general/direct/mod.rs#L234) | Recover the exclusive byte and recheck the right to execute under the same Turn | A cancelled request returns its uses without performing the byte operation |
 | [View withdrawal](../../server/src/basis/mapping/view/retirement.rs#L193) | Validate all retained grants, the original physical access and any pending replacement before unlinking | The last View alone can settle its Memo |
-| [Protection](../../server/src/basis/mapping/view/revision.rs#L307) | Validate the original pair and target rights for widening | Widening retains the new access. Narrowing keeps the original |
-| [Device controller](../../server/src/custody/dma.rs#L252) | Drain and stop the original source before returning both uses | A lost acknowledgement can still give DrainedUncertain |
+| [Protection](../../server/src/basis/mapping/view/revision.rs#L307) | Validate the original pair and target rights for widening | Widening installs the new access and its audience together. Narrowing keeps the original pair |
+| [Device controller](../../server/src/custody/dma.rs#L247) | Drain and stop the original source before returning both uses | A lost acknowledgement can still give DrainedUncertain |
 | Recovery request | Check the attempt, the original grant and applicable reader constraints | The publication decision survives grant surrender until acknowledgement |
 
-A [physical access](../../server/src/basis/material/grip/access.rs#L440)
+A [physical access](../../server/src/basis/material/grip/access.rs#L410)
 consumes one Grip and its own registration together. Each consumer checks
 its own effect boundary. A copied locator can still plan, check and discover
 a use, but can no longer unregister one. A dropped owner does not settle
@@ -49,9 +50,11 @@ an edge. The durable consumer must keep it until the joint commit.
 - [Both sides before and after the byte copy](../../server/tests/basis/care/copy.rs#L5)
 - [A revoked submitter and a missing edge pool](../../server/tests/basis/pend/branch.rs#L1498)
 - [An incomplete two-pool plan and retry](../../server/tests/basis/pend/branch.rs#L1574)
-- [Two separate physical uses through handoff](../../server/tests/basis/material/mod.rs#L948)
+- [Two separate physical uses through handoff](../../server/tests/basis/material/mod.rs#L949)
+- [Original byte and current rights after revocation](../../server/tests/basis/material/mod.rs#L1064)
+- [Both exclusive registrations through control closure](../../server/tests/basis/material/mod.rs#L1146)
 
-The change affects private Rust interfaces. It leaves the public resource
-layouts, prepaid capacities and wire formats intact. The receiver still
+The public Rust signatures, prepaid entry counts and wire formats are
+unchanged. Rebuild images embedding the [smaller direct consumers](verification.md#physical-access-storage). The receiver still
 owns the ordered requests and their result. This change does not replace
 the recovery policy, fault delivery or scheduling contracts.
